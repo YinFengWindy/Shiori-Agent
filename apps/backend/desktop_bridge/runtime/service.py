@@ -88,6 +88,11 @@ class ReloadableDesktopService:
         for entry in self._entries:
             entry.service.remove_event_listener(listener)
 
+    def release_plugin_context(self, *, owner: str, generation: str) -> None:
+        """Withdraw exactly one owner from current or still-draining services."""
+        for entry in self._entries:
+            entry.service.release_plugin_context(owner=owner, generation=generation)
+
     async def publish_event(self, payload) -> None:
         """Publishes host events through the currently connected transport."""
         await self._current.service.publish_event(payload)

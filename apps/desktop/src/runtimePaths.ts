@@ -81,7 +81,7 @@ export function resolveDesktopConfigPath(workspacePath: string): string {
 }
 
 function buildBridgeArgs(prefix: string[], workspacePath: string, configPath: string): string[] {
-  return [...prefix, "bridge", "--workspace", workspacePath, "--config", configPath];
+  return [...prefix, "bridge", "--transport", "websocket", "--workspace", workspacePath, "--config", configPath];
 }
 
 /** Creates the user-owned config file once, preserving it across upgrades and uninstalls. */

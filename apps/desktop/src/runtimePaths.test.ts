@@ -16,7 +16,7 @@ describe("resolveDesktopRuntimePaths", () => {
     assert.equal(paths.workspacePath, resolve("D:/Shiori-QA/workspace"));
     assert.equal(paths.configPath, resolve("D:/Shiori-QA/workspace/config.toml"));
     assert.equal(paths.bridge.executable, resolve("C:/Shiori/resources/runtime/shiori-runtime.exe"));
-    assert.deepEqual(paths.bridge.args, ["bridge", "--workspace", paths.workspacePath, "--config", paths.configPath]);
+    assert.deepEqual(paths.bridge.args, ["bridge", "--transport", "websocket", "--workspace", paths.workspacePath, "--config", paths.configPath]);
     assert.throws(() => resolveDesktopRuntimePaths({ packaged: true, appPath: "app.asar", homePath: "real", workspacePath: " " }), /must not be empty/);
   });
 
@@ -38,6 +38,8 @@ describe("resolveDesktopRuntimePaths", () => {
     assert.deepEqual(paths.bridge.args, [
       "main.py",
       "bridge",
+      "--transport",
+      "websocket",
       "--workspace",
       paths.workspacePath,
       "--config",
@@ -56,6 +58,8 @@ describe("resolveDesktopRuntimePaths", () => {
     assert.equal(paths.bridge.executable, resolve("C:/Users/shiori/AppData/Local/Programs/Shiori/resources/runtime/shiori-runtime.exe"));
     assert.deepEqual(paths.bridge.args, [
       "bridge",
+      "--transport",
+      "websocket",
       "--workspace",
       paths.workspacePath,
       "--config",

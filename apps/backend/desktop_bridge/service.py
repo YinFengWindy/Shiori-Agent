@@ -455,6 +455,12 @@ class DesktopBridgeService:
     ) -> None:
         self._event_listeners.discard(listener)
 
+    def release_plugin_context(self, *, owner: str, generation: str) -> None:
+        """Release one disconnected transport's owner in its original generation."""
+        registry = self.plugin_rpc_registry
+        if registry is not None and registry.communication.generation == generation:
+            registry.communication.remove_owner(owner)
+
     @property
     def has_event_listeners(self) -> bool:
         """Returns whether an Electron or stream consumer is attached."""

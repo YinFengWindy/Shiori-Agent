@@ -9,6 +9,7 @@ source_paths:
   - .github/workflows/windows-release.yml
   - apps/desktop/renderer/src/
   - apps/backend/desktop_bridge/
+  - apps/backend/client_api/
   - plugins/story/
   - plugins/desktop_pet/
   - plugins/screen_perception/
@@ -28,11 +29,13 @@ related:
 - `apps/desktop/renderer/src/`：React 界面，包含应用状态装配（`app/`）、聊天、角色、设置、记忆、手机（`phone/`，渠道会话浏览）、账号与身份、引导、插件管理与插件宿主服务（`plugins/`），以及插件后台宿主（`background/`）、surface 入口（`surface/`）和隐藏音频 renderer（`voice/`）。
 - `apps/backend/desktop_bridge/`：Python 业务边界。`request_dispatcher.py` 负责并发与写入顺序，`request_router.py` 只分发 RPC；plugin、account、identity、phone（含手机记忆与旁听）、role、session/task、chat 请求依次交给对应 request handler，再调用 owning service 与 presenter（没有独立的 image handler）。`DesktopBridgeService` 仅装配依赖、管理生命周期、广播事件并统一映射响应与错误；`runtime/service.py` 的 `ReloadableDesktopService` 是稳定端点，负责 `runtime.apply` / `runtime.status`、插件配置/列表/信任/安装卸载、渠道列表、角色任务列表和主动目标预览，并把其余请求路由到持有 lease 的 runtime generation。
 
+`apps/backend/client_api/` 提供本机 WebSocket 传输，所有连接复用进程拥有的 `DesktopBridgeServer`、业务服务和请求调度器。它只监听 `127.0.0.1` 的随机端口，拒绝网页 Origin，首帧验证私有启动管道交付的进程凭据。这里是 Windows 本地可信入口；手机配对、公网访问和 HTTP 媒体入口由后续 A2/A3 提供。
+
 `DesktopAppFrame.tsx` 只应装配状态、依赖与视图。bridge lifecycle、会话切换、角色管理、聊天交互、图片状态、UI effect 和导航历史已经按 hook 边界分离，新增行为应进入对应 hook/service，而不是重新堆回入口组件。
 
 聊天草稿由 `chat/chatDraftStore.ts` 在 renderer 内存中按 `role:<id>` 保存文字、待发送附件和引用回复；会话加载、切换角色和离开聊天页不清空草稿，重启不保留。发送乐观清空提交快照，失败仅在草稿未被用户重新编辑时恢复，并合并保留等待发送期间异步导入的附件。附件选择和拖入异步完成后仍更新发起操作的角色草稿。输入框拖入本地图片通过 host-only `DesktopApi.importChatImages(File[])`，preload 使用 Electron `webUtils.getPathForFile`，主进程限制图片格式并复用本地资产大小校验、暂存与预览授权；不会下载网页图片或自动发送。
 
-Windows packaged desktop uses an Electron-builder NSIS bundle with a PyInstaller onedir runtime under `resources/runtime`. The main process resolves packaged resources from `process.resourcesPath`, keeps the workspace and `config.toml` under `%USERPROFILE%\.shiori\workspace`, and starts the sidecar with explicit `bridge`, `--workspace`, and `--config` arguments. Release tags provide the application version and CI emits `SHA256SUMS.txt` alongside the installer; clean Windows installation, upgrade, uninstall, and feature smoke remain release-owner acceptance work.
+Windows packaged desktop uses an Electron-builder NSIS bundle with a PyInstaller onedir runtime under `resources/runtime`. The main process resolves packaged resources from `process.resourcesPath`, keeps the workspace and `config.toml` under `%USERPROFILE%\.shiori\workspace`, and starts the sidecar with explicit `bridge --transport websocket`, `--workspace`, and `--config` arguments. Release tags provide the application version and CI emits `SHA256SUMS.txt` alongside the installer; clean Windows installation, upgrade, uninstall, and feature smoke remain release-owner acceptance work.
 
 Windows 自动发版的每日检查已暂停（插件系统重构 P1–P8 / D26）。恢复后仍以 `v0.5.0` 起最近正式版本累计至少 5 个 commit 为门槛；版本按十进位递增，所有校验与上传成功后才公开。固定 SHA、失败草稿恢复和手动发版入口见 [Windows 发版](../../agents/windows-releases.md)。
 
@@ -46,7 +49,13 @@ Windows 自动发版的每日检查已暂停（插件系统重构 P1–P8 / D26�
 
 ## 数据流
 
-renderer 发出请求，经 preload/主进程 bridge 到 Python `request_dispatcher.py`，再由 `DesktopBridgeRequestRouter` 交给单一领域 handler；handler 调用 owning service，presenter 将结果转换为共享类型。后端事件沿反方向更新 renderer state。Electron 与 Python bridge 的 JSON-lines stdio 协议固定使用 UTF-8：`DesktopBridgeServer.serve_stdio()` 会在首次读写前重配置 stdin/stdout/stderr，避免 Windows 活动代码页（例如 CP936）在关闭全局 UTF-8 时破坏中文 payload。图片等本地资产通过专门的 registry/transport 暴露，不直接把任意文件路径交给视图。Story 生成的背景和 CG 资源使用资源模型的 `path` 字段进入授权集合，由插件宿主服务 `host.assets.url()`（preload 本地资产缓存）转换成 `shiori-asset://` URL 后再渲染；资源文件本身仍由 `LocalAssetRegistry` 和资产协议校验。
+renderer 发出请求，经 preload/主进程 bridge 的本机 WebSocket 到 Python 共享 `request_dispatcher.py`，再由 `DesktopBridgeRequestRouter` 交给单一领域 handler；handler 调用 owning service，presenter 将结果转换为共享类型。响应只返回发起连接；任务事件由共享服务广播，每个连接使用独立有界发送队列。断开或慢连接只清理自身的 reader/writer，不关闭服务、不取消已接纳回合，也不阻塞其他连接。设置写入继续使用同一个 `RuntimeSettingsApplication` 事务锁。
+
+Electron 只在私有 stdout 消费一次 `bridge.listening` 地址/凭据，完成 WebSocket 首帧认证后检查 `health`；这些凭据不传到 renderer。socket 断开时，未决请求返回结果未知，不自动重放；后台保留子进程并重新连接，恢复时发布 `bridge.ready`。完全退出时由主进程关闭 stdin，后端再统一关闭连接、服务和 runtime。旧 JSON-lines stdio 作为显式兼容传输保留，并复用同一服务；所有进程管道使用 UTF-8，避免 Windows 活动代码页损坏中文。
+
+连接还登记自己成功打开的插件通信 `(generation, owner)`。断线仅回收这些上下文，并及时结束依赖该离线 provider 的请求；断线后才完成的 `open` 当场回收。清理遍历当前和排空中的服务，但只匹配精确 generation/owner，不按重连前后可能相同的 renderer 标识批量删除其他连接的上下文。
+
+图片等本地资产通过专门的 registry/transport 暴露，不直接把任意文件路径交给视图。Story 生成的背景和 CG 资源使用资源模型的 `path` 字段进入授权集合，由插件宿主服务 `host.assets.url()`（preload 本地资产缓存）转换成 `shiori-asset://` URL 后再渲染；资源文件本身仍由 `LocalAssetRegistry` 和资产协议校验。
 
 Story 插件（`plugins/story/`）依赖 NovelAI，进入其全屏插件导航页（`navPage.presentation: "fullscreen"`）时才挂载 `StoryPage`、`useStoryController` 和 `useStoryWorkspacePresentation`，业务 RPC 与事件统一经 `plugin.story.*` 分发；首次读取故事列表的过程直接呈现主菜单加载页，不额外再发起一次主菜单加载。主菜单阶段只有“Read story list”和“Prepare menu”两项，进入已保存剧情时依次使用“Read story”“Restore progress”和“Prepare stage”，不把“Complete”当作额外阶段。加载页的标题、阶段、状态、进度和重试文案统一使用英文。每个真实阶段至少保持 900ms：当前阶段显示旋转箭头，阶段完成后才切到下一阶段并显示勾选；进入 `menu-ready` 或 `opening-ready` 后再短暂停留 420ms，把全部真实阶段显示为勾选，等待阶段保持静止。游戏页左上角时间信息右侧同步显示持久化的当前场景中文名。Director 每次提交同时产生持久化的 `current_scene`（稳定 `key`、中文 `name` 与实际在场 `character_ids`），每个 Story 视觉资源保存 `sceneKey`；舞台只接受属于当前场景的资源，场景切换后不会继续显示上一场景 CG。当前场景的 `character` CG 只显示 CG；当前场景的 `scene` CG 在正式角色属于该场景时叠加当前差分立绘；当前场景没有可用 CG 时使用纯黑舞台，不显示菜单默认背景或角色立绘。同一场景已有成功的角色 CG 后，后续自动角色视觉请求不再重复创建资源，继续显示当前角色 CG；只有新的 `scene` 视觉资源才会把舞台切回无角色场景 CG。载入剧情列表在标题下显示持久化的当前故事日期、时间段和中文场景名。Director 和 Story 读模型都会拒绝或兜底非中文场景名，界面不会显示内部英文 key。进入 Story 时会等待开场 `background` 资源完成；后续 Director 在重要视觉节点返回 `visual_prompt` 后异步创建 `cg` 资源，不阻塞已提交剧情。两类资源共用 Story 图片生成链路，完成后都进入 Story visual gallery；失败可单独重试且不影响已提交剧情。CG 重试和重新生成都会先把资源持久化为 `generating` 并广播状态，但保留该资源最近一次成功的 `path`，因此同一场景的当前 CG 会一直显示到新图完成；生成成功后再原地写入新路径，生成失败则保留旧图并持久化错误码。加载页不提供额外返回入口，错误状态只保留重试操作。阶段仍由真实 bridge 操作推进，而不是用展示层计时器伪造完成状态。
 
