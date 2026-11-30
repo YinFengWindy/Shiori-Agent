@@ -10,6 +10,60 @@ from desktop_bridge.runtime.service import ReloadableDesktopService
 from shiori_host_testing.bridge import plugin_bridge_request
 
 
+async def test_public_listener_never_claims_plugin_delivery_across_runtime_reload(
+    local_bridge,
+):
+    """A phone's filtered listener cannot make absent Windows IPC look online."""
+    from desktop_bridge.plugin_rpc.bridge_events import PluginBridgeEvent
+
+    service = local_bridge.service
+    public, trusted = [], []
+    service.add_event_listener(public.append, plugin_events=False)
+
+    async def emit_private():
+        generation = service._current.service
+        event = PluginBridgeEvent(
+            "probe.__request", {"owner": "windows-only"}, generation.plugin_rpc_registry
+        )
+        await generation.event_bus.emit(event)
+        return event
+
+    assert not (await emit_private()).dispatched
+    assert public == []
+    service.add_event_listener(trusted.append)
+    assert (await emit_private()).dispatched
+    assert trusted[-1]["payload"] == {"owner": "windows-only"}
+    assert public == []
+    service.remove_event_listener(trusted.append)
+    status = service.status()
+    changed = await local_bridge.invoke(
+        {
+            "id": "reload",
+            "method": "runtime.apply",
+            "payload": {
+                "operation_id": "reload-public-listener",
+                "expected_generation": status["generation"],
+                "config_toml": status["config_toml"]
+                + "\n[desktop.chat]\nstreaming_enabled = true\n",
+            },
+        }
+    )
+    assert changed.error is None
+    public.clear()
+    assert not (await emit_private()).dispatched
+    assert public == []
+    await service.publish_event(
+        {
+            "id": "business",
+            "type": "event",
+            "method": "roles.updated",
+            "payload": {"role_id": "mira"},
+        }
+    )
+    assert public[-1]["method"] == "roles.updated"
+    service.remove_event_listener(public.append)
+
+
 @pytest.fixture
 async def rollback_runtime(plugin_runtime, tmp_path, monkeypatch):
     state = SimpleNamespace(

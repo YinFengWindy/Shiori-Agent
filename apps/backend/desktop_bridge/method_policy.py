@@ -55,6 +55,17 @@ _DEFAULT_POLICY = MethodPolicy()
 
 METHOD_POLICIES: dict[str, MethodPolicy] = {
     **{
+        # Revocation must stay available while an ordinary mutation is waiting.
+        method: MethodPolicy(concurrency=Concurrency.PLUGIN_TRANSPORT)
+        for method in (
+            "remote.status",
+            "remote.configure",
+            "remote.pairing.create",
+            "remote.devices.revoke",
+            "remote.check",
+        )
+    },
+    **{
         method: MethodPolicy(
             concurrency=Concurrency.MUTATION,
             admission_exempt=True,

@@ -15,6 +15,7 @@ HOST_RPC_NAMESPACES = frozenset(
         "plugin",
         "plugins",
         "roles",
+        "remote",
         "runtime",
         "session",
         "system",

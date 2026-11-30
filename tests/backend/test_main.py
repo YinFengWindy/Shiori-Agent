@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import asyncio
 import logging
+import socket as socket_module
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,11 @@ async def test_websocket_owner_eof_stops_runtime_and_releases_workspace(tmp_path
     from websockets.asyncio.client import connect
     from websockets.exceptions import ConnectionClosed
     from bootstrap.workspace_lock import WorkspaceRuntimeLock
+    import httpx
+
+    with socket_module.socket() as port_reservation:
+        port_reservation.bind(("127.0.0.1", 0))
+        remote_port = port_reservation.getsockname()[1]
 
     config = tmp_path / "config.toml"
     config.write_text("[llm]\nregistrations = []\n", encoding="utf-8")
@@ -54,6 +60,25 @@ async def test_websocket_owner_eof_stops_runtime_and_releases_workspace(tmp_path
             assert json.loads(await socket.recv())["type"] == "ready"
             await socket.send(json.dumps({"id": "health", "method": "health"}))
             assert json.loads(await socket.recv())["payload"]["ok"] is True
+            await socket.send(json.dumps({"id": "remote", "method": "remote.status"}))
+            initial = json.loads(await socket.recv())["payload"]
+            assert initial["enabled"] is False
+            assert initial["listener_state"] == "disabled"
+            await socket.send(
+                json.dumps(
+                    {
+                        "id": "remote-enable",
+                        "method": "remote.configure",
+                        "payload": {
+                            "enabled": True,
+                            "public_origin": "https://phone.example.com",
+                            "port": remote_port,
+                        },
+                    }
+                )
+            )
+            configured = json.loads(await socket.recv())["payload"]
+            assert configured["listener_state"] == "listening"
         assert process.returncode is None
         async with connect(endpoint["url"], proxy=None) as remaining:
             await remaining.send(
@@ -65,6 +90,9 @@ async def test_websocket_owner_eof_stops_runtime_and_releases_workspace(tmp_path
                 await asyncio.wait_for(remaining.recv(), 5)
         assert await asyncio.wait_for(process.wait(), 10) == 0
         assert endpoint["token"].encode() not in await stderr
+        async with httpx.AsyncClient(trust_env=False) as client:
+            with pytest.raises(httpx.ConnectError):
+                await client.get(f"http://127.0.0.1:{remote_port}/api/session")
         with WorkspaceRuntimeLock(workspace):
             pass
     finally:
@@ -137,6 +165,9 @@ def test_bridge_keeps_dependency_prints_off_protocol_pipe(
             async def aclose(self):
                 pass
 
+            def set_local_control(self, handler):
+                pass
+
             async def serve_streams(self, *, read_line, write_payload):
                 request = json.loads(await read_line())
                 await asyncio.to_thread(print, "runtime: 请求处理")
@@ -153,6 +184,12 @@ def test_bridge_keeps_dependency_prints_off_protocol_pipe(
         main.Config.load = load
         main.build_app_runtime = build
         main.DesktopBridgeServer = Server
+        async def remote_noop(*args, **kwargs):
+            pass
+
+        main.RemoteAccessController = lambda *args: SimpleNamespace(
+            start=remote_noop, aclose=remote_noop, handle=remote_noop,
+        )
         assert main.main(["bridge", "--config", sys.argv[1], "--workspace", sys.argv[3]]) == 0
         assert sys.stdout is protocol_output
         """)
@@ -205,7 +242,17 @@ def test_bridge_keeps_dependency_prints_off_protocol_pipe(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "failure_stage", ["recovery", "config", "build", "start", "serve", "shutdown"]
+    "failure_stage",
+    [
+        "recovery",
+        "config",
+        "build",
+        "start",
+        "serve",
+        "remote_close",
+        "bridge_close",
+        "shutdown",
+    ],
 )
 async def test_bridge_restores_stdout_and_propagates_failures(
     failure_stage: str,
@@ -231,6 +278,12 @@ async def test_bridge_restores_stdout_and_propagates_failures(
     async def serve_stdio(**kwargs):
         enter("serve")
 
+    async def remote_close():
+        enter("remote_close")
+
+    async def bridge_close():
+        enter("bridge_close")
+
     def build(*args, **kwargs):
         enter("build")
         return SimpleNamespace(core=object(), start=start, shutdown=shutdown)
@@ -247,7 +300,14 @@ async def test_bridge_restores_stdout_and_propagates_failures(
         app_main,
         "DesktopBridgeServer",
         lambda *args, **kwargs: SimpleNamespace(
-            serve_stdio=serve_stdio, aclose=AsyncMock()
+            serve_stdio=serve_stdio, aclose=bridge_close, set_local_control=Mock()
+        ),
+    )
+    monkeypatch.setattr(
+        app_main,
+        "RemoteAccessController",
+        lambda *args: SimpleNamespace(
+            start=AsyncMock(), aclose=remote_close, handle=AsyncMock()
         ),
     )
 
@@ -258,8 +318,10 @@ async def test_bridge_restores_stdout_and_propagates_failures(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.splitlines() == stages
-    if failure_stage in {"start", "serve", "shutdown"}:
+    if failure_stage in {"start", "serve", "remote_close", "bridge_close", "shutdown"}:
         assert stages[-1] == "shutdown"
+    if failure_stage in {"remote_close", "bridge_close"}:
+        assert stages[-3:] == ["remote_close", "bridge_close", "shutdown"]
 
 
 def test_main_help_prints_usage(capsys: pytest.CaptureFixture[str]):
@@ -302,7 +364,14 @@ async def test_bridge_passes_the_explicit_workspace(
         app_main,
         "DesktopBridgeServer",
         lambda *args, **kwargs: SimpleNamespace(
-            serve_stdio=AsyncMock(), aclose=AsyncMock()
+            serve_stdio=AsyncMock(), aclose=AsyncMock(), set_local_control=Mock()
+        ),
+    )
+    monkeypatch.setattr(
+        app_main,
+        "RemoteAccessController",
+        lambda *args: SimpleNamespace(
+            start=AsyncMock(), aclose=AsyncMock(), handle=AsyncMock()
         ),
     )
     await app_main.serve_bridge(str(path), workspace)

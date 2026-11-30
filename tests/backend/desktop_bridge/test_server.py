@@ -301,3 +301,70 @@ async def test_open_finishing_after_disconnect_does_not_leave_an_owner(
         )
         rejected = await second.receive()
         assert rejected["error"]["code"] == "plugin_invalid_owner"
+
+
+async def test_local_controls_bypass_busy_mutation_but_internal_invoke_cannot_call_them(
+    local_bridge, monkeypatch
+):
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = local_bridge.service.handle
+    revoked = False
+
+    async def control(method, _payload):
+        nonlocal revoked
+        if method == "remote.devices.revoke":
+            revoked = True
+            return {"revoked": True}
+        return None
+
+    async def handle(request, **kwargs):
+        if request["method"] == "roles.create":
+            entered.set()
+            await release.wait()
+        return await original(request, **kwargs)
+
+    local_bridge.set_local_control(control)
+    monkeypatch.setattr(local_bridge.service, "handle", handle)
+    async with clients(local_bridge) as (first, second):
+        await first.send("roles.create", {"name": "Mira", "system_prompt": "test"})
+        await entered.wait()
+        forbidden = await local_bridge.invoke(
+            {"id": "public", "method": "remote.devices.revoke", "payload": {}}
+        )
+        assert forbidden.error is not None and not revoked
+        await second.send("remote.devices.revoke")
+        assert (await second.receive())["payload"]["revoked"] is True
+        release.set()
+        assert (await first.receive())["error"] is None
+
+
+async def test_cancelling_internal_caller_does_not_cancel_accepted_mutation(
+    local_bridge, monkeypatch
+):
+    entered, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = local_bridge.service.handle
+
+    async def handle(request, **kwargs):
+        entered.set()
+        await release.wait()
+        result = await original(request, **kwargs)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(local_bridge.service, "handle", handle)
+    caller = asyncio.create_task(
+        local_bridge.invoke(
+            {
+                "id": "public",
+                "method": "roles.create",
+                "payload": {"role_id": "mira", "name": "Mira", "system_prompt": "test"},
+            }
+        )
+    )
+    await entered.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    release.set()
+    await asyncio.wait_for(finished.wait(), 3)
+    assert local_bridge.role_store.get_role("mira") is not None

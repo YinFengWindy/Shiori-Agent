@@ -19,7 +19,9 @@ qrcode>=8.2
 python-telegram-bot>=22.7
 PyYAML>=6.0.0
 rich>=14.0.0
+starlette>=1.10.0,<2
 telegramify-markdown
+uvicorn>=0.54.0,<0.55
 websockets>=15.0,<16
 toml>=0.10.2
 tomli-w>=1.2.0

@@ -5,10 +5,27 @@ import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { SettingsPage } from "./SettingsPage";
 import { useSettingsSubsectionMemory } from "./useSettingsSubsectionMemory";
+import { mobileAccessTestHost } from "./mobileAccessTestFixtures";
 
 /** No-op visibility/memory props for tests that don't exercise those concerns. */
 const alwaysVisible = () => true;
 const noopChangeSubsection = () => undefined;
+
+test("phone connection settings route uses its own control API without reading the model settings draft", async () => {
+  const host = mobileAccessTestHost();
+  const view = await mountTestComponent(<SettingsPage
+    bridgeReady={true} section="mobile-access" isSectionVisible={alwaysVisible} isPluginEnabled={alwaysVisible}
+    activeSubsections={{}} onChangeSubsection={noopChangeSubsection}
+  />, { windowGlobals: { miraDesktop: {
+    ...host.miraDesktop,
+    readSettings: async () => { throw new Error("remote controls must not read model configuration"); },
+  } } });
+  try {
+    assert.ok(view.container.querySelector('[data-testid="settings-page"] [aria-label="允许手机连接"]'));
+    assert.ok(view.container.querySelector('[data-testid="settings-page"] input[aria-label="外网地址"]'));
+    assert.equal(host.state.reads, 1);
+  } finally { await view.cleanup(); }
+});
 
 const oneInstalledPlugin = [
   { id: "installed-demo", name: "Installed Demo", version: "0.1.0", description: "", enabled: true, state: "ACTIVE", error: "", has_config_schema: false, capabilities: [], channels: [] },

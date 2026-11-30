@@ -2009,10 +2009,12 @@ dependencies = [
     { name = "shiori-plugin-default-memory" },
     { name = "shiori-sdk" },
     { name = "sqlite-vec" },
+    { name = "starlette" },
     { name = "telegramify-markdown" },
     { name = "toml" },
     { name = "tomli-w" },
     { name = "tzlocal" },
+    { name = "uvicorn" },
     { name = "websockets" },
 ]
 
@@ -2057,10 +2059,12 @@ requires-dist = [
     { name = "shiori-plugin-default-memory", editable = "plugins/default_memory" },
     { name = "shiori-sdk", editable = "packages/sdk" },
     { name = "sqlite-vec", specifier = ">=0.1.6" },
+    { name = "starlette", specifier = ">=1.10.0,<2" },
     { name = "telegramify-markdown" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "tomli-w", specifier = ">=1.2.0" },
     { name = "tzlocal", specifier = ">=5.0" },
+    { name = "uvicorn", specifier = ">=0.54.0,<0.55" },
     { name = "websockets", specifier = ">=15.0,<16" },
 ]
 

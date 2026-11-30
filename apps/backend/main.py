@@ -24,6 +24,7 @@ from bootstrap.app import (
 from bootstrap.init_workspace import InitSummary, init_workspace
 from bootstrap.paths import ensure_repository_root_importable
 from bootstrap.workspace_lock import WorkspaceRuntimeLock
+from client_api.access import RemoteAccessController
 from core.common.workspace import resolve_default_workspace
 from desktop_bridge import DesktopBridgeServer
 
@@ -115,6 +116,7 @@ async def serve_bridge(
             features=DESKTOP_RUNTIME_FEATURES,
         )
         server: DesktopBridgeServer | None = None
+        remote_access: RemoteAccessController | None = None
         try:
             await runtime.start()
             core_runtime = runtime.core
@@ -123,6 +125,11 @@ async def serve_bridge(
             server = DesktopBridgeServer(
                 core_runtime, app=runtime, config_path=Path(config_path)
             )
+            remote_access = RemoteAccessController(
+                server, workspace or resolve_default_workspace()
+            )
+            server.set_local_control(remote_access.handle)
+            await remote_access.start()
             if transport == "websocket":
                 from client_api.server import serve_local_clients
 
@@ -131,8 +138,12 @@ async def serve_bridge(
                 await server.serve_stdio(output=protocol_output)
         finally:
             try:
-                if server is not None:
-                    await server.aclose()
+                try:
+                    if remote_access is not None:
+                        await remote_access.aclose()
+                finally:
+                    if server is not None:
+                        await server.aclose()
             finally:
                 await runtime.shutdown()
 

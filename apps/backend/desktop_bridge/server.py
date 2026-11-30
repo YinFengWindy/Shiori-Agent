@@ -22,6 +22,7 @@ logger = logging.getLogger("desktop.bridge")
 
 ReadLine = Callable[[], Awaitable[str | None]]
 WritePayload = Callable[[dict[str, Any]], Awaitable[None]]
+LocalControl = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any] | None]]
 
 
 class DesktopBridgeServer:
@@ -56,6 +57,89 @@ class DesktopBridgeServer:
         self._closing = asyncio.Event()
         self._connections: set[asyncio.Task[Any]] = set()
         self._close_task: asyncio.Task[None] | None = None
+        self._local_control: LocalControl | None = None
+
+    def set_local_control(self, handler: LocalControl) -> None:
+        """Install process controls reachable only from the trusted local transport."""
+        self._local_control = handler
+
+    async def invoke(
+        self,
+        request: dict[str, Any],
+        *,
+        before_execute: Callable[[], None] | None = None,
+    ) -> BridgeResponse:
+        """Schedule an internal business call on the same lane as local requests.
+
+        The caller owns authentication and public DTO validation. Its live check
+        runs after waiting for the lane; cancelling the caller never cancels
+        accepted work. This entry deliberately never invokes local controls.
+        """
+        if self._closing.is_set():
+            raise RuntimeError("desktop bridge 已关闭")
+        result: asyncio.Future[BridgeResponse] = (
+            asyncio.get_running_loop().create_future()
+        )
+        # A disconnected caller may no longer await a later authorization error.
+        result.add_done_callback(
+            lambda done: None if done.cancelled() else done.exception()
+        )
+
+        async def execute() -> None:
+            try:
+                if before_execute is not None:
+                    before_execute()
+                response = await self._execute(request)
+            except asyncio.CancelledError:
+                result.cancel()
+                raise
+            except Exception as exc:
+                result.set_exception(exc)
+            else:
+                result.set_result(response)
+
+        self._dispatcher.submit(request, execute)
+        return await asyncio.shield(result)
+
+    async def _execute(
+        self, request: dict[str, Any], *, local: bool = False
+    ) -> BridgeResponse:
+        request_id = str(request.get("id") or "").strip() or "bridge-request"
+        method = str(request.get("method") or "").strip() or "bridge.internal"
+        try:
+            if (
+                local
+                and self._local_control is not None
+                and method.startswith("remote.")
+            ):
+                payload = request.get("payload", {})
+                if not isinstance(payload, dict):
+                    raise ValueError("payload 必须是对象")
+                controlled = await self._local_control(method, payload)
+                if controlled is not None:
+                    return BridgeResponse(request_id, "response", method, controlled)
+            return await self.service.handle(
+                request, emit_event=self.service.publish_event
+            )
+        except ValueError as exc:
+            return BridgeResponse(
+                request_id,
+                "response",
+                method,
+                error=BridgeError("invalid_request", str(exc)),
+            )
+        except Exception as exc:
+            logger.exception("desktop bridge request failed: %s", method)
+            return BridgeResponse(
+                id=request_id,
+                type="response",
+                method=method,
+                error=BridgeError(
+                    code="internal_error",
+                    message="本地服务处理失败，请查看详情",
+                    details={"detail": summarize_exception_for_user(exc)},
+                ),
+            )
 
     async def serve_streams(
         self,
@@ -81,24 +165,7 @@ class DesktopBridgeServer:
                 disconnected.set()
 
         async def _handle_request(request: dict[str, Any]) -> None:
-            try:
-                response = await self.service.handle(
-                    request, emit_event=self.service.publish_event
-                )
-            except Exception as exc:
-                request_id = str(request.get("id") or "").strip() or "bridge-request"
-                method = str(request.get("method") or "").strip() or "bridge.internal"
-                logger.exception("desktop bridge request failed: %s", method)
-                response = BridgeResponse(
-                    id=request_id,
-                    type="response",
-                    method=method,
-                    error=BridgeError(
-                        code="internal_error",
-                        message="本地服务处理失败，请查看详情",
-                        details={"detail": summarize_exception_for_user(exc)},
-                    ),
-                )
+            response = await self._execute(request, local=True)
             _track_plugin_context(request, response)
             # Responses are private to their initiating connection, even when
             # another client happens to use the same request id.

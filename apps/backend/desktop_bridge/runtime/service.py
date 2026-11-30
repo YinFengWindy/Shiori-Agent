@@ -65,7 +65,7 @@ class ReloadableDesktopService:
             build_desktop_service(lease.core, roles), lease
         )
         self._entries = [self._current]
-        self._listeners: set = set()
+        self._listeners: dict = {}
         self._retirements = TaskCollector("Desktop runtime retirement")
         # Owns delivery independently of request cancellation. Settings waits
         # for the returned publication task before reporting the outcome.
@@ -76,15 +76,15 @@ class ReloadableDesktopService:
         """Reports whether the persistent desktop transport is connected."""
         return bool(self._listeners)
 
-    def add_event_listener(self, listener) -> None:
+    def add_event_listener(self, listener, *, plugin_events: bool = True) -> None:
         """Connects the same transport to current and draining generations."""
-        self._listeners.add(listener)
+        self._listeners[listener] = plugin_events
         for entry in self._entries:
-            entry.service.add_event_listener(listener)
+            entry.service.add_event_listener(listener, plugin_events=plugin_events)
 
     def remove_event_listener(self, listener) -> None:
         """Detaches a transport without affecting any running task."""
-        self._listeners.discard(listener)
+        self._listeners.pop(listener, None)
         for entry in self._entries:
             entry.service.remove_event_listener(listener)
 
@@ -478,8 +478,8 @@ class ReloadableDesktopService:
         )
         service.register_desktop_push_channel(self.app.core.push_tool)
         self._entries.append(self._current)
-        for listener in self._listeners:
-            service.add_event_listener(listener)
+        for listener, plugin_events in self._listeners.items():
+            service.add_event_listener(listener, plugin_events=plugin_events)
         self._retirements.spawn(self._retire(previous), name="desktop-runtime-retire")
 
     async def _retire(self, entry):
@@ -516,6 +516,7 @@ class ReloadableDesktopService:
 
     async def aclose(self) -> None:
         """Cancels tasks only when the desktop bridge itself is shutting down."""
+        self._listeners.clear()
         self._retirements.cancel_all()
         await self._retirements.drain()
         await self._reload_events.drain()

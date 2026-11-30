@@ -1,5 +1,5 @@
 import type React from "react";
-import { Brain, IdentificationCardIcon, Info, Palette, PuzzlePiece, SlidersHorizontal, type Icon } from "@phosphor-icons/react";
+import { Brain, DeviceMobileIcon, IdentificationCardIcon, Info, Palette, PuzzlePiece, SlidersHorizontal, type Icon } from "@phosphor-icons/react";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { SidebarResizeHandle } from "@yinfengwindy/shiori-sdk";
 import {
@@ -12,13 +12,14 @@ import { registerBuiltinSettingsSections } from "./registerBuiltinSettingsSectio
 registerBuiltinSettingsSections();
 
 /**
- * The six settings.section ids registered by `registerBuiltinSettingsSections`.
+ * The settings.section ids registered by `registerBuiltinSettingsSections`.
  * 「记忆」随 default_memory 迁到插件设置（#902）。「频道」随 Telegram / QQ 迁为渠道插件而移除（#363）。
  */
 export type BuiltinSettingsSectionId =
   | "models"
   | "appearance"
   | "advanced"
+  | "mobile-access"
   | "identities"
   | "plugins"
   | "about";
@@ -55,6 +56,7 @@ const sectionIcons: Partial<Record<SettingsSectionId, Icon>> = {
   models: Brain,
   appearance: Palette,
   advanced: SlidersHorizontal,
+  "mobile-access": DeviceMobileIcon,
   identities: IdentificationCardIcon,
   plugins: PuzzlePiece,
   about: Info,
