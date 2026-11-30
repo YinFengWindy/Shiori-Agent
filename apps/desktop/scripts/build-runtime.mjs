@@ -22,6 +22,7 @@ const HOST_PACKAGE_ROOTS = [
   "agent",
   "bootstrap",
   "bus",
+  "client_api",
   "conversation",
   "core",
   "desktop_bridge",

@@ -20,6 +20,37 @@ from core.roles import RoleStore
 from session.manager import SessionManager
 
 
+@pytest_asyncio.fixture
+async def local_bridge(tmp_path, monkeypatch):
+    """A real shared runtime with no external providers or channel connections."""
+    from agent.config import Config
+    from bootstrap.app import RuntimeFeatures, build_app_runtime
+    from desktop_bridge.server import DesktopBridgeServer
+
+    plugins = tmp_path / "empty-plugins"
+    plugins.mkdir()
+    monkeypatch.setattr("bootstrap.tools._resolve_plugin_dirs", lambda _: [plugins])
+    config = tmp_path / "config.toml"
+    config.write_text("[llm]\nregistrations = []\n", encoding="utf-8")
+    app = build_app_runtime(
+        Config.load(config),
+        workspace=tmp_path / "workspace",
+        features=RuntimeFeatures(enable_message_channels=False),
+    )
+    bridge = None
+    try:
+        await app.start()
+        assert app.core is not None
+        bridge = DesktopBridgeServer(app.core, app=app, config_path=config)
+        yield bridge
+    finally:
+        try:
+            if bridge is not None:
+                await bridge.aclose()
+        finally:
+            await app.shutdown()
+
+
 @dataclass
 class MemoryHarness:
     manager: SessionManager

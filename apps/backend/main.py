@@ -23,6 +23,7 @@ from bootstrap.app import (
 )
 from bootstrap.init_workspace import InitSummary, init_workspace
 from bootstrap.paths import ensure_repository_root_importable
+from bootstrap.workspace_lock import WorkspaceRuntimeLock
 from core.common.workspace import resolve_default_workspace
 from desktop_bridge import DesktopBridgeServer
 
@@ -40,6 +41,12 @@ def _build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default="config.toml", help="配置文件路径")
     parser.add_argument("--workspace", type=Path, help="工作区路径")
     parser.add_argument("--force", action="store_true", help="初始化时覆盖现有文件")
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "websocket"),
+        default="stdio",
+        help="桌面业务传输；websocket 仅监听本机，stdio 保留兼容入口",
+    )
     return parser
 
 
@@ -67,6 +74,8 @@ def _log_init_summary(summary: InitSummary) -> None:
 async def serve_bridge(
     config_path: str = "config.toml",
     workspace: Path | None = None,
+    *,
+    transport: str = "stdio",
 ) -> None:
     """Run the bridge with stdout reserved for JSON throughout the runtime lifecycle."""
     protocol_output = sys.stdout
@@ -76,7 +85,10 @@ async def serve_bridge(
         sys.stderr.reconfigure(encoding="utf-8", errors="strict")
     # Process-wide redirection also covers ordinary print calls in channel threads.
     # Keep it active through shutdown and restore stdout even when startup fails.
-    with redirect_stdout(sys.stderr):
+    with (
+        redirect_stdout(sys.stderr),
+        WorkspaceRuntimeLock(workspace or resolve_default_workspace()),
+    ):
         configure_logging_stream(sys.stderr)
         from desktop_bridge.config_transaction import ConfigTransaction
 
@@ -102,6 +114,7 @@ async def serve_bridge(
             workspace=workspace or resolve_default_workspace(),
             features=DESKTOP_RUNTIME_FEATURES,
         )
+        server: DesktopBridgeServer | None = None
         try:
             await runtime.start()
             core_runtime = runtime.core
@@ -110,9 +123,18 @@ async def serve_bridge(
             server = DesktopBridgeServer(
                 core_runtime, app=runtime, config_path=Path(config_path)
             )
-            await server.serve_stdio(output=protocol_output)
+            if transport == "websocket":
+                from client_api.server import serve_local_clients
+
+                await serve_local_clients(server, protocol_output)
+            else:
+                await server.serve_stdio(output=protocol_output)
         finally:
-            await runtime.shutdown()
+            try:
+                if server is not None:
+                    await server.aclose()
+            finally:
+                await runtime.shutdown()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -141,7 +163,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    asyncio.run(serve_bridge(config_path, workspace))
+    if args.transport == "websocket":
+        asyncio.run(serve_bridge(config_path, workspace, transport="websocket"))
+    else:
+        asyncio.run(serve_bridge(config_path, workspace))
     return 0
 
 

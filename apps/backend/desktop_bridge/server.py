@@ -1,22 +1,22 @@
 from __future__ import annotations
 
-from shiori_sdk.errors import summarize_exception_for_user
-
 import asyncio
 import json
 import logging
 import sys
 from collections.abc import Awaitable, Callable
-from typing import Any, TextIO, cast
 from pathlib import Path
+from typing import Any, TextIO, cast
 
 from bootstrap.app import AppRuntime
 from bootstrap.tools import CoreRuntime
+from core.common.cleanup import run_cleanup_steps
 from core.roles import RoleStore
-from shiori_sdk.bridge import BridgeError, BridgeResponse
 from desktop_bridge.request_dispatcher import BridgeRequestDispatcher
 from desktop_bridge.runtime.factory import build_desktop_service
 from desktop_bridge.stream_writer import BridgeStreamWriter
+from shiori_sdk.bridge import BridgeError, BridgeResponse
+from shiori_sdk.errors import summarize_exception_for_user
 
 logger = logging.getLogger("desktop.bridge")
 
@@ -25,7 +25,7 @@ WritePayload = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 class DesktopBridgeServer:
-    """Serves the desktop JSON-lines bridge for one application runtime."""
+    """Owns one shared service and scheduler; transports only own their connections."""
 
     def __init__(
         self,
@@ -42,7 +42,6 @@ class DesktopBridgeServer:
             if repository is not None
             else RoleStore(runtime.session_manager.workspace)
         )
-        self._event_bus = runtime.event_bus if app is None else app.event_bus
         if app is not None:
             if config_path is None:
                 raise ValueError("config_path required for runtime reload")
@@ -51,6 +50,12 @@ class DesktopBridgeServer:
             self.service = ReloadableDesktopService(app, config_path, self.role_store)
         else:
             self.service = build_desktop_service(runtime, self.role_store)
+        self._dispatcher = BridgeRequestDispatcher(
+            policy_resolver=self.service.resolve_method_policy
+        )
+        self._closing = asyncio.Event()
+        self._connections: set[asyncio.Task[Any]] = set()
+        self._close_task: asyncio.Task[None] | None = None
 
     async def serve_streams(
         self,
@@ -58,22 +63,26 @@ class DesktopBridgeServer:
         read_line: ReadLine,
         write_payload: WritePayload,
     ) -> None:
-        """Dispatches stream requests concurrently and serializes all output frames."""
-
+        """Attach a transport without giving it ownership of accepted work."""
+        if self._closing.is_set():
+            raise RuntimeError("desktop bridge 已关闭")
+        connection = asyncio.current_task()
+        assert connection is not None
+        self._connections.add(connection)
         self.service.start_background_tasks()
         writer = BridgeStreamWriter(write_payload)
-        dispatcher = BridgeRequestDispatcher(
-            policy_resolver=self.service.resolve_method_policy
-        )
+        disconnected = asyncio.Event()
 
-        async def _emit_event(payload: dict[str, Any]) -> None:
-            await writer.write(payload)
+        async def _emit(payload: dict[str, Any]) -> None:
+            # Delivery belongs to this connection. A disconnected or slow reader
+            # cannot fail a committed turn or block another connection's events.
+            if not disconnected.is_set() and not writer.send(payload):
+                disconnected.set()
 
         async def _handle_request(request: dict[str, Any]) -> None:
             try:
                 response = await self.service.handle(
-                    request,
-                    emit_event=_emit_event,
+                    request, emit_event=self.service.publish_event
                 )
             except Exception as exc:
                 request_id = str(request.get("id") or "").strip() or "bridge-request"
@@ -89,78 +98,88 @@ class DesktopBridgeServer:
                         details={"detail": summarize_exception_for_user(exc)},
                     ),
                 )
-            await writer.write(response.to_dict())
+            # Responses are private to their initiating connection, even when
+            # another client happens to use the same request id.
+            await _emit(response.to_dict())
 
-        self.service.add_event_listener(_emit_event)
-
-        try:
-            while True:
+        async def _read_requests() -> None:
+            while not self._closing.is_set():
                 raw = await read_line()
                 if raw is None:
-                    break
+                    return
                 raw = raw.strip()
                 if not raw:
                     continue
                 try:
                     request = json.loads(raw)
-                except json.JSONDecodeError as exc:
-                    response = BridgeResponse(
-                        id="bridge-request",
-                        type="response",
-                        method="invalid_request",
-                        error=BridgeError(
-                            code="invalid_request",
-                            message=f"invalid JSON: {exc.msg}",
-                        ),
-                    )
-                else:
                     if not isinstance(request, dict):
-                        response = BridgeResponse(
+                        raise ValueError("request 必须是对象")
+                except (json.JSONDecodeError, ValueError) as exc:
+                    await _emit(
+                        BridgeResponse(
                             id="bridge-request",
                             type="response",
                             method="invalid_request",
-                            error=BridgeError(
-                                code="invalid_request",
-                                message="request 必须是对象",
-                            ),
-                        )
-                    else:
-                        request = cast(dict[str, Any], request)
-                        dispatcher.submit(
-                            request,
-                            lambda request=request: _handle_request(request),
-                        )
-                        await asyncio.sleep(0)
-                        continue
-                await writer.write(response.to_dict())
+                            error=BridgeError(code="invalid_request", message=str(exc)),
+                        ).to_dict()
+                    )
+                else:
+                    request = cast(dict[str, Any], request)
+                    self._dispatcher.submit(
+                        request, lambda request=request: _handle_request(request)
+                    )
+                await asyncio.sleep(0)
+
+        self.service.add_event_listener(_emit)
+        reader = asyncio.create_task(_read_requests(), name="bridge-connection-reader")
+        writer_done = asyncio.create_task(writer.wait_closed())
+        stopped = asyncio.create_task(self._closing.wait())
+        detached = asyncio.create_task(disconnected.wait())
+        tasks = (reader, writer_done, stopped, detached)
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                _ = task.result()
+        except (ConnectionError, OSError):
+            logger.debug("bridge connection closed", exc_info=True)
         finally:
-            self.service.remove_event_listener(_emit_event)
-            await dispatcher.aclose(cancel=True)
-            await self.service.aclose()
+            disconnected.set()
+            self.service.remove_event_listener(_emit)
+            for task in tasks:
+                _ = task.cancel()
+            _ = await asyncio.gather(*tasks, return_exceptions=True)
             await writer.aclose()
+            self._connections.discard(connection)
+
+    async def aclose(self) -> None:
+        """Stop all connections and accepted work only at the process boundary."""
+        if self._close_task is None:
+            self._closing.set()
+            self._close_task = asyncio.create_task(self._close())
+        await asyncio.shield(self._close_task)
+
+    async def _close(self) -> None:
+        if self._connections:
+            _ = await asyncio.gather(*tuple(self._connections), return_exceptions=True)
+        await run_cleanup_steps(
+            ("bridge.requests.close", lambda: self._dispatcher.aclose(cancel=True)),
+            ("bridge.service.close", self.service.aclose),
+        )
 
     async def serve_stdio(self, *, output: TextIO | None = None) -> None:
-        """Run against stdin and a captured protocol stream, defaulting to stdout."""
-
+        """Attach the legacy JSON-lines adapter; its owner decides when to exit."""
         protocol_output = sys.stdout if output is None else output
-        # The Electron side always sends and decodes UTF-8 JSON lines.  Windows
-        # otherwise gives these streams the active console code page (usually
-        # CP936), which corrupts Chinese payloads when global UTF-8 is disabled.
         for stream in (sys.stdin, protocol_output, sys.stderr):
-            stream.reconfigure(encoding="utf-8", errors="strict")
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="strict")
 
         async def _read_line() -> str | None:
             line = await asyncio.to_thread(sys.stdin.readline)
-            if not line:
-                return None
-            return line
+            return line or None
 
         async def _write_payload(payload: dict[str, Any]) -> None:
             text = json.dumps(payload, ensure_ascii=False) + "\n"
             _ = await asyncio.to_thread(protocol_output.write, text)
             _ = await asyncio.to_thread(protocol_output.flush)
 
-        await self.serve_streams(
-            read_line=_read_line,
-            write_payload=_write_payload,
-        )
+        await self.serve_streams(read_line=_read_line, write_payload=_write_payload)

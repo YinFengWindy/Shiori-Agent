@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import logging
 import subprocess
 import sys
@@ -12,6 +13,65 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import main as app_main
+
+
+async def test_websocket_owner_eof_stops_runtime_and_releases_workspace(tmp_path):
+    """A network peer may leave; only the owning process pipe ends the runtime."""
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed
+    from bootstrap.workspace_lock import WorkspaceRuntimeLock
+
+    config = tmp_path / "config.toml"
+    config.write_text("[llm]\nregistrations = []\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    probe = (
+        "import main, bootstrap.tools, sys\n"
+        "bootstrap.tools._resolve_plugin_dirs = lambda _: []\n"
+        "sys.exit(main.main(sys.argv[1:]))\n"
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        probe,
+        "bridge",
+        "--transport",
+        "websocket",
+        "--config",
+        str(config),
+        "--workspace",
+        str(workspace),
+        cwd=Path(app_main.__file__).parent,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stderr = asyncio.create_task(process.stderr.read())
+    try:
+        ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 15))
+        endpoint = ready["payload"]
+        async with connect(endpoint["url"], proxy=None) as socket:
+            await socket.send(json.dumps({"type": "auth", "token": endpoint["token"]}))
+            assert json.loads(await socket.recv())["type"] == "ready"
+            await socket.send(json.dumps({"id": "health", "method": "health"}))
+            assert json.loads(await socket.recv())["payload"]["ok"] is True
+        assert process.returncode is None
+        async with connect(endpoint["url"], proxy=None) as remaining:
+            await remaining.send(
+                json.dumps({"type": "auth", "token": endpoint["token"]})
+            )
+            await remaining.recv()
+            process.stdin.close()
+            with pytest.raises(ConnectionClosed):
+                await asyncio.wait_for(remaining.recv(), 5)
+        assert await asyncio.wait_for(process.wait(), 10) == 0
+        assert endpoint["token"].encode() not in await stderr
+        with WorkspaceRuntimeLock(workspace):
+            pass
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        await stderr
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +133,9 @@ def test_bridge_keeps_dependency_prints_off_protocol_pipe(
         class Server(DesktopBridgeServer):
             def __init__(self, *args, **kwargs):
                 print("server: 创建服务")
+
+            async def aclose(self):
+                pass
 
             async def serve_streams(self, *, read_line, write_payload):
                 request = json.loads(await read_line())
@@ -183,7 +246,9 @@ async def test_bridge_restores_stdout_and_propagates_failures(
     monkeypatch.setattr(
         app_main,
         "DesktopBridgeServer",
-        lambda *args, **kwargs: SimpleNamespace(serve_stdio=serve_stdio),
+        lambda *args, **kwargs: SimpleNamespace(
+            serve_stdio=serve_stdio, aclose=AsyncMock()
+        ),
     )
 
     with pytest.raises(RuntimeError, match=f"failed {failure_stage}"):
@@ -236,7 +301,9 @@ async def test_bridge_passes_the_explicit_workspace(
     monkeypatch.setattr(
         app_main,
         "DesktopBridgeServer",
-        lambda *args, **kwargs: SimpleNamespace(serve_stdio=AsyncMock()),
+        lambda *args, **kwargs: SimpleNamespace(
+            serve_stdio=AsyncMock(), aclose=AsyncMock()
+        ),
     )
     await app_main.serve_bridge(str(path), workspace)
     assert builder.call_args.kwargs["workspace"] == workspace

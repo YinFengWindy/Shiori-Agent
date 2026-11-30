@@ -11,6 +11,7 @@ HOST_PACKAGES = (
     "agent",
     "bootstrap",
     "bus",
+    "client_api",
     "conversation",
     "core",
     "desktop_bridge",

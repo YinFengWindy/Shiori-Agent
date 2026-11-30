@@ -6,6 +6,7 @@ import type { BridgeEvent } from "@yinfengwindy/shiori-sdk/contract";
 import type { BridgeRequest, BridgeResponse } from "./shared.js";
 import type { DesktopBridgeCommand } from "../runtimePaths.js";
 import { bridgeRequestTimeoutMs, bridgeTimeoutPolicy } from "./bridgeTimeoutPolicy.js";
+import { BridgeWebSocket } from "./bridgeWebSocket.js";
 
 const BRIDGE_START_RETRY_DELAY_MS = 250;
 
@@ -28,6 +29,7 @@ type BridgeProcessSession = {
   exitEmitted: boolean;
   exitPromise: Promise<void>;
   resolveExit(): void;
+  transport: BridgeWebSocket | null;
 };
 
 export class DesktopBridgeClient extends EventEmitter {
@@ -85,7 +87,7 @@ export class DesktopBridgeClient extends EventEmitter {
       type: "response",
       method,
       payload: {},
-      error: { code: "bridge_exit", message: "本地服务连接已中断，请等待重新连接", details: { detail: message } },
+      error: { code: "bridge_exit", message: "本地服务连接已中断，请等待重新连接", details: { detail: message, outcome: "unknown" } },
     };
   }
 
@@ -139,6 +141,7 @@ export class DesktopBridgeClient extends EventEmitter {
       return;
     }
     session.exited = true;
+    session.transport?.close();
     const stderr = session.stderrChunks.join("").trim();
     const message = processError?.message
       || stderr
@@ -168,20 +171,29 @@ export class DesktopBridgeClient extends EventEmitter {
       if (!line) {
         continue;
       }
-      let parsed: BridgeResponse | BridgeEvent;
+      let parsed: unknown;
       try {
-        parsed = JSON.parse(line) as BridgeResponse | BridgeEvent;
+        parsed = JSON.parse(line);
+        if (session.transport) {
+          session.transport.configure(parsed);
+          continue;
+        }
       } catch {
-        this.reportSessionFailure(session, `bridge emitted invalid JSON: ${line}`, { kill: true });
+        // A bootstrap line can contain a process secret. Never include raw stdout
+        // in errors, logs or events forwarded to a renderer.
+        this.reportSessionFailure(session, "bridge emitted an invalid protocol frame", { kill: true });
         return;
       }
-      if (parsed.type === "event") {
-        if (this.session === session && !session.stopRequested) {
-          this.emit("event", parsed);
-        }
-        continue;
-      }
-      session.pending.get(parsed.id)?.resolve(parsed);
+      this.receiveFrame(session, parsed as BridgeResponse | BridgeEvent);
+    }
+  }
+
+  private receiveFrame(session: BridgeProcessSession, frame: BridgeResponse | BridgeEvent): void {
+    if (this.session !== session || session.stopRequested || session.exited) return;
+    if (frame.type === "event") {
+      this.emit("event", frame);
+    } else {
+      session.pending.get(frame.id)?.resolve(frame);
     }
   }
 
@@ -190,7 +202,7 @@ export class DesktopBridgeClient extends EventEmitter {
     const exitPromise = new Promise<void>((resolvePromise) => {
       resolveExit = resolvePromise;
     });
-    return {
+    const session: BridgeProcessSession = {
       child,
       pending: new Map(),
       stderrChunks: [],
@@ -203,7 +215,27 @@ export class DesktopBridgeClient extends EventEmitter {
       exitEmitted: false,
       exitPromise,
       resolveExit,
+      transport: null,
     };
+    const transportArgument = this.command.args.indexOf("--transport");
+    if (transportArgument >= 0 && this.command.args[transportArgument + 1] === "websocket") {
+      session.transport = new BridgeWebSocket({
+        receive: (frame) => this.receiveFrame(session, frame),
+        disconnected: () => {
+          if (this.session !== session || session.stopRequested || session.exited) return;
+          const message = "本地服务连接已中断，正在重新连接";
+          this.lastError = message;
+          this.resolveSessionPending(session, message);
+          this.emit("exit", message);
+        },
+        reconnected: () => {
+          if (this.session !== session || session.stopRequested || session.exited) return;
+          this.lastError = null;
+          this.emit("event", { id: "bridge-ready", type: "event", method: "bridge.ready", payload: {} });
+        },
+      });
+    }
+    return session;
   }
 
   private attachSessionListeners(session: BridgeProcessSession): void {
@@ -222,6 +254,7 @@ export class DesktopBridgeClient extends EventEmitter {
   }
 
   private async waitUntilReady(session: BridgeProcessSession): Promise<void> {
+    await session.transport?.waitUntilReady();
     const deadline = Date.now() + bridgeTimeoutPolicy.startup;
     let lastError = "bridge health check failed";
     while (Date.now() < deadline) {
@@ -297,6 +330,10 @@ export class DesktopBridgeClient extends EventEmitter {
       ) {
         throw new Error(this.lastError || "bridge stopped");
       }
+      if (session.transport) {
+        session.transport.send(text);
+        return;
+      }
       await new Promise<void>((resolveWrite, rejectWrite) => {
         child.stdin.write(text, (error?: Error | null) => {
           if (error) {
@@ -331,7 +368,7 @@ export class DesktopBridgeClient extends EventEmitter {
     const timeoutMs = this.invokeTimeoutMs(request.method, request.timeoutMs);
     const id = randomUUID();
     const payload: BridgeRequest = { id, method: request.method, payload: request.payload };
-    const text = JSON.stringify(payload) + "\n";
+    const text = JSON.stringify(payload) + (session.transport ? "" : "\n");
     return await new Promise<BridgeResponse>((resolvePromise) => {
       let settled = false;
       let timeout: NodeJS.Timeout | null = null;
@@ -383,6 +420,7 @@ export class DesktopBridgeClient extends EventEmitter {
       return session.stopPromise;
     }
     session.stopRequested = true;
+    session.transport?.close();
     const message = "bridge stopped";
     this.lastError = message;
     this.resolveSessionPending(session, message);

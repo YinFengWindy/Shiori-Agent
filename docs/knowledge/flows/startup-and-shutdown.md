@@ -41,10 +41,13 @@ sequenceDiagram
   App->>App: start_channels() -> ChannelHost.start_all()
   App->>App: RuntimeDispatcher / outbound / RuntimeBackground 发布 scene；定时、主动与整理循环由插件拥有
   Main->>Bridge: create server
-  Bridge-->>Main: serve_stdio()
+  Bridge-->>Main: 私有 stdout 发布 loopback 地址/凭据
+  Main->>Bridge: WebSocket 首帧认证，再请求 health
 ```
 
-`serve_bridge()` 运行期间把进程 stdout 重定向到 stderr，stdout 只留给 JSONL 协议。Python bridge 的 readiness 由 Electron `DesktopBridgeClient` 轮询 `health` 完成，`restart()` 负责重启子进程。
+`serve_bridge()` 在恢复配置和构建 runtime 前取得工作区进程锁，阻止第二个后端同时打开同一可写工作区；进程关闭或被终止后由操作系统释放锁。运行期间把普通 stdout 重定向到 stderr。Windows 默认使用 `--transport websocket`：私有 stdout 只发布一次 loopback 地址和进程凭据，Electron 通过首帧认证后检查 `health`。未指定此参数的 CLI 保留 UTF-8 JSONL stdio 兼容入口，复用同一个共享服务和调度器。
+
+WebSocket 连接退出只移除该连接；已接纳请求和聊天归进程所有。Electron 的 socket 可重新连接到原进程，不自动重放请求；显式 `restart()` 才重启子进程。stdin EOF 是拥有后端的桌面进程发出的停止信号：先停止网络入口，再关闭 bridge 调度器/服务，最后执行下面的 runtime 关闭流程。bridge 清理失败也会执行 runtime shutdown；工作区锁最后释放。
 
 scene、schedule、mcp 和 proactive 的五个固定旧文件在插件加载前迁入 `plugin-data/`，已有新目标优先，旧来源核对后归档；失败阻止启动。迁移先于待执行安装/卸载，使用户要求的插件数据删除也覆盖迁入文件。`init_workspace` 在配置加载和预建空文件前执行同一迁移；直接调用 `AppRuntime.start()` 也会处理。代际准备和热重载不迁移文件。路径与恢复边界见[存储决策](../../decisions/2026-11-04-plugin-storage-paths.md)。
 

@@ -15,6 +15,7 @@
     "apps/backend/agent",
     "apps/backend/bootstrap",
     "apps/backend/bus",
+    "apps/backend/client_api",
     "apps/backend/conversation",
     "apps/backend/core",
     "apps/backend/desktop_bridge",
