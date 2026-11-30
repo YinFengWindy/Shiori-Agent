@@ -13,6 +13,7 @@ A1 的随机回环 WebSocket 通过私有 stdout 把启动凭据交给 Electron�
 - `client_api.access` 与 `access_store` 管理实例标识、启用状态、HTTPS origin、端口、配对票据和设备授权。控制器由 `main.serve_bridge` 创建一次，不随模型配置换代。退出时先关闭手机入口，再关闭 bridge 和 runtime。
 - `client_api.remote_server` 管理 HTTP/WS、实际代理来源与 Origin、Cookie、连接租约和有界收发。监听故障作为手机连接状态上报，不终止 Windows 本地服务。
 - `client_api.gateway` 与投影模块只接受明确的角色/主聊天操作。它通过 `DesktopBridgeServer.invoke` 使用已有 dispatcher，在排队后、执行前重新检查授权。断线不取消已接纳的业务回合。
+- 公网业务调用的接纳额度归进程中的实际未完成请求所有，连接断开不能退还额度；超额请求立即收到繁忙响应，不建立更多等待者。本机可信流和撤销控制不使用这份公网额度。进程关闭时同步结束尚未执行的响应等待。
 - `client_api.media` 只为角色/消息明确引用的媒体签发不透明资源引用，读取仍要求设备鉴权和路径边界复核。客户端不能传任意本机路径。
 - Windows 的 `remote.*` 管理操作只由可信本机流调用，不进入公网业务网关。桌面“手机连接”独立于模型设置事务，不把设备凭据存进 renderer 配置。
 

@@ -23,6 +23,8 @@ logger = logging.getLogger("desktop.bridge")
 ReadLine = Callable[[], Awaitable[str | None]]
 WritePayload = Callable[[dict[str, Any]], Awaitable[None]]
 LocalControl = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any] | None]]
+# Public connection slots do not own work that survives their disconnection.
+_MAX_PENDING_INVOCATIONS = 64
 
 
 class DesktopBridgeServer:
@@ -58,6 +60,7 @@ class DesktopBridgeServer:
         self._connections: set[asyncio.Task[Any]] = set()
         self._close_task: asyncio.Task[None] | None = None
         self._local_control: LocalControl | None = None
+        self._invocations: set[asyncio.Future[BridgeResponse]] = set()
 
     def set_local_control(self, handler: LocalControl) -> None:
         """Install process controls reachable only from the trusted local transport."""
@@ -77,13 +80,18 @@ class DesktopBridgeServer:
         """
         if self._closing.is_set():
             raise RuntimeError("desktop bridge 已关闭")
+        if len(self._invocations) >= _MAX_PENDING_INVOCATIONS:
+            return BridgeResponse(
+                id=str(request.get("id") or "bridge-request"),
+                type="response",
+                method=str(request.get("method") or "bridge.internal"),
+                error=BridgeError("busy", "手机请求繁忙，请稍后重试"),
+            )
         result: asyncio.Future[BridgeResponse] = (
             asyncio.get_running_loop().create_future()
         )
-        # A disconnected caller may no longer await a later authorization error.
-        result.add_done_callback(
-            lambda done: None if done.cancelled() else done.exception()
-        )
+        self._invocations.add(result)
+        result.add_done_callback(self._release_invocation)
 
         async def execute() -> None:
             try:
@@ -100,6 +108,13 @@ class DesktopBridgeServer:
 
         self._dispatcher.submit(request, execute)
         return await asyncio.shield(result)
+
+    def _release_invocation(self, result: asyncio.Future[BridgeResponse]) -> None:
+        # Release only actual completion, never the lifetime of a socket waiter.
+        self._invocations.discard(result)
+        if not result.cancelled():
+            # A disconnected caller may no longer await an authorization error.
+            _ = result.exception()
 
     async def _execute(
         self, request: dict[str, Any], *, local: bool = False
@@ -264,9 +279,17 @@ class DesktopBridgeServer:
         if self._connections:
             _ = await asyncio.gather(*tuple(self._connections), return_exceptions=True)
         await run_cleanup_steps(
-            ("bridge.requests.close", lambda: self._dispatcher.aclose(cancel=True)),
+            ("bridge.requests.close", self._close_requests),
             ("bridge.service.close", self.service.aclose),
         )
+
+    async def _close_requests(self) -> None:
+        try:
+            await self._dispatcher.aclose(cancel=True)
+        finally:
+            # Jobs cancelled while waiting for a lane never enter execute().
+            for result in tuple(self._invocations):
+                _ = result.cancel()
 
     async def serve_stdio(self, *, output: TextIO | None = None) -> None:
         """Attach the legacy JSON-lines adapter; its owner decides when to exit."""
