@@ -72,6 +72,7 @@ class DesktopBridgeServer:
         self.service.start_background_tasks()
         writer = BridgeStreamWriter(write_payload)
         disconnected = asyncio.Event()
+        plugin_contexts: dict[tuple[str, str], str] = {}
 
         async def _emit(payload: dict[str, Any]) -> None:
             # Delivery belongs to this connection. A disconnected or slow reader
@@ -98,9 +99,38 @@ class DesktopBridgeServer:
                         details={"detail": summarize_exception_for_user(exc)},
                     ),
                 )
+            _track_plugin_context(request, response)
             # Responses are private to their initiating connection, even when
             # another client happens to use the same request id.
             await _emit(response.to_dict())
+
+        def _track_plugin_context(
+            request: dict[str, Any], response: BridgeResponse
+        ) -> None:
+            payload = request.get("payload")
+            if response.error is not None or not isinstance(payload, dict):
+                return
+            method = request.get("method")
+            owner = str(payload.get("owner") or "")
+            generation = str(payload.get("generation") or "")
+            if method == "plugins.communication.open":
+                generation = str(response.payload.get("generation") or "")
+                if disconnected.is_set():
+                    # An accepted open may finish after its socket has gone.
+                    self.service.release_plugin_context(
+                        owner=owner, generation=generation
+                    )
+                else:
+                    plugin_contexts[(generation, owner)] = str(
+                        payload.get("renderer") or ""
+                    )
+            elif method == "plugins.communication.close":
+                plugin_contexts.pop((generation, owner), None)
+            elif method == "plugins.communication.disconnect":
+                renderer = str(payload.get("renderer") or "")
+                for key, context_renderer in tuple(plugin_contexts.items()):
+                    if context_renderer == renderer:
+                        plugin_contexts.pop(key)
 
         async def _read_requests() -> None:
             while not self._closing.is_set():
@@ -145,6 +175,11 @@ class DesktopBridgeServer:
         finally:
             disconnected.set()
             self.service.remove_event_listener(_emit)
+            # A renderer id survives socket reconnects. Revoke exact owners so
+            # a new connection's freshly opened contexts remain untouched.
+            for generation, owner in plugin_contexts:
+                self.service.release_plugin_context(owner=owner, generation=generation)
+            plugin_contexts.clear()
             for task in tasks:
                 _ = task.cancel()
             _ = await asyncio.gather(*tasks, return_exceptions=True)

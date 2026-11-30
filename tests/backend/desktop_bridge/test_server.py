@@ -206,3 +206,98 @@ async def test_process_close_cancels_work_and_releases_all_connections(
         assert cancelled.is_set()
         assert first.task.done() and second.task.done()
         assert not local_bridge.service.has_event_listeners
+
+
+def enable_probe_communication(bridge):
+    """Control only the kernel declaration lookup; use real communication state."""
+    communication = bridge.service._current.service.plugin_rpc_registry.communication
+    communication.bind_resolver(lambda plugin: () if plugin == "probe" else None)
+
+
+async def open_context(client, owner):
+    await client.send(
+        "plugins.communication.open",
+        {"plugin_id": "probe", "owner": owner, "renderer": "same-document"},
+    )
+    opened = await client.receive(method="plugins.communication.open")
+    assert opened["error"] is None
+    return {"plugin_id": "probe", "owner": owner, **opened["payload"]}
+
+
+async def test_disconnect_releases_only_its_plugin_contexts_and_allows_reconnect(
+    local_bridge,
+):
+    enable_probe_communication(local_bridge)
+    async with clients(local_bridge) as (provider, consumer):
+        old_context = await open_context(provider, "old-provider")
+        live_context = await open_context(consumer, "still-connected")
+        await provider.send(
+            "plugins.communication.register", {**old_context, "name": "sample"}
+        )
+        assert (await provider.receive())["error"] is None
+        await consumer.send(
+            "plugins.communication.call", {**live_context, "name": "sample"}
+        )
+        request = await provider.receive(method="probe.__request", frame_type="event")
+        assert request["payload"]["owner"] == "old-provider"
+        await provider.close()
+        failed_call = await consumer.receive(method="plugins.communication.call")
+        assert failed_call["error"]["code"] == "plugin_unavailable"
+        # A shared renderer id does not make the other connection's owner ours.
+        await consumer.send("plugins.communication.resolve", live_context)
+        assert (await consumer.receive())["payload"]["available"] is True
+        new_context = await open_context(consumer, "new-provider")
+        await consumer.send(
+            "plugins.communication.register", {**new_context, "name": "sample"}
+        )
+        assert (await consumer.receive())["error"] is None
+
+
+@pytest.mark.parametrize("delay_after_open", [False, True])
+async def test_open_finishing_after_disconnect_does_not_leave_an_owner(
+    local_bridge, monkeypatch, delay_after_open
+):
+    enable_probe_communication(local_bridge)
+    waiting, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = local_bridge.service.handle
+    generation = (
+        local_bridge.service._current.service.plugin_rpc_registry.communication.generation
+    )
+
+    async def handle(request, **kwargs):
+        if request["method"] != "plugins.communication.open":
+            return await original(request, **kwargs)
+        response = None
+        if delay_after_open:
+            response = await original(request, **kwargs)
+        waiting.set()
+        await release.wait()
+        if not delay_after_open:
+            response = await original(request, **kwargs)
+        finished.set()
+        return response
+
+    monkeypatch.setattr(local_bridge.service, "handle", handle)
+    async with clients(local_bridge) as (first, second):
+        await first.send(
+            "plugins.communication.open",
+            {
+                "plugin_id": "probe",
+                "owner": "late-owner",
+                "renderer": "old-document",
+            },
+        )
+        await asyncio.wait_for(waiting.wait(), 3)
+        await first.close()
+        release.set()
+        await asyncio.wait_for(finished.wait(), 3)
+        await second.send(
+            "plugins.communication.resolve",
+            {
+                "plugin_id": "probe",
+                "owner": "late-owner",
+                "generation": generation,
+            },
+        )
+        rejected = await second.receive()
+        assert rejected["error"]["code"] == "plugin_invalid_owner"

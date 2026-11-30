@@ -141,6 +141,8 @@ Windows 插件的 UI/background/surface 和本机执行入口继续由 Windows �
 
 本分支的 A1 实现：进程拥有一份 `DesktopBridgeServer`、业务服务和调度器；每个连接只拥有 reader/writer，聊天事件使用服务广播。`client_api.server` 提供随机 loopback 端口和每次启动的私有凭据，拒绝网页 Origin；Windows 默认经同一 WebSocket 协议访问。stdout 只交付私有启动信息，stdin EOF 控制进程退出。旧 CLI stdio 入口作为同一服务的薄适配保留。工作区使用操作系统文件锁阻止双 runtime 写入。socket 重连不会重启后端或自动重放未决请求；完整发送去重和会话恢复仍归 A4。
 
+插件通信上下文也归创建它的连接：按成功 `open` 返回的 generation 和 owner 精确登记、断线回收；迟到的 `open` 完成后立即回收。其他连接的上下文和整个 registry 保持有效，避免桌面后台重连时因旧 handler 残留而无法注册。
+
 **A2 — 手机可从外网配对连接本机并使用电脑后端工具。** 依赖：A1。
 
 增加手机接入开关、实例地址、正式 Cloudflare Tunnel 的 HTTPS 入口配置、单主人设备配对/撤销与平台登记；区分 Windows 本地可信启动和手机接入；为 Android 开放明确的角色/聊天/媒体接口，并让手机发起的角色回合沿用电脑后端的工具配置与权限。关闭手机接入时停止外部接入授权，不影响 Windows 本地使用。
