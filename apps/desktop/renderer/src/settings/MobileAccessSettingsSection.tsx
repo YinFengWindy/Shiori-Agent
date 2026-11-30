@@ -58,18 +58,21 @@ export function MobileAccessSettingsSection() {
         <SettingsField label="Tunnel 本机目标"><output className="select-all break-all font-mono">{status.local_url}</output></SettingsField>
       </div> : null}
       {status?.error ? <InlineError message={status.error} /> : null}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="grid gap-3 pb-5">
+        <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={compactGhostButtonClass} disabled={disabled || dirty || status?.listener_state !== "listening"} onClick={() => void access.checkConnection()}>
           <ArrowClockwiseIcon className="h-4 w-4" aria-hidden="true" />检查外网连接
         </button>
         {access.check?.ok ? <span className="text-body-sm text-success-text" role="status">{access.check.message}</span> : null}
+        </div>
+        {access.check && !access.check.ok ? <InlineError message={access.check.message} /> : null}
       </div>
-      {access.check && !access.check.ok ? <InlineError message={access.check.message} /> : null}
     </SettingsGroup>
     <MobileAccessPairingPanel pairing={access.pairing} remainingMs={access.remainingMs}
       disabled={disabled || dirty || status?.listener_state !== "listening"}
       onCreate={() => void access.createPairing()} onDismiss={access.clearPairing} />
     <SettingsGroup title="已配对设备">
+      <div className="py-5">
       {status?.devices.length ? <ul className="m-0 grid list-none gap-4 p-0">
         {status.devices.map((device) => <li key={device.id} className="flex flex-wrap items-center justify-between gap-3">
           <div className="grid min-w-0 gap-1">
@@ -80,6 +83,7 @@ export function MobileAccessSettingsSection() {
           <button type="button" className={compactDangerGhostButtonClass} disabled={disabled} aria-label={`撤销 ${device.name}`} onClick={() => setPendingDevice(device)}>撤销</button>
         </li>)}
       </ul> : <span className="text-body-sm text-ink-muted">暂无已配对设备</span>}
+      </div>
     </SettingsGroup>
     <ConfirmDialog open={Boolean(pendingDevice)} title="撤销设备" persona={confirmPersonaLines.destructive}
       description={pendingDevice ? `${pendingDevice.name} 将立即断开，再次连接需要重新配对。` : ""}

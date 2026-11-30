@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import os
-import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from shiori_sdk.files.text import atomic_save_text
 
 
 def public_origin(value: object) -> str:
@@ -109,15 +109,4 @@ class RemoteAccessStore:
 
     def save(self, state: dict) -> None:
         """Replace a grant registry only after the complete new file is durable."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(
-            prefix=".remote-access-", dir=self.path.parent
-        )
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                json.dump(state, output, ensure_ascii=False)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_save_text(self.path, json.dumps(state, ensure_ascii=False))
