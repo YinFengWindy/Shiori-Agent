@@ -8,6 +8,7 @@ import ipaddress
 import json
 import logging
 import mimetypes
+import os
 import socket
 from collections.abc import Iterator
 from urllib.parse import urlsplit
@@ -350,6 +351,12 @@ class RemoteServer:
         """Bind before launching ASGI so port errors remain ordinary local failures."""
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._socket = listener
+        if os.name == "nt":
+            # Windows REUSEADDR can steal another listener's port.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # POSIX may retain closed connections in TIME_WAIT after shutdown.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
         listener.listen(128)
         listener.setblocking(False)

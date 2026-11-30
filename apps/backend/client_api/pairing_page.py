@@ -23,15 +23,15 @@ SCRIPT = """'use strict';
         status.textContent = `已连接 · ${data.device.name}`;
         form.hidden = true;
         ticket = '';
-      } else if (response.status === 401 && ticket) {
-        status.textContent = '请确认配对此设备';
-        form.hidden = false;
+      } else if (response.status === 401) {
+        status.textContent = ticket ? '请确认配对此设备' : '未配对，请在电脑端生成新的二维码';
+        form.hidden = !ticket;
       } else {
-        status.textContent = '未配对，请在电脑端生成新的二维码';
-        form.hidden = true;
+        throw new Error('连接不可用');
       }
     } catch {
       status.textContent = '无法连接电脑，请检查电脑和网络';
+      form.hidden = true;
       retry.hidden = false;
     }
   }
