@@ -58,7 +58,29 @@ class DesktopSessionPresenter:
             "updated_at": session.updated_at.isoformat(),
             "last_consolidated": session.last_consolidated,
             "metadata": dict(session.metadata),
+            "revision": self._session_store().session_revision(session.key),
         }
+
+    def serialize_snapshot(self, session: Session) -> dict[str, Any]:
+        """Read summary and latest page under one database snapshot."""
+        store = self._session_store()
+        with store.transaction():
+            meta = store.get_session_meta(session.key)
+            summary = self.serialize_summary(session)
+            if meta is not None:
+                summary.update(
+                    {
+                        key: meta[key]
+                        for key in (
+                            "created_at",
+                            "updated_at",
+                            "last_consolidated",
+                            "metadata",
+                        )
+                    }
+                )
+            page = self.serialize_page(session)
+            return {"session": summary, "page": page, "revision": summary["revision"]}
 
     def serialize_message(self, message: dict[str, Any]) -> dict[str, Any]:
         """Serializes one message using the same desktop sanitization contract."""
@@ -89,6 +111,7 @@ class DesktopSessionPresenter:
         page["messages"] = [
             self.serialize_message(message) for message in page["messages"]
         ]
+        page["revision"] = store.session_revision(session.key)
         return page
 
     def serialize_around(

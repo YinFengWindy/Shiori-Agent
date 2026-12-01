@@ -15,6 +15,8 @@ from core.roles import RoleStore
 from desktop_bridge.request_dispatcher import BridgeRequestDispatcher
 from desktop_bridge.runtime.factory import build_desktop_service
 from desktop_bridge.stream_writer import BridgeStreamWriter
+from desktop_bridge import operation_context
+from desktop_bridge.chat_operations import operation_for_send
 from shiori_sdk.bridge import BridgeError, BridgeResponse
 from shiori_sdk.errors import summarize_exception_for_user
 
@@ -71,6 +73,8 @@ class DesktopBridgeServer:
         request: dict[str, Any],
         *,
         before_execute: Callable[[], None] | None = None,
+        caller_scope: str = "local",
+        operation_fingerprint: str | None = None,
     ) -> BridgeResponse:
         """Schedule an internal business call on the same lane as local requests.
 
@@ -94,6 +98,10 @@ class DesktopBridgeServer:
         result.add_done_callback(self._release_invocation)
 
         async def execute() -> None:
+            scope_token = operation_context.caller_scope.set(caller_scope)
+            fingerprint_token = operation_context.operation_fingerprint.set(
+                operation_fingerprint
+            )
             try:
                 if before_execute is not None:
                     before_execute()
@@ -105,6 +113,9 @@ class DesktopBridgeServer:
                 result.set_exception(exc)
             else:
                 result.set_result(response)
+            finally:
+                operation_context.caller_scope.reset(scope_token)
+                operation_context.operation_fingerprint.reset(fingerprint_token)
 
         self._dispatcher.submit(request, execute)
         return await asyncio.shield(result)
@@ -122,6 +133,43 @@ class DesktopBridgeServer:
         request_id = str(request.get("id") or "").strip() or "bridge-request"
         method = str(request.get("method") or "").strip() or "bridge.internal"
         try:
+            # A retry must resolve its durable receipt before runtime admission
+            # can reject it as busy or treat it as a natural-chat supplement.
+            payload = request.get("payload", {})
+            if (
+                method == "chat.send"
+                and isinstance(payload, dict)
+                and "operation_id" in payload
+            ):
+                operation = operation_for_send(
+                    payload, str(payload.get("turn_id") or request_id)
+                )
+                if operation is not None:
+                    token = operation_context.operation_fingerprint.set(
+                        operation.fingerprint
+                    )
+                    try:
+                        existing = await self.service.handle(
+                            {
+                                "id": request_id,
+                                "method": "chat.operation",
+                                "payload": {
+                                    "role_id": payload.get("role_id"),
+                                    "operation_id": operation.operation_id,
+                                },
+                            },
+                            emit_event=self.service.publish_event,
+                        )
+                    finally:
+                        operation_context.operation_fingerprint.reset(token)
+                    if existing.error is not None or existing.payload.get("found"):
+                        return BridgeResponse(
+                            request_id,
+                            "response",
+                            method,
+                            existing.payload,
+                            existing.error,
+                        )
             if (
                 local
                 and self._local_control is not None
