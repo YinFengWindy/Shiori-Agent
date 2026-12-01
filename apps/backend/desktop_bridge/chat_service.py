@@ -826,10 +826,14 @@ class DesktopChatService:
                 ),
                 "interrupted",
             )
-            self._session_manager._store.finish_chat_operations(
-                turn.session_key, turn.turn_id, status
-            )
-            await complete_despite_cancellation(self._flush_deferred_events(turn))
+            try:
+                self._session_manager._store.finish_chat_operations(
+                    turn.session_key, turn.turn_id, status
+                )
+            finally:
+                # Storage failure must still release clients waiting for the
+                # terminal event; the persistence error continues to propagate.
+                await complete_despite_cancellation(self._flush_deferred_events(turn))
 
     async def _publish_interrupted_turn(
         self,

@@ -85,6 +85,94 @@ async def test_durable_operation_retries_do_not_restart_tools_or_restore_undone_
     assert artifact.read_text(encoding="utf-8") == "executed\n"
 
 
+async def test_receipt_does_not_bind_to_a_recreated_roles_new_message(
+    local_bridge, monkeypatch
+):
+    """Role deletion may reset seq, but cannot reuse a prior acceptance identity."""
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+
+    async def finished_turn(**_kwargs):
+        return None
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
+
+    async def invoke(method, **payload):
+        result = await local_bridge.invoke(
+            {"id": "request", "method": method, "payload": payload},
+            caller_scope="device:phone",
+        )
+        assert result.error is None
+        return result.payload
+
+    role = {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
+    await invoke("roles.create", **role)
+    old = {"role_id": "mira", "content": "old", "operation_id": "old", "turn_id": "old"}
+    first = await invoke("chat.send", **old)
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    await invoke("roles.delete", role_id="mira")
+    await invoke("roles.create", **role)
+    second = await invoke(
+        "chat.send", role_id="mira", content="new", operation_id="new", turn_id="new"
+    )
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    assert first["message"]["id"] == second["message"]["id"]
+    replay = await invoke("chat.send", **old)
+    assert replay["message"] is None
+    assert service.session_manager._store.count_messages("role:mira") == 1
+
+
+async def test_receipt_storage_failure_still_publishes_the_turn_terminal(
+    local_bridge, monkeypatch
+):
+    """A failed receipt write must not strand clients in the sending state."""
+    import sqlite3
+
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    release = asyncio.Event()
+    events = []
+
+    async def turn(*, emit_event, request_id, **_kwargs):
+        await release.wait()
+        await emit_event(
+            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+        )
+
+    async def receive(event):
+        events.append(event)
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
+    service.add_event_listener(receive)
+    created = await local_bridge.invoke(
+        {
+            "id": "create",
+            "method": "roles.create",
+            "payload": {"role_id": "mira", "name": "Mira", "system_prompt": "test"},
+        }
+    )
+    assert created.error is None
+    sent = await local_bridge.invoke(
+        {
+            "id": "send",
+            "method": "chat.send",
+            "payload": {"role_id": "mira", "content": "hello", "operation_id": "op"},
+        }
+    )
+    assert sent.error is None
+    task = service.chat_service._tasks_by_session["role:mira"].task
+    store = service.session_manager._store
+    store._conn.execute("PRAGMA query_only=ON")
+    try:
+        release.set()
+        with pytest.raises(sqlite3.OperationalError):
+            await task
+        assert any(event["method"] == "chat.done" for event in events)
+        assert not service.chat_service.is_busy("role:mira")
+    finally:
+        store._conn.execute("PRAGMA query_only=OFF")
+
+
 async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_after_restart(
     local_bridge, monkeypatch
 ):
