@@ -301,3 +301,182 @@ async def test_open_finishing_after_disconnect_does_not_leave_an_owner(
         )
         rejected = await second.receive()
         assert rejected["error"]["code"] == "plugin_invalid_owner"
+
+
+async def test_local_controls_bypass_busy_mutation_but_internal_invoke_cannot_call_them(
+    local_bridge, monkeypatch
+):
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = local_bridge.service.handle
+    revoked = False
+
+    async def control(method, _payload):
+        nonlocal revoked
+        if method == "remote.devices.revoke":
+            revoked = True
+            return {"revoked": True}
+        return None
+
+    async def handle(request, **kwargs):
+        if request["method"] == "roles.create":
+            entered.set()
+            await release.wait()
+        return await original(request, **kwargs)
+
+    local_bridge.set_local_control(control)
+    monkeypatch.setattr(local_bridge.service, "handle", handle)
+    async with clients(local_bridge) as (first, second):
+        await first.send("roles.create", {"name": "Mira", "system_prompt": "test"})
+        await entered.wait()
+        forbidden = await local_bridge.invoke(
+            {"id": "public", "method": "remote.devices.revoke", "payload": {}}
+        )
+        assert forbidden.error is not None and not revoked
+        await second.send("remote.devices.revoke")
+        assert (await second.receive())["payload"]["revoked"] is True
+        release.set()
+        assert (await first.receive())["error"] is None
+
+
+async def test_cancelling_internal_caller_does_not_cancel_accepted_mutation(
+    local_bridge, monkeypatch
+):
+    entered, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = local_bridge.service.handle
+
+    async def handle(request, **kwargs):
+        entered.set()
+        await release.wait()
+        result = await original(request, **kwargs)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(local_bridge.service, "handle", handle)
+    caller = asyncio.create_task(
+        local_bridge.invoke(
+            {
+                "id": "public",
+                "method": "roles.create",
+                "payload": {"role_id": "mira", "name": "Mira", "system_prompt": "test"},
+            }
+        )
+    )
+    await entered.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    release.set()
+    await asyncio.wait_for(finished.wait(), 3)
+    assert local_bridge.role_store.get_role("mira") is not None
+
+
+async def test_disconnected_callers_keep_pending_admission_until_work_completes(
+    local_bridge, monkeypatch
+):
+    """Reconnecting cannot turn a bounded public queue into unlimited work."""
+    monkeypatch.setattr("desktop_bridge.server._MAX_PENDING_INVOCATIONS", 3)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = local_bridge.service.handle
+
+    async def handle(request, **kwargs):
+        if request["method"] == "roles.create":
+            entered.set()
+            await release.wait()
+        return await original(request, **kwargs)
+
+    monkeypatch.setattr(local_bridge.service, "handle", handle)
+    revoked = False
+
+    async def control(method, _payload):
+        nonlocal revoked
+        if method == "remote.devices.revoke":
+            revoked = True
+            return {"revoked": True}
+        return None
+
+    local_bridge.set_local_control(control)
+    async with clients(local_bridge) as (owner, local):
+        await owner.send(
+            "roles.create", {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
+        )
+        await asyncio.wait_for(entered.wait(), 3)
+        try:
+            for cycle in range(3):
+                caller = asyncio.create_task(
+                    local_bridge.invoke(
+                        {
+                            "id": f"connection-{cycle}",
+                            "method": "session.openByRole",
+                            "payload": {"role_id": "mira"},
+                        }
+                    )
+                )
+                await asyncio.sleep(0)
+                caller.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await caller
+            rejected = await asyncio.wait_for(
+                local_bridge.invoke(
+                    {
+                        "id": "over-capacity",
+                        "method": "session.openByRole",
+                        "payload": {"role_id": "mira"},
+                    }
+                ),
+                0.5,
+            )
+            assert rejected.id == "over-capacity"
+            assert rejected.method == "session.openByRole"
+            assert rejected.error is not None and rejected.error.code == "busy"
+            # Only accepted work remains; the rejected request added no waiter.
+            assert len(local_bridge._dispatcher._tasks) == 4
+            await local.send("health")
+            assert (await local.receive(method="health"))["payload"]["ok"]
+            await local.send("remote.devices.revoke")
+            assert (await local.receive(method="remote.devices.revoke"))[
+                "error"
+            ] is None
+            assert revoked
+        finally:
+            release.set()
+        assert (await owner.receive(method="roles.create"))["error"] is None
+        async with asyncio.timeout(3):
+            while local_bridge._dispatcher._tasks:
+                await asyncio.sleep(0)
+        recovered = await local_bridge.invoke(
+            {
+                "id": "new-capacity",
+                "method": "session.openByRole",
+                "payload": {"role_id": "mira"},
+            }
+        )
+        assert recovered.error is None
+        assert recovered.payload["session"]["key"] == "role:mira"
+
+
+async def test_shutdown_settles_invocations_that_never_entered_execution(
+    local_bridge, monkeypatch
+):
+    """Dispatcher cancellation before execute must still wake invoke callers."""
+    entered = asyncio.Event()
+
+    async def blocked_handle(_request, **_kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(local_bridge.service, "handle", blocked_handle)
+    first = asyncio.create_task(
+        local_bridge.invoke({"id": "running", "method": "roles.create"})
+    )
+    await asyncio.wait_for(entered.wait(), 3)
+    queued = asyncio.create_task(
+        local_bridge.invoke({"id": "queued", "method": "roles.create"})
+    )
+    await asyncio.sleep(0)
+    assert not queued.done()
+    await asyncio.wait_for(local_bridge.aclose(), 3)
+    outcomes = await asyncio.wait_for(
+        asyncio.gather(first, queued, return_exceptions=True), 0.5
+    )
+    assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
+    assert not local_bridge._invocations

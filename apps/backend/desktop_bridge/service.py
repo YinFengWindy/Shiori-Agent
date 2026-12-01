@@ -143,6 +143,9 @@ class DesktopBridgeService:
         self._event_listeners: set[
             Callable[[dict[str, Any]], Awaitable[None] | None]
         ] = set()
+        self._plugin_event_listeners: set[
+            Callable[[dict[str, Any]], Awaitable[None] | None]
+        ] = set()
         self._role_deleted_listener = self._on_role_deleted
         self._role_created_listener = self._on_role_created
         self.role_service = role_service or RoleAggregateService.from_runtime(
@@ -428,8 +431,15 @@ class DesktopBridgeService:
     def add_event_listener(
         self,
         listener: Callable[[dict[str, Any]], Awaitable[None] | None],
+        *,
+        plugin_events: bool = True,
     ) -> None:
+        """Subscribe business events; only trusted transports receive plugin IPC."""
         self._event_listeners.add(listener)
+        if plugin_events:
+            self._plugin_event_listeners.add(listener)
+        else:
+            self._plugin_event_listeners.discard(listener)
 
     def _on_role_deleted(self, role_id: str) -> None:
         clean_role_id = str(role_id or "").strip()
@@ -454,6 +464,7 @@ class DesktopBridgeService:
         listener: Callable[[dict[str, Any]], Awaitable[None] | None],
     ) -> None:
         self._event_listeners.discard(listener)
+        self._plugin_event_listeners.discard(listener)
 
     def release_plugin_context(self, *, owner: str, generation: str) -> None:
         """Release one disconnected transport's owner in its original generation."""
@@ -498,6 +509,7 @@ class DesktopBridgeService:
         )
         self.event_bus.off(PluginBridgeEvent, self._plugin_event_listener)
         self._event_listeners.clear()
+        self._plugin_event_listeners.clear()
         self._change_pushes.cancel_all()
         await self._change_pushes.drain()
         if self.plugin_rpc_registry is not None:
@@ -513,22 +525,22 @@ class DesktopBridgeService:
         # Retiring and current generations can share a bus; only the owning transport forwards it.
         if (
             event.registry is not self._plugin_event_registry
-            or not self._event_listeners
+            or not self._plugin_event_listeners
         ):
             return
-        await self._broadcast_event(
-            {
-                "id": event.method,
-                "pluginGeneration": (
-                    self.plugin_rpc_registry.communication.generation
-                    if self.plugin_rpc_registry
-                    else ""
-                ),
-                "type": "event",
-                "method": event.method,
-                "payload": event.payload,
-            }
-        )
+        payload = {
+            "id": event.method,
+            "pluginGeneration": (
+                self.plugin_rpc_registry.communication.generation
+                if self.plugin_rpc_registry
+                else ""
+            ),
+            "type": "event",
+            "method": event.method,
+            "payload": event.payload,
+        }
+        for listener in tuple(self._plugin_event_listeners):
+            await self._emit_event(listener, payload)
         event.dispatched = True
 
     def start_background_tasks(self) -> None:

@@ -14,6 +14,7 @@ source_paths:
   - plugins/novelai/backend/storage.py
   - apps/backend/infra/persistence/
   - packages/sdk/python/shiori_sdk/files/
+  - apps/backend/client_api/access_store.py
 related:
   - ../modules/roles.md
   - ../modules/conversations-and-sessions.md
@@ -42,6 +43,7 @@ Shiori 是本地优先应用。默认工作区为 `~/.shiori/workspace`（`core/
 | MCP 服务器登记 | `plugins/mcp/backend/registry.py`（`plugin-data/mcp/mcp_servers.json`） | MCP 插件和 proactive 客户端共用同一文件 |
 | 主动推送诊断日志 | `plugins/proactive/backend/traces.py`（`plugin-data/proactive/logs/proactive_config_trace.jsonl`、`proactive_rate_trace.jsonl`） | 角色数据库与 Drift 状态仍在 `roles/<id>/` |
 | 账号投递与用户身份 | `core/accounts/delivery_ledger.py`（`account_deliveries.sqlite3`）、`core/identity/store.py`（`user_identities.json`） | 渠道账号与身份配对 |
+| 手机入口与设备授权 | `client_api/access_store.py`（`remote-access.json`） | 独立于模型设置；保存实例 origin/端口、设备凭据摘要及撤销/到期时间，不保存一次性配对票据或明文凭据 |
 | 插件包与插件状态 | `agent/plugin_host/`、`desktop_bridge/runtime/plugin_package_*.py`（外部插件包在 `plugins/`，私有数据与 KV 在 `plugin-data/<id>/`，待执行安装事务在 `private_runtime/plugin-operations/`） | 卸载插件时同时处理私有数据 |
 
 ## 持久化原则

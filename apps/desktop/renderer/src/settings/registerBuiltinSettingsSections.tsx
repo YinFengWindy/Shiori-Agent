@@ -5,6 +5,7 @@ import { AboutSettingsPage } from "./AboutSettingsPage";
 import { AdvancedSettingsSection } from "./AdvancedSettingsSection";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
 import { ModelsSettingsSection } from "./ModelsSettingsSection";
+import { MobileAccessSettingsSection } from "./MobileAccessSettingsSection";
 
 /** Wraps the standalone About page so it fits the registry's uniform component shape. */
 function AboutSection() {
@@ -40,6 +41,12 @@ export function registerBuiltinSettingsSections(): void {
     kind: "editor", slot: "settings.section", id: "advanced", label: "高级",
     subsections: [{ id: "general", label: "基础" }],
     Component: AdvancedSettingsSection,
+  }, "builtin");
+
+  pluginUiRegistry.registerSettingsSection({
+    kind: "standalone", slot: "settings.section", id: "mobile-access", label: "手机连接",
+    subsections: [{ id: "connection", label: "连接与设备" }],
+    Component: MobileAccessSettingsSection,
   }, "builtin");
 
   pluginUiRegistry.registerSettingsSection({

@@ -1,6 +1,6 @@
 # Windows 本地后端、Android 接入与后续服务器部署
 
-状态：范围、三阶段顺序和拆票已由维护者确认并授权发布。总跟踪 [#1049](https://github.com/YinFengWindy/Shiori-Agent/issues/1049) 与 10 个子 Issue 已创建；维护者已授权开始实施，本分支落地 A1，后续阶段尚未实现。B3 的能力选择和 C 阶段细节仍在对应任务启动前确认。
+状态：范围、三阶段顺序和拆票已由维护者确认并授权发布。总跟踪 [#1049](https://github.com/YinFengWindy/Shiori-Agent/issues/1049) 与 10 个子 Issue 已创建；A1 已通过 [PR #1060](https://github.com/YinFengWindy/Shiori-Agent/pull/1060) 合并，维护者已授权继续 A2。A2 的正式域名/Tunnel 与移动网络验收尚未完成，B3 的能力选择和 C 阶段细节仍在对应任务启动前确认。
 
 阶段 A 详细评审修订：维护者明确手机连接电脑后端时可以使用电脑工具，并选择正式 Cloudflare Tunnel 作为首版远程接入方案，已有域名可供配置。2026-11-30 已确认按此方案推进；相关边界已同步 #1049/#1051 并回读核对。本文已修正此前把平台插件分工扩大为调用禁令的条款。A1 只提供本机可信连接；实际域名及 DNS 状态尚未核实，未配置隧道或发布外部入口。
 
@@ -213,8 +213,8 @@ Windows 插件的 UI/background/surface 和本机执行入口继续由 Windows �
 
 | 任务 | Issue | 依赖 | 当前状态 |
 | --- | --- | --- | --- |
-| A1 多客户端本地后端 | [#1050](https://github.com/YinFengWindy/Shiori-Agent/issues/1050) | 无 | 本分支已实现；交付与验收证据见关联 PR |
-| A2 外网配对连接 | [#1051](https://github.com/YinFengWindy/Shiori-Agent/issues/1051) | A1 | 未实施；已选正式 Cloudflare Tunnel，配置与外网验收待实施 |
+| A1 多客户端本地后端 | [#1050](https://github.com/YinFengWindy/Shiori-Agent/issues/1050) | 无 | 已合并 PR #1060；本机多连接、真实 Electron 和进程关闭验收通过 |
+| A2 外网配对连接 | [#1051](https://github.com/YinFengWindy/Shiori-Agent/issues/1051) | A1 | 本分支实施；正式 Cloudflare Tunnel 配置与真实移动网络验收待完成 |
 | A3 共享聊天与媒体 | [#1052](https://github.com/YinFengWindy/Shiori-Agent/issues/1052) | A2 | 未实施 |
 | A4 一致性与恢复 | [#1053](https://github.com/YinFengWindy/Shiori-Agent/issues/1053) | A2 | 可与 A3 并行；联合 UI 验收依赖 A3 |
 | B1 Android 壳 | [#1054](https://github.com/YinFengWindy/Shiori-Agent/issues/1054) | A3、A4 | 未实施 |
@@ -244,7 +244,7 @@ A3/A4 可并行，但必须联合验收后才进入 B1。B3 的具体插件选�
 
 ## 验证、既有 Issue 与后续确认
 
-方案与 Issue 已发布；本分支实施 A1，并通过实际本机 socket、受控聊天与持久化、进程退出以及 Electron client 到 Python runtime 的定向验证。这里的客户端联调不等同于完整 Electron UI/安装包验收，也不证明 A2 的真实外网能力。每票运行受影响测试及直接调用者，保留 CI；不自动执行完整本地仓库测试。
+方案与 Issue 已发布；A1 已通过实际本机 socket、受控聊天与持久化、进程退出以及真实 Electron 角色/历史显示的定向验证，并经 CI 和独立复查后合并。这不等同于安装包安装/升级验收，也不证明 A2 的真实外网能力。A2 的配置步骤见 [手机接入手册](../_handbook/mobile-access.md)。每票运行受影响测试及直接调用者，保留 CI；不自动执行完整本地仓库测试。
 
 - A1/A2：bridge dispatcher/runtime 与连接清理、鉴权、手机调用电脑工具及执行位置的真实装配测试；真实外网 HTTPS/WSS 入口、隧道/代理、配对撤销与伪造 renderer 拒绝验收。
 - A3/A4：session/presenter/undo/媒体、请求接纳、renderer 分页和重连的定向测试；移动网络下的手机浏览器与 Windows 联合观察，覆盖代理中断和网络切换。

@@ -29,7 +29,11 @@ related:
 - `apps/desktop/renderer/src/`：React 界面，包含应用状态装配（`app/`）、聊天、角色、设置、记忆、手机（`phone/`，渠道会话浏览）、账号与身份、引导、插件管理与插件宿主服务（`plugins/`），以及插件后台宿主（`background/`）、surface 入口（`surface/`）和隐藏音频 renderer（`voice/`）。
 - `apps/backend/desktop_bridge/`：Python 业务边界。`request_dispatcher.py` 负责并发与写入顺序，`request_router.py` 只分发 RPC；plugin、account、identity、phone（含手机记忆与旁听）、role、session/task、chat 请求依次交给对应 request handler，再调用 owning service 与 presenter（没有独立的 image handler）。`DesktopBridgeService` 仅装配依赖、管理生命周期、广播事件并统一映射响应与错误；`runtime/service.py` 的 `ReloadableDesktopService` 是稳定端点，负责 `runtime.apply` / `runtime.status`、插件配置/列表/信任/安装卸载、渠道列表、角色任务列表和主动目标预览，并把其余请求路由到持有 lease 的 runtime generation。
 
-`apps/backend/client_api/` 提供本机 WebSocket 传输，所有连接复用进程拥有的 `DesktopBridgeServer`、业务服务和请求调度器。它只监听 `127.0.0.1` 的随机端口，拒绝网页 Origin，首帧验证私有启动管道交付的进程凭据。这里是 Windows 本地可信入口；手机配对、公网访问和 HTTP 媒体入口由后续 A2/A3 提供。
+`apps/backend/client_api/server.py` 提供本机可信 WebSocket 传输，所有连接复用进程拥有的 `DesktopBridgeServer`、业务服务和请求调度器。它只监听 `127.0.0.1` 的随机端口，拒绝网页 Origin，首帧验证私有启动管道交付的进程凭据。
+
+手机入口由同包的 `access.py`、`remote_server.py` 和 `gateway.py` 管理，默认关闭，独立监听配置的稳定回环端口供正式 Cloudflare Tunnel 转发。它使用设备配对 Cookie、精确的代理/Origin 校验，以及明确的请求/输出/事件投影；不直接暴露完整 desktop bridge。`DesktopBridgeServer.invoke` 复用已有 dispatcher，在真正执行前重新检查设备授权。手机聊天仍经过原有角色主会话和 Agent 工具权限；`media.py` 只授予明确引用的受支持媒体，禁止任意路径读取。普通聊天监听与 Windows 插件事件接收分开登记，公网监听者不会被误认为插件 renderer。
+
+Windows 的“设置 → 手机连接”通过本机专属 `remote.*` 控制开启、地址、端口、连接探测、二维码及撤销。设备凭据摘要位于工作区 `remote-access.json`，不进入 renderer 设置或模型配置。配对页是最小接入页；完整共享聊天与上传由 A3 提供。正式域名、Tunnel 与手机移动网络验收仍须单独记录，参见 [接入手册](../../_handbook/mobile-access.md)。
 
 `DesktopAppFrame.tsx` 只应装配状态、依赖与视图。bridge lifecycle、会话切换、角色管理、聊天交互、图片状态、UI effect 和导航历史已经按 hook 边界分离，新增行为应进入对应 hook/service，而不是重新堆回入口组件。
 
