@@ -4,6 +4,7 @@ import { mergeSessionMessage } from "../app/sessionMessagePagination";
 import { finalizeChatCancellation } from "../chat/chatStreamingState";
 import type { ChatState, ChatTransport, OperationReceipt, PendingOperation } from "./types";
 import type { OperationJournal } from "./operationJournal";
+import { getChatDraftSubmissionId } from "../chat/chatDraftStore";
 
 /** One sender/canceller for both hosts, with durable IDs and no automatic replay. */
 export function createChatOperations<S extends ChatSession>(transport: ChatTransport<S>, state: ChatState<S>, journal: OperationJournal) {
@@ -50,6 +51,7 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
     const session = state.read(roleId);
     if (!session || (!request.content.trim() && !request.attachments.length)) return false;
     const life = lifetime;
+    const draftSubmissionId = getChatDraftSubmissionId(request);
     let operation: PendingOperation | undefined, scope = "";
     try {
       const identity = transport.scope();
@@ -61,6 +63,7 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
         return false;
       }
       operation = pending ?? { roleId, request, operationId: crypto.randomUUID(), turnId: crypto.randomUUID(), messageId: crypto.randomUUID() };
+      if (draftSubmissionId) operation = { ...operation, draftSubmissionId };
       if (inFlight.has(operation.operationId)) return false;
       journal.put(scope, operation); // Storage failure stops before any network write.
       inFlight.add(operation.operationId);

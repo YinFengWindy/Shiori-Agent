@@ -49,13 +49,20 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
         // role dirty; continuous token traffic must not cause a busy refresh loop.
         if (!checkedWatermark && snapshot.watermark !== undefined && snapshot.observedWatermark !== snapshot.watermark) dirty.add(roleId);
         checkedWatermark = true;
+        await afterSync?.(roleId);
+        if (life !== lifetime) return null;
       } while (dirty.has(roleId));
-      await afterSync?.(roleId);
       return state.read(roleId) ?? session;
     })().catch((error: unknown) => {
       if (life === lifetime) state.report(error instanceof Error ? error.message : String(error));
       return null;
-    }).finally(() => { if (refreshes.get(roleId) === work) refreshes.delete(roleId); });
+    }).finally(() => {
+      if (refreshes.get(roleId) !== work) return;
+      refreshes.delete(roleId);
+      // A receipt failure or a queued event at Promise settlement must not
+      // discard the refresh requested while this role was still registered.
+      if (life === lifetime && dirty.has(roleId)) void sync(roleId);
+    });
     refreshes.set(roleId, work);
     return work;
   }

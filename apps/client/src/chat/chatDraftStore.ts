@@ -2,7 +2,9 @@ import type { ChatSendRequest } from "../shared/types";
 import { canSubmitChatMessage, normalizeChatAttachmentPaths } from "./chatComposerState";
 
 const emptyDraft: ChatSendRequest = { content: "", attachments: [], replyTarget: null };
-const drafts = new Map<string, { snapshot: ChatSendRequest; editRevision: number }>();
+type Submission = { id: string; request: ChatSendRequest; restored: boolean; accepted: boolean };
+const drafts = new Map<string, { snapshot: ChatSendRequest; editRevision: number; submission?: Submission }>();
+const submissionIds = new WeakMap<ChatSendRequest, string>();
 const listeners = new Set<() => void>();
 
 /** Desktop chats have one authoritative session per role, including while that session is loading. */
@@ -21,8 +23,8 @@ export function subscribeChatDrafts(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-function publishChatDraft(key: string, snapshot: ChatSendRequest, editRevision: number): void {
-  drafts.set(key, { snapshot, editRevision });
+function publishChatDraft(key: string, snapshot: ChatSendRequest, editRevision: number, submission?: Submission): void {
+  drafts.set(key, { snapshot, editRevision, submission });
   for (const listener of listeners) listener();
 }
 
@@ -41,7 +43,27 @@ export function appendImportedChatAttachments(key: string | null, paths: string[
   const current = getChatDraft(key);
   const attachments = normalizeChatAttachmentPaths([...current.attachments, ...paths]);
   if (attachments.length === current.attachments.length) return;
-  publishChatDraft(key, { ...current, attachments }, drafts.get(key)?.editRevision ?? 0);
+  const entry = drafts.get(key);
+  publishChatDraft(key, { ...current, attachments }, entry?.editRevision ?? 0, entry?.submission);
+}
+
+/** Capture a submission's ownership before its request is serialized or awaited. */
+export function getChatDraftSubmissionId(request: ChatSendRequest): string | undefined {
+  return submissionIds.get(request);
+}
+
+/** Acknowledge only the submitted/restored draft still owned by this exact send. */
+export function settleChatDraftSubmission(key: string | null, submissionId: string | undefined): void {
+  const entry = key ? drafts.get(key) : undefined;
+  const submission = entry?.submission;
+  if (!key || !entry || !submission || submission.id !== submissionId) return;
+  submission.accepted = true;
+  // Before submit's finally runs, the draft is already cleared. Mark acceptance
+  // so a concurrent unknown-result return cannot restore it afterwards.
+  if (!submission.restored) return;
+  publishChatDraft(key, { content: "", replyTarget: null,
+    attachments: entry.snapshot.attachments.filter(reference => !submission.request.attachments.includes(reference)),
+  }, entry.editRevision + 1);
 }
 
 /** Restores failed submissions unless explicitly edited, retaining any imports completed meanwhile. */
@@ -53,18 +75,25 @@ export async function submitChatDraft(
   if (!key || !canSubmitChatMessage(request.content, request.attachments)) return false;
   // Submission advances ownership too, so an older send cannot restore over a newer one.
   const editRevision = (drafts.get(key)?.editRevision ?? 0) + 1;
-  publishChatDraft(key, { content: "", attachments: [], replyTarget: null }, editRevision);
+  const submission: Submission = { id: crypto.randomUUID(), request, restored: false, accepted: false };
+  submissionIds.set(request, submission.id);
+  publishChatDraft(key, { content: "", attachments: [], replyTarget: null }, editRevision, submission);
   let sent = false;
   try {
     sent = await send(request);
     return sent;
   } finally {
-    if (!sent && drafts.get(key)?.editRevision === editRevision) {
+    const entry = drafts.get(key);
+    if (!sent && !submission.accepted && entry?.submission === submission && entry.editRevision === editRevision) {
       const imported = getChatDraft(key).attachments;
+      submission.restored = true;
       publishChatDraft(key, imported.length ? {
         ...request,
         attachments: normalizeChatAttachmentPaths([...request.attachments, ...imported]),
-      } : request, editRevision);
+      } : request, editRevision, submission);
+    } else if (entry?.submission === submission) {
+      // Metadata only: keep the stable visible snapshot and its subscribers.
+      drafts.set(key, { snapshot: entry.snapshot, editRevision: entry.editRevision });
     }
   }
 }

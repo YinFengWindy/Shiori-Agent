@@ -11,6 +11,8 @@ export type SessionSnapshot<S extends ChatSession> = {
 export type PendingOperation = {
   roleId: string; operationId: string; turnId: string; messageId: string;
   request: ChatSendRequest;
+  /** Local editor ownership, never sent to the backend or inferred from payload equality. */
+  draftSubmissionId?: string;
 };
 /** Transport-neutral receipt, including a message removed after acceptance. */
 export type OperationReceipt = {

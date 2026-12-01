@@ -36,7 +36,7 @@ export function useDesktopSessionState(args: DesktopSessionStateArgs) {
     ...args, ...cache, ...snapshot, ...pagination, ...roleList, latestCallbacks,
     fetchSession: async (roleId) => ({ error: null, session: await shared.sync(roleId) }),
   });
-  const retry = createDesktopChatRetry({ ...args, ...turns, ...snapshot, ...messages });
+  const retry = createDesktopChatRetry({ ...args, ...snapshot, ...messages, chat: shared });
 
   return {
     cacheRoleSession: cache.cacheRoleSession,

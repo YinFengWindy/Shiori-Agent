@@ -14,9 +14,9 @@ test("a rejected retry restores its error row and retains the RPC diagnostic", a
     throw new BridgeError("本地服务处理失败", "internal_error", { detail: "retry denied token=private-value" });
   } } } });
   const controller = createDesktopChatRetry({
-    activeRoleIdRef: { current: "mira" }, activeSessionRef, sendingSessionsRef: { current: {} }, latestTurnIdsRef: { current: {} },
-    reportSendFailure: (failure) => { reported = failure.message; }, markSessionSending: () => undefined,
-    isCurrentChatTurn: () => true, completeChatTurn: () => undefined,
+    activeRoleIdRef: { current: "mira" }, activeSessionRef, sendingSessionsRef: { current: {} },
+    reportSendFailure: (failure) => { reported = failure.message; },
+    chat: { beginTurn: () => undefined, isCurrent: () => true, complete: () => undefined },
     updateCommittedActiveSession: (updater) => { activeSessionRef.current = updater(activeSessionRef.current); },
     appendSessionErrorMessage: (_key, content) => { restored = content; },
   });

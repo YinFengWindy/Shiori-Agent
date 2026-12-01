@@ -352,14 +352,15 @@ export function ChatSurface({
 
   const handleQuoteMessage = useCallback((message: SessionMessage, messageKey: string, sender: string) => {
     const content = getChatMessageReplyContent(message);
-    if (!content || activeSession?.key !== draftKey) return;
+    // Authorization scopes namespace drafts; the session still belongs to its role.
+    if (!content || !draftKey || activeSession?.key !== `role:${activeRoleId}`) return;
     updateChatDraft(draftKey, (current) => ({ ...current, replyTarget: {
       messageId: messageKey,
       content,
       sender,
       preview: summarizeChatReplyContent(content),
     } }));
-  }, [activeSession?.key, draftKey]);
+  }, [activeRoleId, activeSession?.key, draftKey]);
 
   const handlePickSuggestion = useCallback((text: string) => {
     updateChatDraft(draftKey, (current) => ({ ...current, content: text }));

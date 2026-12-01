@@ -9,6 +9,7 @@ import { RoleList } from "../roles/RoleList";
 import { copyTextToClipboard } from "../shared/clipboard";
 import { primaryButtonClass } from "../shared/styles";
 import { useWebChat } from "./useWebChat";
+import { useWebMessageNavigation } from "./useWebMessageNavigation";
 import { discardUploads, uploadImages } from "./connection";
 
 type NavigationState = { shioriClient: true; roleId: string; imageKey: string; overlay?: string };
@@ -54,6 +55,8 @@ export function WebApp() {
   // The authenticated hook supplies the device namespace after session discovery.
   const draftScope = chat.draftScope;
   const scopeRef = useLatestRef(draftScope);
+  const { highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
+    useWebMessageNavigation(draftScope, chat.roleId, chat.session);
 
   const host = useMemo<ClientHost>(() => ({
     draftScope,
@@ -132,10 +135,6 @@ export function WebApp() {
     if (navigationState()?.imageKey) history.back();
     else setImageKey("");
   }
-  function jumpToMessage(key: string) {
-    document.querySelector<HTMLElement>('[data-message-key="' + CSS.escape(key) + '"]')
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }
   async function pair() {
     if (pairing) return;
     setPairing(true);
@@ -200,7 +199,8 @@ export function WebApp() {
                   <ChatSurface
                     activeRole={role} activeRoleId={chat.roleId} activeSession={chat.session}
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}
-                    highlightedMessageKey="" sending={chat.sending} cancelling={false}
+                    highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={false}
+                    onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
                     visibleIllustrationUrl={role.background} windowVisible
                     chatLatestImagePath="" chatLatestImagePosition={0} chatLatestImageSidebarAnimating={false}
                     chatLatestImageSidebarResizing={false} chatLatestImageSidebarCollapsed

@@ -13,6 +13,7 @@ function parse(value: unknown): PendingOperation {
   if (reply !== null && (!isRecord(reply) || typeof reply.messageId !== "string"
     || typeof reply.content !== "string" || typeof reply.sender !== "string" || typeof reply.preview !== "string")) throw new Error("未确认引用记录无效");
   return { roleId: value.roleId, operationId: value.operationId, turnId: value.turnId, messageId: value.messageId,
+    ...(typeof value.draftSubmissionId === "string" ? { draftSubmissionId: value.draftSubmissionId } : {}),
     request: { content: request.content, attachments: request.attachments,
       replyTarget: reply === null ? null : { messageId: String(reply.messageId), content: String(reply.content), sender: String(reply.sender), preview: String(reply.preview) } } };
 }
