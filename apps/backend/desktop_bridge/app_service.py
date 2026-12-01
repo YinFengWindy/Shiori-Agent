@@ -189,6 +189,13 @@ class DesktopAppService:
                 chat_id=session.key,
             ),
         )
+        if operation is not None:
+            # A role recreated with the same ID may reuse its message sequence.
+            # Keep the receipt's identity on the message across legitimate saves.
+            message["metadata"]["_chat_operation"] = {
+                "scope": operation.scope,
+                "id": operation.operation_id,
+            }
         # Idempotent sends stay private while waiting for the session lock: a
         # concurrent save must never persist the message without its receipt.
         if operation is None:

@@ -87,6 +87,12 @@ def read_operation(
         elif running:
             status = "running"
     message = store.get_message(receipt["message_id"])
+    if message is not None and message.get("metadata", {}).get("_chat_operation") != {
+        "scope": caller_scope.get(),
+        "id": operation_id,
+    }:
+        # A reused role/sequence is a different message, never the old receipt.
+        message = None
     return {
         "found": True,
         "operation_id": operation_id,
