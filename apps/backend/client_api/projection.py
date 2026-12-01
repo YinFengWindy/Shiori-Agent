@@ -73,9 +73,15 @@ class RemoteProjection:
                 "reply_to_content",
                 "reply_to_sender",
                 "interrupted",
+                "streamed_reply",
             ),
         )
-        # Tool results remain chat content; a path in a tool result is not a grant.
+        metrics = metadata.get("turn_metrics") if isinstance(metadata, dict) else None
+        if isinstance(metrics, dict):
+            result["metadata"]["turn_metrics"] = fields(
+                metrics, ("total_tokens", "thinking_duration_ms")
+            )
+        # Tool arguments/results remain chat content; their paths are not grants.
         groups = value.get("tool_chain")
         result["tool_chain"] = []
         if isinstance(groups, list):
@@ -88,7 +94,19 @@ class RemoteProjection:
                         **fields(group, ("text", "reasoning_content")),
                         "calls": (
                             [
-                                fields(call, ("call_id", "name", "status", "result"))
+                                {
+                                    **fields(
+                                        call, ("call_id", "name", "status", "result")
+                                    ),
+                                    **{
+                                        name: (
+                                            dict(call[name])
+                                            if isinstance(call.get(name), dict)
+                                            else {}
+                                        )
+                                        for name in ("arguments", "final_arguments")
+                                    },
+                                }
                                 for call in calls
                                 if isinstance(call, dict)
                             ]
