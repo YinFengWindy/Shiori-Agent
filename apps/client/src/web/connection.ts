@@ -87,7 +87,13 @@ export class WebConnection {
 }
 /** Only same-origin authenticated business endpoints are fetched. */
 export async function publicJson(path: string, options?: RequestInit): Promise<Record<string, unknown>> {
-  const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store" });
+  let response: Response;
+  try {
+    response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store" });
+  } catch (error) {
+    if (error instanceof TypeError) throw new ConnectionError("暂时无法连接电脑后端，请检查网络或稍后重试");
+    throw error;
+  }
   if (!response.ok) throw new ConnectionError(response.status === 401 ? "设备未配对或授权已撤销" : response.status === 502 || response.status === 503 ? "电脑后端暂时不可达" : `请求失败（${response.status}）`, false, response.status === 401 ? "unauthorized" : "http");
   return response.json();
 }
