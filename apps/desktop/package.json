@@ -7,7 +7,7 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "pnpm run build:main && pnpm run build:preload && pnpm run build:renderer",
+    "build": "pnpm run build:main && pnpm run build:preload && pnpm run build:renderer && pnpm --filter shiori-client build",
     "build:main": "tsc -p tsconfig.main.json",
     "build:preload": "tsc -p tsconfig.preload.json",
     "build:renderer": "vite build --config renderer/vite.config.ts",

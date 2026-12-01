@@ -12,6 +12,8 @@ test("verifyPackagedDesktop accepts the required Windows release layout", async 
       "resources/app.asar",
       "resources/runtime/shiori-runtime.exe",
       "resources/runtime/_internal/common_emojis.json",
+      "resources/runtime/_internal/client-web/index.html",
+      "resources/runtime/_internal/client-web/assets/client.js",
       ...["agent-browser.exe", "chrome-win64/chrome.exe", "chrome-win64/ABOUT", "native-runtime.json", "LICENSE.agent-browser"]
         .map((name) => `resources/runtime/_internal/native/browser-use/${name}`),
       ...["cua-driver.exe", "cua-driver-uia.exe", "native-runtime.json", "LICENSE.cua-driver"]
@@ -27,6 +29,10 @@ test("verifyPackagedDesktop accepts the required Windows release layout", async 
     }
 
     await assert.doesNotReject(verifyPackagedDesktop(root));
+    const clientIndex = join(root, "resources/runtime/_internal/client-web/index.html");
+    await rm(clientIndex);
+    await assert.rejects(verifyPackagedDesktop(root), /ENOENT/);
+    await writeFile(clientIndex, "fixture");
     const driver = join(root, "resources/runtime/_internal/native/computer-use/cua-driver-uia.exe");
     await rm(driver);
     await assert.rejects(verifyPackagedDesktop(root), /ENOENT/);

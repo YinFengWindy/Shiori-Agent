@@ -1,3 +1,4 @@
+import {RoleList} from "../../../../client/src/roles/RoleList";
 import React, { useEffect, useState } from "react";
 import { Plus } from "@phosphor-icons/react";
 import { emptyStateLines } from "../shared/mascot/mascotLines";
@@ -8,12 +9,11 @@ import {
   cx,
   pressableClass,
   secondarySidebarShellClass,
-  sidebarNavItemClass,
   type RoleRecord,
   PetalIcon,
 } from "@yinfengwindy/shiori-sdk";
 import { RoleAvatar } from "./RoleAvatar";
-import { formatChatListTime, previewFromRoleLastMessage, type RoleChatPreview } from "./roleChatPreview";
+import { type RoleChatPreview } from "./roleChatPreview";
 
 type RoleSidebarProps = {
   roles: RoleRecord[];
@@ -68,11 +68,6 @@ function RoleSidebarEmptyState({ onCreateRole }: { onCreateRole: () => void }) {
   );
 }
 
-const roleCardClass = cx(
-  sidebarNavItemClass,
-  "grid min-h-[54px] grid-cols-[32px_minmax(0,1fr)] items-center gap-2.5 px-2 py-2 text-left text-[13px] leading-none text-ink-secondary disabled:cursor-default disabled:opacity-60",
-);
-
 /** Renders the conversation list sidebar and the sidebar resize handle. */
 export function RoleSidebar({
   roles,
@@ -100,48 +95,7 @@ export function RoleSidebar({
       style={{ width }}
     >
       <div className="role-list scrollbar-stable grid min-h-0 content-start gap-1.5 overflow-x-hidden overflow-y-auto pr-0" data-testid="role-list">
-        {roles.length ? roles.map((role) => {
-          const active = role.id === activeRoleId;
-          const preview = active && activeRolePreview ? activeRolePreview : previewFromRoleLastMessage(role.last_message);
-          const unread = unreadCounts[role.id] ?? 0;
-          const time = preview ? formatChatListTime(preview.timestamp, now) : "";
-          return (
-            <button
-              key={role.id}
-              data-testid={`role-card-${role.id}`}
-              data-chat-role-row={role.id}
-              className={cx(roleCardClass, active && "active bg-white text-ink shadow-soft")}
-              type="button"
-              disabled={!bridgeReady}
-              onClick={() => onOpenRole(role.id)}
-            >
-              <RoleAvatar role={role} />
-              <span className="grid min-w-0 gap-1">
-                <span className="flex min-w-0 items-baseline gap-2">
-                  {/* The name hugs its text (the time is pushed right) so it morphs into the chat header at its own size. */}
-                  <span className="role-name min-w-0 truncate font-semibold leading-tight" data-vt-part="name">{role.name}</span>
-                  {time ? <span className="ml-auto flex-none text-caption leading-none tabular-nums text-ink-muted">{time}</span> : null}
-                </span>
-                {preview || unread ? (
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="role-preview min-w-0 flex-1 truncate text-caption leading-tight text-ink-muted" data-testid={`role-preview-${role.id}`}>
-                      {preview?.text ?? ""}
-                    </span>
-                    {unread ? (
-                      <span
-                        className="grid h-[18px] min-w-[18px] flex-none place-items-center rounded-full bg-danger px-1 text-[11px] font-semibold leading-none tabular-nums text-white"
-                        aria-label={`${unread} 条未读主动消息`}
-                        data-testid={`role-unread-${role.id}`}
-                      >
-                        {unread > 99 ? "99+" : unread}
-                      </span>
-                    ) : null}
-                  </span>
-                ) : null}
-              </span>
-            </button>
-          );
-        }) : bridgeReady ? (
+        {roles.length ? <RoleList roles={roles} activeRoleId={activeRoleId} activeRolePreview={activeRolePreview} unreadCounts={unreadCounts} bridgeReady={bridgeReady} now={now} onOpenRole={onOpenRole} renderAvatar={role=><RoleAvatar role={roles.find(item=>item.id===role.id)!}/>}/> : bridgeReady ? (
           <RoleSidebarEmptyState onCreateRole={onCreateRole} />
         ) : null}
       </div>

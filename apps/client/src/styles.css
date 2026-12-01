@@ -1,0 +1,1350 @@
+/* Design tokens (custom properties) live in tokens.css; see its header. */
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Narrow status panels reclaim horizontal space without reducing their type scale or vertical spacing. */
+@layer components {
+  .chat-sidebar-narrow .chat-status-sidebar {
+    padding-inline: 0.5rem;
+  }
+
+  .chat-status-illustration-frame {
+    container: status-illustration / size;
+  }
+
+  /* Hide only artwork/placeholders when the remaining row cannot show a useful portrait. */
+  @container status-illustration (max-height: 80px) {
+    .chat-status-illustration-content {
+      visibility: hidden;
+    }
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    font-family: var(--font-sans);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    margin: 0;
+    background: var(--app-bg) var(--gradient-app) fixed;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  textarea {
+    font: inherit;
+  }
+
+  /* Single source of truth for field focus: accent border + one soft halo.
+     :where() keeps specificity at zero so intentionally chromeless controls
+     (e.g. the chat composer's ring-0) can still opt out via utilities. */
+  input:where(:focus),
+  textarea:where(:focus),
+  select:where(:focus),
+  button:where([role="combobox"]:focus) {
+    outline: none;
+    border-color: var(--color-border-accent);
+    box-shadow: 0 0 0 1px var(--color-ring-soft);
+  }
+
+  pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--muted);
+  }
+
+  ::selection {
+    background: var(--pink-200);
+    color: var(--neutral-950);
+  }
+
+  /* The one scrollbar of the renderer (host pages and plugin UIs, vertical
+     and horizontal alike): thin, brand-tinted thumb on a transparent track,
+     deepening while the pointer is over the scroll area. Standard properties
+     only — once scrollbar-color is set Chromium ignores ::-webkit-scrollbar,
+     so per-component pseudo-element styling would be dead code. Set on every
+     element (not just inherited from :root) because the hover colour has to
+     follow the scroller under the pointer. :where() keeps both at zero
+     specificity so a surface with its own chrome (e.g. the pet bubble, which
+     hides its bar) wins with a plain class. */
+  :where(*) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-scrollbar-thumb) transparent;
+  }
+
+  :where(*:hover) {
+    scrollbar-color: var(--color-scrollbar-thumb-hover) transparent;
+  }
+}
+
+@layer utilities {
+  /* Reserves the scrollbar lane so a vertical scroll area's content does
+     not shift sideways when it starts to scroll. Layout only — the look
+     comes from the base rule above. Not for horizontal scrollers. */
+  .scrollbar-stable {
+    scrollbar-gutter: stable;
+  }
+
+  /* Keeps the platform scrollbar for a whole subtree. Only the story plugin
+     uses it: it sits outside the restyle and keeps its own chrome. */
+  .scrollbar-native,
+  .scrollbar-native * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  /* Glass panel: translucent surface + blur; use over image/tinted backdrops. */
+  .surface-glass {
+    background: var(--color-bg-glass);
+    backdrop-filter: blur(16px) saturate(1.2);
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .surface-glass-strong {
+    background: var(--color-bg-glass-strong);
+    backdrop-filter: blur(20px) saturate(1.2);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .bg-gradient-accent {
+    background-image: var(--gradient-accent);
+  }
+
+  .bg-gradient-accent-soft {
+    background-image: var(--gradient-accent-soft);
+  }
+
+  .bg-gradient-accent-strong {
+    background-image: var(--gradient-accent-strong);
+  }
+
+  .bg-gradient-accent-medium {
+    background-image: var(--gradient-accent-medium);
+  }
+
+  .bg-gradient-app {
+    background-image: var(--gradient-app);
+  }
+
+  .text-gradient-accent {
+    background-image: var(--gradient-accent-strong);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+}
+
+/* Keyboard focus stays visible; only pointer focus is quiet. */
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+/* Form fields carry their own focus styling (border + ring shadow);
+   the global outline would double up on top of it. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button[role="combobox"]:focus-visible {
+  outline: none;
+}
+
+.chat-thinking-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  overflow: hidden;
+  transition: grid-template-rows 240ms var(--ease-out-soft), opacity 200ms var(--ease-out-soft);
+}
+
+.chat-thinking-content-expanded {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.chat-thinking-content > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Settings disclosures (plugin groups, 开发者详情, 高级 fields): same 0fr → 1fr expansion. */
+.disclosure-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--duration-base) var(--ease-out-soft), opacity var(--duration-quick) var(--ease-out-soft);
+}
+
+.disclosure-content-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.disclosure-content > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* State-driven blocks that come and go (shared/ui/Reveal: account QR code,
+   progress, response rules, danger zone): fade + 0fr → 1fr, both ways, on
+   one duration so the fade and the collapse finish together. The clip leaves
+   room for focus rings and field glows once open. */
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--duration-base) var(--ease-out-soft), opacity var(--duration-base) var(--ease-out-soft);
+}
+
+.reveal-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.reveal > div {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 0.25rem;
+}
+
+.chat-tool-call-content,
+.chat-tool-call-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms var(--ease-out-soft), opacity 180ms var(--ease-out-soft);
+}
+
+.chat-tool-call-content-expanded,
+.chat-tool-call-detail-expanded {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.chat-tool-running {
+  animation: chat-tool-spin 900ms linear infinite;
+}
+
+@keyframes chat-tool-spin {
+  to { transform: rotate(360deg); }
+}
+
+.chat-thinking-label-streaming {
+  background: linear-gradient(90deg, var(--neutral-500) 35%, var(--pink-700) 50%, var(--neutral-500) 65%);
+  background-size: 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: chat-thinking-shimmer 1.4s linear infinite;
+}
+
+.chat-stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 0.9em;
+  vertical-align: -0.1em;
+  border-radius: 999px;
+  background: currentColor;
+  animation: chat-stream-cursor-blink 900ms ease-in-out infinite;
+}
+
+@keyframes chat-thinking-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@keyframes chat-stream-cursor-blink {
+  0%, 45% { opacity: 1; }
+  55%, 100% { opacity: 0.2; }
+}
+
+/* Toast entry: a short drop-in from above the stack. */
+.feedback-toast {
+  animation: feedback-toast-in var(--duration-base) var(--ease-out-soft) both;
+}
+
+@keyframes feedback-toast-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes motion-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- overlay enter / exit ----------
+   Base UI popups (Select, Dialog) carry data-starting-style /
+   data-ending-style, so they animate both ways and Base UI waits for the
+   exit before unmounting. Hand-rolled popovers only animate in, through
+   @starting-style, and disappear at once when closed — an exit nobody asked
+   for only delays the next action.
+   The individual `scale` property is used instead of `transform` so it
+   composes with the Tailwind translate that centers the dialogs. */
+.motion-popup {
+  transform-origin: var(--transform-origin, center);
+  transition:
+    opacity var(--duration-quick) var(--ease-out-soft),
+    scale var(--duration-quick) var(--ease-out-soft);
+}
+
+.motion-dialog {
+  transition:
+    opacity var(--duration-base) var(--ease-out-soft),
+    scale var(--duration-base) var(--ease-out-soft);
+}
+
+.motion-popup[data-starting-style],
+.motion-popup[data-ending-style],
+.motion-dialog[data-starting-style],
+.motion-dialog[data-ending-style] {
+  opacity: 0;
+  scale: 0.96;
+}
+
+.motion-backdrop {
+  transition: opacity var(--duration-base) var(--ease-out-soft);
+}
+
+.motion-backdrop[data-starting-style],
+.motion-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+/* Enter-only counterparts for hand-rolled overlays; pick the origin with a
+   Tailwind `origin-*` class next to it. */
+.motion-popover-enter {
+  transition:
+    opacity var(--duration-quick) var(--ease-out-soft),
+    scale var(--duration-quick) var(--ease-out-soft);
+}
+
+.motion-dialog-enter {
+  transition:
+    opacity var(--duration-base) var(--ease-out-soft),
+    scale var(--duration-base) var(--ease-out-soft);
+}
+
+.motion-fade-enter {
+  transition: opacity var(--duration-base) var(--ease-out-soft);
+}
+
+@starting-style {
+  .motion-popover-enter,
+  .motion-dialog-enter {
+    opacity: 0;
+    scale: 0.96;
+  }
+
+  .motion-fade-enter {
+    opacity: 0;
+  }
+}
+
+/* Main pane view switch (chat / roles / settings / plugin pages): each view
+   root is a fresh element, so a mount animation is a switch animation.
+   Opacity only — the pane itself does not move. */
+.chat-pane > * {
+  animation: motion-fade-in var(--duration-fade) var(--ease-out-soft);
+}
+
+/* Role detail tab content: enter-only, the outgoing tab is gone at once. */
+.motion-tab-enter {
+  animation: motion-tab-enter var(--duration-quick) var(--ease-out-soft);
+}
+
+@keyframes motion-tab-enter {
+  from { opacity: 0; transform: translateY(6px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+/* Nav rail glyphs (shared/ui/icons/navGlyphs.tsx): only the embedded motif
+   changes colour and moves; the Phosphor outline keeps the rail's colours. */
+.nav-glyph-motif {
+  fill: var(--color-motif);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.nav-glyph-motif .nav-glyph-core {
+  fill: var(--color-bg-surface);
+}
+
+[aria-current="page"] .nav-glyph-motif {
+  fill: var(--nav-motif-gradient, var(--color-motif));
+}
+
+.nav-glyph-motif-sparkle,
+.nav-glyph-motif-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.nav-glyph-motif--flutter {
+  transform-origin: top center;
+}
+
+/* One-shot on hover, keyboard focus, and when the entry becomes current.
+   Motion-safe only: reduced motion keeps the colour change alone. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(button:hover, button:focus-visible, [aria-current="page"]) .nav-glyph-motif--twinkle .nav-glyph-motif-sparkle {
+    animation: nav-motif-twinkle var(--duration-motif) var(--ease-out-soft);
+  }
+
+  :is(button:hover, button:focus-visible, [aria-current="page"]) .nav-glyph-motif--twinkle .nav-glyph-motif-dot {
+    animation: nav-motif-dot var(--duration-motif) var(--ease-out-soft);
+  }
+
+  :is(button:hover, button:focus-visible, [aria-current="page"]) .nav-glyph-motif--beat {
+    animation: nav-motif-beat var(--duration-motif) var(--ease-out-soft);
+  }
+
+  :is(button:hover, button:focus-visible, [aria-current="page"]) .nav-glyph-motif--wiggle {
+    animation: nav-motif-wiggle var(--duration-motif) var(--ease-out-soft);
+  }
+
+  :is(button:hover, button:focus-visible, [aria-current="page"]) .nav-glyph-motif--spin {
+    animation: nav-motif-spin var(--duration-motif) var(--ease-out-soft);
+  }
+
+  :is(button:hover, button:focus-visible, [aria-current="page"]) .nav-glyph-motif--flutter {
+    animation: nav-motif-flutter var(--duration-motif) var(--ease-out-soft);
+  }
+}
+
+@keyframes nav-motif-twinkle {
+  0% { transform: scale(1) rotate(0deg); }
+  40% { transform: scale(0.55) rotate(45deg); }
+  75% { transform: scale(1.18) rotate(90deg); }
+  100% { transform: scale(1) rotate(90deg); }
+}
+
+@keyframes nav-motif-dot {
+  0%, 100% { opacity: 1; }
+  45% { opacity: 0; }
+}
+
+@keyframes nav-motif-beat {
+  0%, 100% { transform: scale(1); }
+  30% { transform: scale(1.25); }
+  55% { transform: scale(0.95); }
+  75% { transform: scale(1.12); }
+}
+
+@keyframes nav-motif-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-12deg); }
+  55% { transform: rotate(12deg); }
+  80% { transform: rotate(-5deg); }
+}
+
+@keyframes nav-motif-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(72deg); }
+}
+
+@keyframes nav-motif-flutter {
+  0%, 100% { transform: none; }
+  30% { transform: translateY(6%) skewY(-8deg); }
+  60% { transform: translateY(-3%) skewY(5deg); }
+}
+
+/* ---------- chat (restyle round 2, stage 4) ---------- */
+
+/* A message appended after the conversation was shown rises in once
+   (chat/chatMessageEnterState.ts decides which rows; never on scroll-back,
+   session switch or history paging). The user's own bubble grows from its
+   bottom-right corner, where the composer was. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-message-enter {
+    animation: chat-message-enter var(--duration-enter) var(--ease-out-soft) both;
+  }
+
+  .chat-message-enter-user {
+    transform-origin: bottom right;
+    animation-name: chat-message-enter-user;
+  }
+}
+
+@keyframes chat-message-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes chat-message-enter-user {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Jump-to-message: one ring pulse that fades out instead of a ring that stays. */
+.message-bubble-highlight {
+  animation: message-highlight-pulse var(--duration-pulse) var(--ease-out-soft) both;
+}
+
+@keyframes message-highlight-pulse {
+  0% { box-shadow: var(--shadow-soft), 0 0 0 0 color-mix(in srgb, var(--color-ring) 55%, transparent); }
+  35% { box-shadow: var(--shadow-soft), 0 0 0 4px color-mix(in srgb, var(--color-ring) 40%, transparent); }
+  100% { box-shadow: var(--shadow-soft), 0 0 0 8px transparent; }
+}
+
+@keyframes message-highlight-fade {
+  0%, 35% { box-shadow: var(--shadow-soft), 0 0 0 3px color-mix(in srgb, var(--color-ring) 45%, transparent); }
+  100% { box-shadow: var(--shadow-soft), 0 0 0 3px transparent; }
+}
+
+/* Send ⇄ stop share one button; the icons crossfade with a little scale and blur. */
+.chat-send-icon {
+  transition:
+    opacity var(--duration-quick) var(--ease-out-soft),
+    scale var(--duration-quick) var(--ease-out-soft),
+    filter var(--duration-quick) var(--ease-out-soft);
+}
+
+.chat-send-icon-hidden {
+  opacity: 0;
+  scale: 0.8;
+  filter: blur(2px);
+}
+
+/* Scroll-to-bottom pops in from 0.9. */
+.chat-scroll-bottom-enter {
+  transition:
+    opacity var(--duration-quick) var(--ease-out-soft),
+    scale var(--duration-quick) var(--ease-out-soft),
+    background-color var(--duration-fast) var(--ease-out-soft),
+    color var(--duration-fast) var(--ease-out-soft);
+}
+
+@starting-style {
+  .chat-scroll-bottom-enter {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+/* "正在输入…" (chat/ChatTypingSparkles.tsx): three brand sparkles — sky,
+   pink, lavender — hop and twinkle in turn. */
+.chat-typing-sparkles {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 11px;
+}
+
+.chat-typing-sparkles > span {
+  display: block;
+  width: 9px;
+  height: 9px;
+  opacity: 0.45;
+  transform: scale(0.72);
+  animation: chat-typing-hop var(--duration-typing) var(--ease-in-out-soft) infinite;
+}
+
+.chat-typing-sparkles > span:nth-child(1) { color: var(--color-typing-1); }
+.chat-typing-sparkles > span:nth-child(2) { color: var(--color-typing-2); animation-delay: 0.16s; }
+.chat-typing-sparkles > span:nth-child(3) { color: var(--color-typing-3); animation-delay: 0.32s; }
+
+.chat-typing-sparkles svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+@keyframes chat-typing-hop {
+  0%, 56%, 100% { transform: translateY(0) scale(0.72) rotate(0deg); opacity: 0.45; }
+  20% { transform: translateY(-3px) scale(1.12) rotate(18deg); opacity: 1; }
+  38% { transform: translateY(0) scale(0.9) rotate(30deg); opacity: 0.8; }
+}
+
+/* ---------- mood change (chat/ChatStatusSidebar.tsx) ----------
+   The pill takes its tone's colours (tinting over --duration-mood-tint);
+   chat/useMoodChangeMotion.ts pops or shakes it and bursts particles
+   (chat/moodBurst.ts) into the layer above the panel. */
+.mood-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  background-color: var(--mood-soft);
+  color: var(--mood-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-mood-tint) var(--ease-out-soft),
+    color var(--duration-mood-tint) var(--ease-out-soft);
+}
+
+.mood-pill-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 9999px;
+  background-color: var(--mood-dot);
+  transition: background-color var(--duration-mood-tint) var(--ease-out-soft);
+}
+
+.mood-pill[data-mood-tone="happy"] { --mood-soft: var(--color-mood-happy-soft); --mood-text: var(--color-mood-happy-text); --mood-dot: var(--color-mood-happy-dot); }
+.mood-pill[data-mood-tone="shy"] { --mood-soft: var(--color-mood-shy-soft); --mood-text: var(--color-mood-shy-text); --mood-dot: var(--color-mood-shy-dot); }
+.mood-pill[data-mood-tone="sad"] { --mood-soft: var(--color-mood-sad-soft); --mood-text: var(--color-mood-sad-text); --mood-dot: var(--color-mood-sad-dot); }
+.mood-pill[data-mood-tone="angry"] { --mood-soft: var(--color-mood-angry-soft); --mood-text: var(--color-mood-angry-text); --mood-dot: var(--color-mood-angry-dot); }
+.mood-pill[data-mood-tone="calm"] { --mood-soft: var(--color-mood-calm-soft); --mood-text: var(--color-mood-calm-text); --mood-dot: var(--color-mood-calm-dot); }
+
+.mood-burst-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mood-particle {
+  position: absolute;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.mood-particle svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mood-particle path {
+  fill: currentColor;
+  fill-opacity: 0.95;
+  stroke: var(--particle-edge, none);
+  stroke-width: 1.4;
+  stroke-opacity: 0.7;
+  stroke-linejoin: round;
+}
+
+.mood-particle[data-particle="petal"] { --particle-edge: var(--color-particle-petal-edge); filter: drop-shadow(0 1px 1.5px var(--color-particle-shadow)); }
+.mood-particle[data-particle="petal"][data-shade="0"] { color: var(--color-particle-petal-1); }
+.mood-particle[data-particle="petal"][data-shade="1"] { color: var(--color-particle-petal-2); }
+.mood-particle[data-particle="petal"][data-shade="2"] { color: var(--color-particle-petal-3); }
+.mood-particle[data-particle="heart"] { --particle-edge: var(--color-bg-surface); filter: drop-shadow(0 1px 1.5px var(--color-particle-shadow)); }
+.mood-particle[data-particle="heart"][data-shade="0"] { color: var(--color-particle-heart-1); }
+.mood-particle[data-particle="heart"][data-shade="1"] { color: var(--color-particle-heart-2); }
+.mood-particle[data-particle="droplet"] { --particle-edge: var(--color-particle-droplet-edge); filter: drop-shadow(0 0 3px var(--color-particle-droplet-2)); }
+.mood-particle[data-particle="droplet"][data-shade="0"] { color: var(--color-particle-droplet-1); }
+.mood-particle[data-particle="droplet"][data-shade="1"] { color: var(--color-particle-droplet-2); }
+.mood-particle[data-particle="droplet"][data-shade="2"] { color: var(--color-particle-droplet-3); }
+/* Sparkle shade 0 is the calm twinkle; shades 1-2 are the angry sparks. */
+.mood-particle[data-particle="sparkle"][data-shade="0"] { color: var(--color-particle-sparkle); --particle-edge: var(--color-bg-surface); filter: drop-shadow(0 0 6px var(--color-particle-halo)); }
+.mood-particle[data-particle="sparkle"][data-shade="1"] { color: var(--color-particle-spark-1); filter: drop-shadow(0 0 2px var(--color-mood-angry-soft)); }
+.mood-particle[data-particle="sparkle"][data-shade="2"] { color: var(--color-particle-spark-2); filter: drop-shadow(0 0 2px var(--color-mood-angry-soft)); }
+.mood-particle[data-particle="halo"] {
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-bg-surface) 85%, transparent), color-mix(in srgb, var(--color-particle-halo) 40%, transparent) 50%, transparent);
+}
+
+/* ---------- chat background ambience (chat/useChatBackdropMotion.ts) ----------
+   The portrait breathes very slowly; the parallax layer is moved from JS
+   (only while the pointer moves, then the loop stops). */
+.chat-backdrop-parallax-live {
+  will-change: transform;
+}
+
+.chat-backdrop-breathe {
+  transform-origin: 50% 45%;
+  animation: chat-backdrop-breathe var(--duration-breathe) var(--ease-in-out-soft) infinite;
+}
+
+.chat-backdrop-breathe[data-paused] {
+  animation-play-state: paused;
+}
+
+@keyframes chat-backdrop-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
+}
+
+/* @yinfengwindy/shiori-sdk CrossfadeLayers: the outgoing layer fades out over the incoming
+   one fading in, both softly blurred at the midpoint. */
+.crossfade-in {
+  animation: crossfade-in var(--duration-crossfade) var(--ease-in-out-soft) both;
+}
+
+.crossfade-out {
+  animation: crossfade-out var(--duration-crossfade) var(--ease-in-out-soft) both;
+}
+
+@keyframes crossfade-in {
+  0% { opacity: 0; filter: blur(2px); }
+  50% { filter: blur(2px); }
+  100% { opacity: 1; filter: none; }
+}
+
+@keyframes crossfade-out {
+  0% { opacity: 1; filter: none; }
+  50% { filter: blur(2px); }
+  100% { opacity: 0; filter: blur(2px); }
+}
+
+/* The "focus" variant (mood portrait): the new image settles from a slight
+   zoom and blur while the old one fades under it. */
+.crossfade-in-focus {
+  animation: crossfade-in-focus var(--duration-mood-focus) var(--ease-out-soft) both;
+}
+
+.crossfade-out-focus {
+  animation: crossfade-out-plain var(--duration-mood-focus) var(--ease-in-out-soft) both;
+}
+
+@keyframes crossfade-in-focus {
+  0% { opacity: 0; transform: scale(1.04); filter: blur(6px); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+
+@keyframes crossfade-in-plain {
+  from { opacity: 0; }
+}
+
+@keyframes crossfade-out-plain {
+  to { opacity: 0; }
+}
+
+/* Code block syntax colours (highlight.js classes) on semantic text tokens. */
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag {
+  color: var(--color-text-accent);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-selector-attr {
+  color: var(--color-success-text);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--color-warning-text);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-built_in,
+.hljs-type,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--color-text-lavender);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-params,
+.hljs-property {
+  color: var(--color-text-secondary);
+}
+
+.hljs-deletion {
+  color: var(--color-danger-text);
+}
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
+/* ---------- motion: spring easing ---------- */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(0, 0.025, 0.091, 0.189, 0.309, 0.44, 0.576, 0.707, 0.83, 0.939, 1.032, 1.107, 1.164, 1.203, 1.226, 1.234, 1.229, 1.214, 1.192, 1.165, 1.134, 1.103, 1.072, 1.043, 1.017, 0.995, 0.977, 0.963, 0.953, 0.948, 0.945, 0.946, 0.949, 0.954, 0.961, 0.968, 0.975, 0.983, 0.989, 0.995, 1.001, 1.005, 1.008, 1.011, 1.012, 1.013, 1.013, 1.012, 1);
+  }
+}
+
+/* ---------- tilt card (shared/ui/reactBits/TiltedCard) ----------
+   The component writes --tilt-* from the pointer; hovering follows it
+   quickly, leaving springs back to flat. */
+.tilt-card {
+  transform: perspective(900px) rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg)) scale(var(--tilt-scale, 1));
+  transition: transform var(--duration-spring) var(--ease-spring);
+}
+
+.tilt-card[data-tilting] {
+  --tilt-scale: 1.02;
+  transition: transform var(--duration-fast) var(--ease-out-soft);
+}
+
+.tilt-glare,
+.tilt-highlight {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-panel) var(--ease-out-soft);
+}
+
+.tilt-card[data-tilting] > .tilt-glare,
+.tilt-card[data-tilting] > .tilt-highlight {
+  opacity: 1;
+}
+
+/* A diagonal light band sliding across as the card turns. */
+.tilt-glare::before {
+  content: "";
+  position: absolute;
+  top: -50%;
+  bottom: -50%;
+  left: -100%;
+  width: 300%;
+  transform: translateX(var(--tilt-glare-x, 0%));
+  background: linear-gradient(
+    105deg,
+    transparent 36%,
+    color-mix(in srgb, var(--color-bg-surface) 10%, transparent) 42%,
+    color-mix(in srgb, var(--color-bg-surface) 50%, transparent) 48%,
+    color-mix(in srgb, var(--color-bg-surface) 20%, transparent) 53%,
+    transparent 60%
+  );
+}
+
+/* A soft spot of light under the pointer. */
+.tilt-highlight {
+  background: radial-gradient(circle at var(--tilt-mx, 50%) var(--tilt-my, 50%), color-mix(in srgb, var(--color-bg-surface) 32%, transparent), transparent 45%);
+}
+
+/* Touch screens and coarse pointers never tilt (TiltedCard also checks). */
+@media (hover: none), (pointer: coarse) {
+  .tilt-card,
+  .tilt-card[data-tilting] {
+    transform: none;
+    transition: none;
+  }
+
+  .tilt-glare,
+  .tilt-highlight {
+    display: none;
+  }
+}
+
+/* ---------- view transitions (shared/viewTransition.ts) ----------
+   Role card <-> detail (roles/roleViewTransition.ts): the portrait, avatar,
+   name and intro morph on the drawer curve; the page they sit on fades out
+   while the incoming page rises in. Each group clips to its own radius. */
+::view-transition-group(role-portrait),
+::view-transition-group(role-avatar),
+::view-transition-group(role-name),
+::view-transition-group(role-sub) {
+  animation-duration: var(--duration-morph);
+  animation-timing-function: var(--ease-drawer);
+}
+
+::view-transition-group(role-portrait) {
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+
+::view-transition-group(role-avatar) {
+  overflow: hidden;
+  border-radius: 9999px;
+}
+
+::view-transition-old(role-portrait),
+::view-transition-new(role-portrait) {
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  animation-duration: var(--duration-morph);
+}
+
+::view-transition-old(role-name),
+::view-transition-new(role-name),
+::view-transition-old(role-sub),
+::view-transition-new(role-sub) {
+  width: auto;
+  height: 100%;
+  animation-duration: var(--duration-morph);
+  animation-timing-function: var(--ease-drawer);
+}
+
+/* Matches the main pane's rounded-l-lg so the page never paints outside it. */
+::view-transition-group(role-page) {
+  overflow: hidden;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  animation-duration: 0s;
+}
+
+::view-transition-old(role-page) {
+  animation: view-transition-fade-out var(--duration-quick) ease both;
+}
+
+::view-transition-new(role-page) {
+  animation: view-transition-rise-in var(--duration-page-rise) var(--ease-out-soft) 80ms both;
+}
+
+@keyframes view-transition-fade-out {
+  to { opacity: 0; }
+}
+
+/* Chat role switch (chat/chatRoleSwitchTransition.ts): the list row's avatar
+   and name morph into the header while the old pair shrinks away; the new
+   background settles in from a slight zoom over the old one; the
+   conversation fades out and rises back in. The header bar and the
+   conversation are named so the background layer never covers them; each
+   group clips to the chat pane's rounded left edge. */
+/* Groups stack in the old view's paint order, where the list row comes
+   before the chat pane: lift the morphing pair above the background. */
+::view-transition-group(chat-role-avatar),
+::view-transition-group(chat-role-name) {
+  z-index: 1;
+  animation-duration: var(--duration-morph);
+  animation-timing-function: var(--ease-drawer);
+}
+
+::view-transition-group(chat-role-avatar) {
+  overflow: hidden;
+  border-radius: 9999px;
+}
+
+::view-transition-old(chat-role-avatar),
+::view-transition-new(chat-role-avatar) {
+  height: 100%;
+  object-fit: cover;
+  animation-duration: var(--duration-morph);
+}
+
+::view-transition-old(chat-role-name),
+::view-transition-new(chat-role-name) {
+  width: auto;
+  height: 100%;
+  animation-duration: var(--duration-morph);
+  animation-timing-function: var(--ease-drawer);
+}
+
+::view-transition-old(chat-role-avatar-old),
+::view-transition-old(chat-role-name-old) {
+  animation: view-transition-shrink-out var(--duration-base) ease both;
+}
+
+::view-transition-group(chat-backdrop) {
+  overflow: hidden;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  animation-duration: 0s;
+}
+
+::view-transition-image-pair(chat-backdrop) {
+  isolation: auto;
+}
+
+/* The old background stays put under the incoming one... */
+::view-transition-old(chat-backdrop) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ...unless the new role has none, then it just fades. */
+::view-transition-old(chat-backdrop):only-child {
+  animation: view-transition-fade-out var(--duration-base) ease both;
+}
+
+::view-transition-new(chat-backdrop) {
+  mix-blend-mode: normal;
+  animation: view-transition-backdrop-in var(--duration-backdrop-in) var(--ease-out-soft) both;
+}
+
+::view-transition-group(chat-header) {
+  overflow: hidden;
+  border-top-left-radius: var(--radius-lg);
+}
+
+::view-transition-group(chat-conversation) {
+  overflow: hidden;
+  border-bottom-left-radius: var(--radius-lg);
+  animation-duration: 0s;
+}
+
+::view-transition-old(chat-conversation) {
+  animation: view-transition-fade-out var(--duration-fast) ease both;
+}
+
+::view-transition-new(chat-conversation) {
+  animation: view-transition-rise-in var(--duration-page-rise) var(--ease-out-soft) 90ms both;
+}
+
+@keyframes view-transition-shrink-out {
+  to { opacity: 0; transform: scale(0.7); }
+}
+
+@keyframes view-transition-backdrop-in {
+  from { opacity: 0; transform: scale(1.05); }
+}
+
+@keyframes view-transition-rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+/* ---------- startup splash (app/StartupSplash.tsx) ----------
+   吟风's half-body a little right of centre over the time-of-day scene, her
+   line and the brand sparkles (or 「重启连接」) under her. Fades out over the
+   already-rendered workspace once the backend answers. */
+.startup-splash[data-leaving] {
+  pointer-events: none;
+  animation: startup-splash-out var(--duration-base) var(--ease-out-soft) both;
+}
+
+.startup-splash-stage {
+  place-items: center;
+  padding: 1rem 1.5rem 2rem clamp(1.5rem, 16vw, 14rem);
+}
+
+.startup-splash-cast {
+  display: grid;
+  justify-items: center;
+}
+
+.startup-splash-figure {
+  height: min(54vh, 27rem);
+}
+
+/* The caption tucks into the fade at the bottom of her cut. */
+.startup-splash-caption {
+  display: grid;
+  justify-items: center;
+  gap: 1.1rem;
+  width: min(24rem, 86vw);
+  margin-top: -2.25rem;
+}
+
+.startup-splash-caption .mascot-bubble {
+  width: 100%;
+  padding-block: 0.65rem 0.75rem;
+  text-align: center;
+}
+
+.startup-splash-caption .mascot-bubble-text {
+  font-size: 1rem;
+}
+
+/* The chat typing sparkles on a small glass pill, so they read over any scene. */
+.startup-splash-loader {
+  display: inline-grid;
+  place-items: center;
+  width: 4.5rem;
+  height: 1.9rem;
+  border-radius: 9999px;
+  background: var(--color-bg-glass);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: blur(10px);
+}
+
+.startup-splash-loader .chat-typing-sparkles {
+  transform: scale(1.6);
+}
+
+@keyframes startup-splash-out {
+  to { opacity: 0; }
+}
+
+/* ---------- 小手机 (phone/PhoneShell.tsx) ----------
+   A device body (skin via data-skin) around a rounded screen: wallpaper at
+   the back, the status bar, the current screen and the home bar. The body
+   rises in when the phone opens; each screen slides in from the side it
+   comes from (data-direction). */
+.phone-body {
+  position: relative;
+  display: grid;
+  width: var(--phone-width);
+  height: min(100%, var(--phone-max-height));
+  padding: var(--phone-bezel);
+  border-radius: var(--phone-body-radius);
+  background: var(--phone-body-plain);
+  box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--color-bg-glass);
+  animation: phone-rise var(--duration-base) var(--ease-out-soft) both;
+}
+
+.phone-body[data-skin="yinfeng"] {
+  background: var(--phone-body-yinfeng);
+}
+
+.phone-motif-bow {
+  width: var(--phone-motif-bow-size);
+  height: var(--phone-motif-bow-size);
+}
+
+.phone-motif-lg {
+  width: var(--phone-motif-lg-size);
+  height: var(--phone-motif-lg-size);
+}
+
+.phone-motif-sm {
+  width: var(--phone-motif-sm-size);
+  height: var(--phone-motif-sm-size);
+}
+
+.phone-screen {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--phone-screen-radius);
+  isolation: isolate;
+}
+
+/* The theme gradient, with the role's avatar blown up and blurred on it
+   when there is one, all under the theme tint. */
+.phone-wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--gradient-app);
+}
+
+.phone-wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--phone-wallpaper-tint);
+}
+
+.phone-wallpaper-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(var(--phone-wallpaper-blur)) saturate(var(--phone-wallpaper-saturate));
+  transform: scale(var(--phone-wallpaper-zoom));
+}
+
+.phone-home-bar {
+  justify-self: center;
+  width: var(--phone-home-bar-width);
+  height: var(--phone-home-bar-height);
+  margin-block: var(--phone-home-bar-gap);
+  border-radius: 9999px;
+  background: var(--color-text-secondary);
+  opacity: var(--phone-home-bar-opacity);
+}
+
+.phone-view {
+  min-height: 0;
+}
+
+.phone-view[data-direction="forward"] {
+  animation: phone-view-forward var(--duration-base) var(--ease-out-soft) both;
+}
+
+.phone-view[data-direction="back"] {
+  animation: phone-view-back var(--duration-base) var(--ease-out-soft) both;
+}
+
+@keyframes phone-rise {
+  from { opacity: 0; transform: translateY(var(--phone-rise-shift)) scale(var(--phone-rise-scale)); }
+}
+
+@keyframes phone-view-forward {
+  from { opacity: 0; transform: translateX(var(--phone-view-shift)); }
+}
+
+@keyframes phone-view-back {
+  from { opacity: 0; transform: translateX(calc(-1 * var(--phone-view-shift))); }
+}
+
+/* ---------- 设置 › 关于 with 吟风 (settings/AboutMascot.tsx) ----------
+   Version card and her line on the left, her half-body on the right; a
+   click on her draws another line. Her column shrinks with the page. */
+.about-mascot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(10rem, 30%, 15rem);
+  column-gap: 1.25rem;
+  align-items: end;
+}
+
+.about-mascot-main {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+  align-self: start;
+}
+
+/* Her line hugs the side she stands on. */
+.about-mascot-main > .mascot-bubble {
+  justify-self: end;
+  max-width: 100%;
+}
+
+.about-mascot-figure {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  cursor: pointer;
+  transition: transform var(--duration-quick) var(--ease-out-soft);
+}
+
+.about-mascot-figure:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feedback-toast,
+  .motion-tab-enter {
+    animation-name: motion-fade-in;
+  }
+
+  .motion-popup,
+  .motion-dialog,
+  .motion-popover-enter,
+  .motion-dialog-enter {
+    transition-property: opacity;
+  }
+
+  .motion-popup[data-starting-style],
+  .motion-popup[data-ending-style],
+  .motion-dialog[data-starting-style],
+  .motion-dialog[data-ending-style] {
+    scale: none;
+  }
+
+  .chat-thinking-content,
+  .chat-thinking-content-expanded {
+    transition: opacity var(--duration-quick) var(--ease-out-soft);
+  }
+
+  .disclosure-content,
+  .disclosure-content-open {
+    transition: opacity var(--duration-quick) var(--ease-out-soft);
+  }
+
+  /* Revealed blocks jump to their height and only fade. */
+  .reveal,
+  .reveal-open {
+    transition: opacity var(--duration-quick) var(--ease-out-soft);
+  }
+
+  .chat-thinking-label-streaming,
+  .chat-stream-cursor,
+  .chat-tool-running {
+    animation: none;
+  }
+
+  .chat-tool-call-content,
+  .chat-tool-call-detail {
+    transition: opacity var(--duration-quick) var(--ease-out-soft);
+  }
+
+  /* Chat (stage 4): arrivals and pop-ins keep only their fade. */
+  .chat-message-enter,
+  .chat-message-enter-user {
+    animation: motion-fade-in var(--duration-quick) var(--ease-out-soft) both;
+  }
+
+  .chat-scroll-bottom-enter,
+  .chat-send-icon {
+    transition-property: opacity;
+  }
+
+  .chat-send-icon-hidden {
+    scale: 1;
+    filter: none;
+  }
+
+  /* The ring only changes colour; it does not grow. */
+  .message-bubble-highlight {
+    animation-name: message-highlight-fade;
+  }
+
+  /* Typing sparkles hold still, a little dimmed. */
+  .chat-typing-sparkles > span {
+    animation: none;
+    opacity: 0.6;
+    transform: none;
+  }
+
+  /* Image swaps keep only their fade: no blur, no zoom. */
+  .crossfade-in,
+  .crossfade-in-focus {
+    animation: crossfade-in-plain var(--duration-crossfade) var(--ease-in-out-soft) both;
+  }
+
+  .crossfade-out,
+  .crossfade-out-focus {
+    animation: crossfade-out-plain var(--duration-crossfade) var(--ease-in-out-soft) both;
+  }
+
+  /* No ambient background motion (useChatBackdropMotion also stops the parallax). */
+  .chat-backdrop-breathe {
+    animation: none;
+  }
+
+  /* Mood change: no particles (useMoodChangeMotion skips them too). */
+  .mood-burst-layer {
+    display: none;
+  }
+
+  /* Tilt: flat, no glare (TiltedCard also stops writing angles). */
+  .tilt-card,
+  .tilt-card[data-tilting] {
+    transform: none;
+    transition: none;
+  }
+
+  .tilt-glare,
+  .tilt-highlight {
+    display: none;
+  }
+
+  /* 看板娘: her entrance keeps only its fade (shared/mascot/mascot.css); a
+     click on her in 关于 does not press her down; her faces still cross-fade. */
+  .about-mascot-figure:active {
+    transform: none;
+  }
+
+  /* 小手机: opening the phone and moving between its screens only fade. */
+  .phone-body,
+  .phone-view[data-direction="forward"],
+  .phone-view[data-direction="back"] {
+    animation: motion-fade-in var(--duration-quick) var(--ease-out-soft) both;
+  }
+
+  /* View transitions name nothing under reduced motion (shared/viewTransition.ts);
+     what remains is the root crossfade, kept short. */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--duration-fast);
+  }
+}

@@ -51,7 +51,7 @@ def builtin_skills_path() -> Path:
 def common_emojis_path() -> Path:
     """Locates the canonical shared emoji asset shipped by both wheel and desktop bundle."""
     if _SOURCE_ROOT is not None and not getattr(sys, "_MEIPASS", None):
-        return _SOURCE_ROOT / "apps/desktop/renderer/src/chat/common_emojis.json"
+        return _SOURCE_ROOT / "apps/client/src/chat/common_emojis.json"
     return resource_root() / "common_emojis.json"
 
 

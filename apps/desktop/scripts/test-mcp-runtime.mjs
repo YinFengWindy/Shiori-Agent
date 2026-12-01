@@ -26,6 +26,11 @@ await cp(source, join(stagedPluginsDir, "mcp"), {
 });
 const native = join(output, "native");
 await mkdir(native, { recursive: true });
+// This focused backend probe supplies its own data fixture; release builds
+// require the actual shared client's production output before freezing.
+const clientWeb = join(output, "client-web");
+await mkdir(clientWeb, { recursive: true });
+await writeFile(join(clientWeb, "index.html"), "<!doctype html><title>MCP probe</title>", "utf8");
 const entry = join(output, "mcp_runtime_probe.py");
 await writeFile(entry, `import asyncio
 import importlib
@@ -108,7 +113,7 @@ else:
 const pluginModules = await collectPluginBackendModules(stagedPluginsDir);
 const args = createRuntimePyinstallerArgs({
   runtimeRoot: join(output, "dist"), workRoot: join(output, "build"), backendRoot: join(repository, "apps/backend"),
-  stagingRoot, stagedPluginsDir, browserRuntime: native, computerRuntime: native,
+  stagingRoot, stagedPluginsDir, browserRuntime: native, computerRuntime: native, clientWeb,
   repositoryRoot: repository, pluginModules, hostModules: [], sdkModules: [],
 });
 // Keep the production collection/metadata flags; replace only the executable entry

@@ -30,6 +30,7 @@ class RemoteProjection:
         """Project a role card without runtime configuration or plugin state."""
         result = fields(value, ("id", "name", "description"))
         result["avatar"] = self.media.grant(value.get("avatar_abs"))
+        result["background"] = self.media.grant(value.get("chat_background_abs"))
         preview = value.get("last_message")
         if isinstance(preview, dict):
             result["last_message"] = fields(
@@ -39,7 +40,7 @@ class RemoteProjection:
 
     def session(self, value: dict[str, Any]) -> dict[str, Any]:
         """Project shared session identity and dates, never arbitrary metadata."""
-        return fields(value, ("key", "created_at", "updated_at"))
+        return fields(value, ("key", "created_at", "updated_at", "revision"))
 
     def message(self, value: dict[str, Any], role_id: str) -> dict[str, Any] | None:
         """Only the role's desktop conversation is visible in main chat."""
@@ -49,22 +50,24 @@ class RemoteProjection:
             value, ("id", "seq", "role", "content", "timestamp", "reasoning_content")
         )
         media = value.get("media")
-        result["media"] = (
+        result["media_items"] = (
             [
-                ref
-                for item in media
-                for ref in [self.media.grant(item)]
+                {**ref, "index": index}
+                for index, item in enumerate(media)
+                for ref in [self.media.describe(item)]
                 if ref is not None
             ]
             if isinstance(media, list)
             else []
         )
+        result["media"] = [item["url"] for item in result["media_items"]]
         metadata = value.get("metadata")
         result["metadata"] = fields(
             metadata if isinstance(metadata, dict) else {},
             (
                 "turn_id",
                 "client_message_id",
+                "operation_id",
                 "trigger_user_message_id",
                 "reply_to_message_id",
                 "reply_to_content",
@@ -111,8 +114,26 @@ class RemoteProjection:
     def payload(self, value: dict[str, Any], role_id: str) -> dict[str, Any]:
         """Project known chat response/update shapes without recursive passthrough."""
         result = fields(
-            value, ("turn_id", "session_key", "role_id", "status", "change")
+            value,
+            (
+                "turn_id",
+                "session_key",
+                "role_id",
+                "status",
+                "change",
+                "operation_id",
+                "found",
+                "revision",
+                "epoch",
+            ),
         )
+        if "active_turn" in value:
+            active = value["active_turn"]
+            result["active_turn"] = (
+                fields(active, ("turn_id", "status"))
+                if isinstance(active, dict)
+                else None
+            )
         if isinstance(value.get("message"), str):
             result["message"] = value["message"]
         for name in ("session",):
@@ -133,6 +154,7 @@ class RemoteProjection:
                         "newest_seq",
                         "session_oldest_seq",
                         "session_newest_seq",
+                        "revision",
                     ),
                 ),
                 "messages": self.messages(page.get("messages"), role_id),
@@ -140,6 +162,8 @@ class RemoteProjection:
         for name in ("message", "message_payload"):
             if isinstance(value.get(name), dict):
                 result[name] = self.message(value[name], role_id)
+            elif name in value and value[name] is None:
+                result[name] = None
         if "messages" in value:
             result["messages"] = self.messages(value["messages"], role_id)
         return result

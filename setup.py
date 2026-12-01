@@ -39,7 +39,7 @@ class BuildRuntime(build_py):
         template.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "config.example.toml", template)
         shutil.copyfile(
-            ROOT / "apps/desktop/renderer/src/chat/common_emojis.json",
+            ROOT / "apps/client/src/chat/common_emojis.json",
             destination / "common_emojis.json",
         )
 
