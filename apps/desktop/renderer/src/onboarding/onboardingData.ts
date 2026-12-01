@@ -4,15 +4,15 @@ import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
 import { modelCapacityError } from "../../../src/settingsContract.js";
 import { isModelRegistrationComplete } from "../settings/modelRegistration";
 import { saveSettingsPageData } from "../settings/settingsPersistence";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 
 /** Loads authoritative data; failed bridge reads must never imply empty or complete state. */
 export async function loadOnboardingData(api: Pick<DesktopApi, "readSettings" | "invoke">) {
-  const [settings, response] = await Promise.all([
-    api.readSettings(), api.invoke({ method: "roles.list", payload: {} }),
+  const [settings, payload] = await Promise.all([
+    api.readSettings(), createDesktopClientApi(api.invoke).request("roles.list", {}),
   ]);
-  if (response.error) throw new BridgeError(response.error.message, response.error.code, response.error.details);
-  if (!Array.isArray(response.payload.roles)) throw new Error("未能读取角色列表。");
-  return { settings, roles: response.payload.roles as RoleRecord[] };
+  if (!Array.isArray(payload.roles)) throw new Error("未能读取角色列表。");
+  return { settings, roles: payload.roles as RoleRecord[] };
 }
 
 /** Applies a registration through the same settings transaction used by the catalog. */

@@ -21,6 +21,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
+from client_api.caller import ClientCaller
 from client_api.web_assets import ClientWebAssets
 from desktop_bridge.operation_context import PROCESS_EPOCH
 
@@ -263,8 +264,11 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                 before = watermark
                 response = await controller.gateway.invoke(
                     request,
-                    authorize=lambda: controller.authenticate(token),
-                    device_id=device["id"],
+                    caller=ClientCaller.paired_owner(
+                        device["id"],
+                        lambda: controller.authenticate(token),
+                        connection_id,
+                    ),
                 )
                 if request.get("method") == "session.sync" and not response.get(
                     "error"
@@ -293,7 +297,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                     {
                         "id": request.get("id", "remote-request"),
                         "type": "response",
-                        "method": "remote.error",
+                        "method": request.get("method", "invalid_request"),
                         "payload": {},
                         "error": {
                             "code": "internal_error",

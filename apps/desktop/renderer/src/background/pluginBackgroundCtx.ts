@@ -13,7 +13,8 @@ import type { DesktopInvoke } from "../shared/bridgeInvoke";
 import { createPluginCommunicationClient } from "../plugins/pluginCommunicationClient";
 import type { BackgroundEffectScope } from "./backgroundEffectScope";
 import { createPluginNativeClient } from "./pluginNativeClient";
-import { invokeBridgePayload } from "../shared/bridgeInvoke";
+import { createDesktopClientApi } from "../client/desktopClientApi";
+import { ClientApiError } from "../../../../client/src/api/clientApi";
 
 /** Subscribes to every tray click this window is told about. */
 export type TrayClickSource = (
@@ -187,6 +188,7 @@ export function createBackgroundCtx(options: {
     pluginData, tray, onTrayEntryClicked, localAssetUrl, reportFailure, scope,
   } = options;
   const rpc = createPluginCommunicationClient(pluginId, { invoke, onEvent, background: true });
+  const clientApi = createDesktopClientApi(invoke);
   scope.addEventEffect("plugin-communication", () => rpc.dispose());
   const playbackListeners = new Set<Parameters<BackgroundCtx["hostEvents"]["on"]>[1]>();
   return {
@@ -196,9 +198,15 @@ export function createBackgroundCtx(options: {
       for (const listener of playbackListeners) listener(payload, event);
     }),
     chat: {
-      send: (payload) => { scope.ensureActive("chat.send"); return invokeBridgePayload(invoke, "chat.send", payload); },
+      send: (payload) => { scope.ensureActive("chat.send"); return clientApi.request("chat.send", payload); },
       // Exact-turn cancellation also serves teardown after event admission closes.
-      cancel: (payload) => invokeBridgePayload(invoke, "chat.cancel", payload),
+      async cancel({ session_key, turn_id }) {
+        // The published SDK still accepts a role session key; only this compatibility boundary translates it.
+        if (!session_key.startsWith("role:") || !session_key.slice(5).trim()) {
+          throw new ClientApiError("只能取消角色会话的回复", "invalid_request", "rejected");
+        }
+        return clientApi.request("chat.cancel", { role_id: session_key.slice(5), turn_id });
+      },
     },
     rpc,
     events: rpc.events,

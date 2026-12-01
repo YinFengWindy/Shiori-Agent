@@ -42,10 +42,10 @@ class Gateway:
         self.release.set()
         self.media = SimpleNamespace(resolve=lambda asset_id: None)
 
-    async def invoke(self, request, *, authorize, device_id):
+    async def invoke(self, request, *, caller):
         self.waiting.set()
         await self.release.wait()
-        authorize()
+        caller.recheck()
         self.executed.append(request)
         return {
             "id": request["id"],

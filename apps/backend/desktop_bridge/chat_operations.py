@@ -25,12 +25,23 @@ def operation_for_send(payload: dict[str, Any], turn_id: str) -> ChatOperation |
     ):
         raise ValueError("operation_id 无效")
     supplied = operation_fingerprint.get()
+    identity_payload = payload
+    if caller_scope.get().startswith("device:"):
+        # Existing public receipts were hashed after the old gateway supplied
+        # these defaults. Keep that durable encoding at its single owner while
+        # local/internal callers retain their original omitted-field encoding.
+        identity_payload = {
+            **payload,
+            "role_id": str(payload.get("role_id") or "").strip(),
+            "content": payload.get("content", ""),
+            "media": payload.get("media", []),
+        }
     fingerprint = (
         supplied
         or hashlib.sha256(
             json.dumps(
                 {
-                    key: payload.get(key)
+                    key: identity_payload.get(key)
                     for key in (
                         "role_id",
                         "content",

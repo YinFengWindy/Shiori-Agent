@@ -9,10 +9,8 @@ import type { useDesktopChatTurns } from "./useDesktopChatTurns";
 import { parseOpenedSessionPayload } from "./desktopSessionProtocol";
 import { parseSessionSummary } from "./sessionMessagePagination";
 import { settleOperationDraft } from "../../../../client/src/session/settleOperationDraft";
-
-class DesktopChatTransportError extends Error {
-  constructor(message: string, readonly uncertain: boolean) { super(message); }
-}
+import { createDesktopClientApi } from "../client/desktopClientApi";
+import { invokeBridgePayload } from "../shared/bridgeInvoke";
 class DesktopChatIdentity {
   private current: string | undefined;
   private previous: string | undefined;
@@ -38,13 +36,8 @@ type Args = DesktopSessionStateArgs & ReturnType<typeof createDesktopSessionCach
 export function useSharedChatSession(args: Args) {
   const latest = useLatestRef(args);
   const owner = useMemo(() => {
-    async function request(method: string, payload: Record<string, unknown>) {
-      const response = await window.miraDesktop.invoke({ method, payload });
-      if (response.error) throw new DesktopChatTransportError(response.error.message,
-        !["invalid_request", "chat_busy", "unauthorized", "forbidden"].includes(response.error.code));
-      return response.payload;
-    }
-    const identity = new DesktopChatIdentity(() => request("remote.status", {}), () => {
+    const { request } = createDesktopClientApi();
+    const identity = new DesktopChatIdentity(() => invokeBridgePayload(window.miraDesktop.invoke, "remote.status", {}), () => {
       latest.current.retainCachedRoleSessions([]);
       latest.current.updateCommittedActiveSession(() => null);
     });
@@ -54,7 +47,6 @@ export function useSharedChatSession(args: Args) {
       session: payload => { const session = parseOpenedSessionPayload(payload); if (!session) throw new Error("会话同步响应无效"); return session; },
       message: message => message,
       summary: payload => parseSessionSummary(payload.session) ?? undefined,
-      uncertain: error => !(error instanceof DesktopChatTransportError) || error.uncertain,
     }), {
       read: roleId => latest.current.activeRoleIdRef.current === roleId ? latest.current.activeSessionRef.current : latest.current.readCachedRoleSession(roleId),
       write: (roleId, session) => {

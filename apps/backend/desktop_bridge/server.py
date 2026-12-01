@@ -19,6 +19,8 @@ from desktop_bridge import operation_context
 from desktop_bridge.chat_operations import operation_for_send
 from shiori_sdk.bridge import BridgeError, BridgeResponse
 from shiori_sdk.errors import summarize_exception_for_user
+from client_api.admission import AdmissionDenied, PreparePayload, admit_request
+from client_api.caller import ClientCaller
 
 logger = logging.getLogger("desktop.bridge")
 
@@ -75,13 +77,29 @@ class DesktopBridgeServer:
         before_execute: Callable[[], None] | None = None,
         caller_scope: str = "local",
         operation_fingerprint: str | None = None,
+        caller: ClientCaller | None = None,
+        prepare_payload: PreparePayload | None = None,
     ) -> BridgeResponse:
-        """Schedule an internal business call on the same lane as local requests.
+        """Schedule business work, admitting authenticated clients exactly once.
 
-        The caller owns authentication and public DTO validation. Its live check
-        runs after waiting for the lane; cancelling the caller never cancels
-        accepted work. This entry deliberately never invokes local controls.
+        Server-side integrations omit ``caller`` and retain the internal contract.
+        Authenticated adapters supply their server-derived identity and share the
+        strict owner request models. Cancellation never owns accepted work.
+        This entry deliberately never invokes private process controls.
         """
+        if caller is not None:
+            try:
+                request = admit_request(request, caller)
+            except AdmissionDenied as exc:
+                return BridgeResponse(
+                    str(request.get("id") or "bridge-request"),
+                    "response",
+                    str(request.get("method") or "invalid_request"),
+                    error=exc.error,
+                )
+            caller_scope = caller.receipt_scope
+        else:
+            caller = ClientCaller.internal(caller_scope, before_execute)
         if self._closing.is_set():
             raise RuntimeError("desktop bridge 已关闭")
         if len(self._invocations) >= _MAX_PENDING_INVOCATIONS:
@@ -103,9 +121,9 @@ class DesktopBridgeServer:
                 operation_fingerprint
             )
             try:
-                if before_execute is not None:
-                    before_execute()
-                response = await self._execute(request)
+                caller.recheck()
+                response = await self._execute(request, prepare_payload=prepare_payload)
+                caller.recheck()
             except asyncio.CancelledError:
                 result.cancel()
                 raise
@@ -128,14 +146,20 @@ class DesktopBridgeServer:
             _ = result.exception()
 
     async def _execute(
-        self, request: dict[str, Any], *, local: bool = False
+        self,
+        request: dict[str, Any],
+        *,
+        local: bool = False,
+        prepare_payload: PreparePayload | None = None,
     ) -> BridgeResponse:
         request_id = str(request.get("id") or "").strip() or "bridge-request"
         method = str(request.get("method") or "").strip() or "bridge.internal"
+        rejection_known = True
         try:
             # A retry must resolve its durable receipt before runtime admission
             # can reject it as busy or treat it as a natural-chat supplement.
             payload = request.get("payload", {})
+            operation = None
             if (
                 method == "chat.send"
                 and isinstance(payload, dict)
@@ -145,6 +169,10 @@ class DesktopBridgeServer:
                     payload, str(payload.get("turn_id") or request_id)
                 )
                 if operation is not None:
+                    # A failed lookup may hide an earlier accepted attempt.
+                    # Only a confirmed receipt miss proves preparation is safe
+                    # to reject without losing an unresolved operation.
+                    rejection_known = False
                     token = operation_context.operation_fingerprint.set(
                         operation.fingerprint
                     )
@@ -170,6 +198,7 @@ class DesktopBridgeServer:
                             existing.payload,
                             existing.error,
                         )
+                    rejection_known = True
             if (
                 local
                 and self._local_control is not None
@@ -178,18 +207,46 @@ class DesktopBridgeServer:
                 payload = request.get("payload", {})
                 if not isinstance(payload, dict):
                     raise ValueError("payload 必须是对象")
+                rejection_known = False
                 controlled = await self._local_control(method, payload)
                 if controlled is not None:
                     return BridgeResponse(request_id, "response", method, controlled)
-            return await self.service.handle(
-                request, emit_event=self.service.publish_event
+            # Public attachment IDs are resolved only after a durable receipt
+            # has had a chance to answer a retry whose upload already expired.
+            prepared = prepare_payload(method, payload) if prepare_payload else None
+            fingerprint_token = operation_context.operation_fingerprint.set(
+                operation.fingerprint if operation is not None else None
             )
-        except ValueError as exc:
+            try:
+                execution_payload = dict(prepared.payload if prepared else payload)
+                if method == "chat.cancel" and "role_id" in execution_payload:
+                    execution_payload["session_key"] = (
+                        f"role:{execution_payload['role_id'].strip()}"
+                    )
+                # From this boundary onward even a validation-shaped failure
+                # may follow persistence, runtime effects or upload retention.
+                rejection_known = False
+                response = await self.service.handle(
+                    {**request, "payload": execution_payload},
+                    emit_event=self.service.publish_event,
+                )
+                if prepared is not None and response.error is None:
+                    prepared.accepted()
+                return response
+            finally:
+                operation_context.operation_fingerprint.reset(fingerprint_token)
+                if prepared is not None:
+                    prepared.release()
+        except (ValueError, FileNotFoundError) as exc:
             return BridgeResponse(
                 request_id,
                 "response",
                 method,
-                error=BridgeError("invalid_request", str(exc)),
+                error=BridgeError(
+                    "invalid_request",
+                    str(exc),
+                    {"request_outcome": "rejected"} if rejection_known else {},
+                ),
             )
         except Exception as exc:
             logger.exception("desktop bridge request failed: %s", method)
@@ -200,7 +257,10 @@ class DesktopBridgeServer:
                 error=BridgeError(
                     code="internal_error",
                     message="本地服务处理失败，请查看详情",
-                    details={"detail": summarize_exception_for_user(exc)},
+                    details={
+                        "detail": summarize_exception_for_user(exc),
+                        **({"request_outcome": "rejected"} if rejection_known else {}),
+                    },
                 ),
             )
 
@@ -209,6 +269,7 @@ class DesktopBridgeServer:
         *,
         read_line: ReadLine,
         write_payload: WritePayload,
+        caller: ClientCaller | None = None,
     ) -> None:
         """Attach a transport without giving it ownership of accepted work."""
         if self._closing.is_set():
@@ -220,6 +281,8 @@ class DesktopBridgeServer:
         writer = BridgeStreamWriter(write_payload)
         disconnected = asyncio.Event()
         plugin_contexts: dict[tuple[str, str], str] = {}
+        # serve_streams is the private owner transport, also used by stdio.
+        client_caller = caller or ClientCaller.local_owner()
 
         async def _emit(payload: dict[str, Any]) -> None:
             # Delivery belongs to this connection. A disconnected or slow reader
@@ -228,7 +291,23 @@ class DesktopBridgeServer:
                 disconnected.set()
 
         async def _handle_request(request: dict[str, Any]) -> None:
-            response = await self._execute(request, local=True)
+            try:
+                admitted = admit_request(request, client_caller)
+            except AdmissionDenied as exc:
+                response = BridgeResponse(
+                    str(request.get("id") or "bridge-request"),
+                    "response",
+                    str(request.get("method") or "invalid_request"),
+                    error=exc.error,
+                )
+            else:
+                scope_token = operation_context.caller_scope.set(
+                    client_caller.receipt_scope
+                )
+                try:
+                    response = await self._execute(admitted, local=True)
+                finally:
+                    operation_context.caller_scope.reset(scope_token)
             _track_plugin_context(request, response)
             # Responses are private to their initiating connection, even when
             # another client happens to use the same request id.

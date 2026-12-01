@@ -1,12 +1,10 @@
 import type { ClientMedia } from "../platform/ClientHost";
 import type { ChatEvent } from "../session/types";
 import { isRecord } from "../shared/isRecord";
+import { ClientApiError } from "../api/clientApi";
+import type { ClientMethod, ClientRequestMap } from "../api/requests.generated";
 
 export type PublicEvent = ChatEvent & { type: string };
-/** A transport failure after submission may conceal a successfully accepted write. */
-export class ConnectionError extends Error {
-  constructor(message: string, readonly uncertain = false, readonly code = "connection") { super(message); }
-}
 /** Own one authenticated socket. A new connection never replays pending commands. */
 export class WebConnection {
   private socket: WebSocket | null = null;
@@ -24,7 +22,7 @@ export class WebConnection {
     const socket = new WebSocket(new URL("/api/ws", location.href).href.replace(/^http/, "ws"));
     this.socket = socket;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new ConnectionError("连接确认超时")); socket.close(); }, 10000);
+      const timer = setTimeout(() => { reject(new ClientApiError("连接确认超时", "connection", "rejected")); socket.close(); }, 10000);
       socket.onmessage = event => {
         if (generation !== this.generation) return;
         let message: unknown;
@@ -33,7 +31,7 @@ export class WebConnection {
         this.lastActivity = Date.now();
         if (message.type === "ready") {
           if (message.protocol !== 1 || typeof message.instance_id !== "string" || !isRecord(message.device)) {
-            clearTimeout(timer); reject(new ConnectionError("客户端协议不兼容", false, "incompatible")); socket.close(); return;
+            clearTimeout(timer); reject(new ClientApiError("客户端协议不兼容", "incompatible", "rejected")); socket.close(); return;
           }
           clearTimeout(timer);
           this.ready = true;
@@ -57,31 +55,28 @@ export class WebConnection {
         const pending = this.pending.get(id);
         if (!pending) return;
         this.pending.delete(id); clearTimeout(pending.timer);
-        if (isRecord(message.error)) pending.reject(new ConnectionError(String(message.error.message ?? "请求失败"),
-          !["invalid_request", "chat_busy", "unauthorized", "forbidden"].includes(String(message.error.code)), String(message.error.code ?? "request")));
-        else if (isRecord(message.payload)) pending.resolve(message.payload);
-        else pending.reject(new ConnectionError("响应格式无效", true));
+        pending.resolve(message);
       };
-      socket.onerror = () => { if (!this.ready) { clearTimeout(timer); reject(new ConnectionError("连接失败")); } };
+      socket.onerror = () => { if (!this.ready) { clearTimeout(timer); reject(new ClientApiError("连接失败", "connection", "rejected")); } };
       socket.onclose = () => {
         clearTimeout(timer);
         if (generation !== this.generation) return;
         this.ready = false; this.stopHeartbeat(); this.rejectPending();
-        reject(new ConnectionError("连接已关闭")); this.onClose();
+        reject(new ClientApiError("连接已关闭", "connection", "rejected")); this.onClose();
       };
     });
   }
-  request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new ConnectionError("连接未就绪"));
+  request<M extends ClientMethod>(method: M, payload: ClientRequestMap[M]): Promise<Record<string, unknown>> {
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new ClientApiError("连接未就绪", "connection", "rejected"));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new ConnectionError("请求结果尚未确认", true)); }, 30000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new ClientApiError("请求结果尚未确认", "connection")); }, 30000);
       this.pending.set(id, { resolve, reject, timer });
       try { this.socket!.send(JSON.stringify({ id, method, payload })); }
       catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
     });
   }
-  private rejectPending() { for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(new ConnectionError("连接中断，结果尚未确认", true)); } this.pending.clear(); }
+  private rejectPending() { for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(new ClientApiError("连接中断，结果尚未确认", "connection")); } this.pending.clear(); }
   private stopHeartbeat() { if (this.heartbeat !== null) clearInterval(this.heartbeat); this.heartbeat = null; }
   close() { this.generation++; this.ready = false; this.stopHeartbeat(); this.socket?.close(); this.socket = null; this.rejectPending(); }
 }
@@ -91,10 +86,10 @@ export async function publicJson(path: string, options?: RequestInit): Promise<R
   try {
     response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store" });
   } catch (error) {
-    if (error instanceof TypeError) throw new ConnectionError("暂时无法连接电脑后端，请检查网络或稍后重试");
+    if (error instanceof TypeError) throw new ClientApiError("暂时无法连接电脑后端，请检查网络或稍后重试", "connection");
     throw error;
   }
-  if (!response.ok) throw new ConnectionError(response.status === 401 ? "设备未配对或授权已撤销" : response.status === 502 || response.status === 503 ? "电脑后端暂时不可达" : `请求失败（${response.status}）`, false, response.status === 401 ? "unauthorized" : "http");
+  if (!response.ok) throw new ClientApiError(response.status === 401 ? "设备未配对或授权已撤销" : response.status === 502 || response.status === 503 ? "电脑后端暂时不可达" : `请求失败（${response.status}）`, response.status === 401 ? "unauthorized" : "http", response.status === 401 ? "rejected" : "unknown");
   return response.json();
 }
 /** Release only unsubmitted upload references; forgetting a preview cannot send a message. */

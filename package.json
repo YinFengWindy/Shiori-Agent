@@ -44,6 +44,8 @@
     "prepare:computer-use": "node apps/desktop/scripts/computer-runtime.mjs",
     "sdk:smoke": "node scripts/verify_sdk.mjs",
     "typecheck:plugins": "tsc -p plugins/tsconfig.json",
+    "client:requests:generate": "uv run python -m scripts.gen_client_requests",
+    "client:requests:check": "uv run python -m scripts.gen_client_requests --check",
     "client:build": "pnpm --filter shiori-client build",
     "client:typecheck": "pnpm --filter shiori-client typecheck"
   },

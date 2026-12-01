@@ -10,6 +10,67 @@ from desktop_bridge.runtime.service import ReloadableDesktopService
 from shiori_host_testing.bridge import plugin_bridge_request
 
 
+async def test_chat_admission_rejects_reload_and_busy_before_persistence(
+    local_bridge, monkeypatch
+):
+    """Temporary runtime refusals carry proof without changing accepted turns."""
+    from tests.backend.client_api.test_gateway import create_role
+
+    await create_role(local_bridge)
+    runtime = local_bridge.service
+    service = runtime._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    request = {
+        "id": "blocked",
+        "method": "chat.send",
+        "payload": {
+            "role_id": "mira",
+            "content": "hello",
+            "operation_id": "blocked",
+        },
+    }
+    barrier = runtime.app._generation_manager.admission
+    barrier.clear()
+    try:
+        reloading = await local_bridge.invoke(request)
+    finally:
+        barrier.set()
+    assert reloading.error is not None
+    assert reloading.error.code == "runtime_reloading"
+    assert reloading.error.details == {"request_outcome": "rejected"}
+    store = service.session_manager._store
+    assert store.chat_operation("local", "blocked") is None
+    assert store.count_messages("role:mira") == 0
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def controlled_turn(**_kwargs):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", controlled_turn)
+    accepted = await local_bridge.invoke(request)
+    assert accepted.error is None
+    await asyncio.wait_for(started.wait(), 2)
+    turn = service.chat_service._tasks_by_session["role:mira"]
+    interruption = turn.reply_interruption
+    # A predecessor without an interruption handle cannot accept supplements.
+    turn.reply_interruption = None
+    try:
+        refused = await local_bridge.invoke(
+            {**request, "payload": {**request["payload"], "operation_id": "busy"}}
+        )
+        assert refused.error is not None
+        assert refused.error.code == "chat_busy"
+        assert refused.error.details == {"request_outcome": "rejected"}
+        assert store.chat_operation("local", "busy") is None
+        assert store.count_messages("role:mira") == 1
+    finally:
+        turn.reply_interruption = interruption
+        release.set()
+        await turn.task
+
+
 async def test_public_listener_never_claims_plugin_delivery_across_runtime_reload(
     local_bridge,
 ):

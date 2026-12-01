@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager
 
 import pytest
+from desktop_bridge.chat_service import ChatTurnBusyError
 
 
 async def test_durable_operation_retries_do_not_restart_tools_or_restore_undone_messages(
@@ -173,8 +174,12 @@ async def test_receipt_storage_failure_still_publishes_the_turn_terminal(
         store._conn.execute("PRAGMA query_only=OFF")
 
 
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(ValueError, "invalid_request"), (ChatTurnBusyError, "chat_busy")],
+)
 async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_after_restart(
-    local_bridge, monkeypatch
+    local_bridge, monkeypatch, failure, code
 ):
     """The commit/start crash window is explicit, never permission to repeat work."""
     from desktop_bridge import chat_operations
@@ -192,7 +197,7 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
     assert created.error is None
 
     async def fail_effect(*args, **kwargs):
-        raise RuntimeError("controlled failure after durable acceptance")
+        raise failure("controlled failure after durable acceptance")
 
     monkeypatch.setattr(
         service.app_service, "_apply_post_persist_runtime_effects", fail_effect
@@ -209,6 +214,8 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
     }
     failed = await local_bridge.invoke(request, caller_scope="device:phone")
     assert failed.error is not None
+    assert failed.error.code == code
+    assert "request_outcome" not in failed.error.details
     store = service.session_manager._store
     reopened = SessionStore(store.db_path)
     try:
@@ -218,6 +225,18 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
         assert receipt["status"] == "interrupted"
     finally:
         reopened.close()
+    original_handle = local_bridge.service.handle
+
+    async def fail_lookup(candidate, **kwargs):
+        if candidate["method"] == "chat.operation":
+            raise ValueError("controlled receipt lookup failure")
+        return await original_handle(candidate, **kwargs)
+
+    with monkeypatch.context() as lookup_failure:
+        lookup_failure.setattr(local_bridge.service, "handle", fail_lookup)
+        unresolved = await local_bridge.invoke(request, caller_scope="device:phone")
+    assert unresolved.error is not None
+    assert "request_outcome" not in unresolved.error.details
     monkeypatch.setattr(chat_operations, "PROCESS_EPOCH", "next-process")
     repeated = await local_bridge.invoke(request, caller_scope="device:phone")
     assert repeated.error is None
@@ -282,7 +301,7 @@ async def test_connections_share_roles_and_history_but_not_responses(local_bridg
         await second.send("roles.list")
         roles = await second.receive(method="roles.list")
         assert [role["id"] for role in roles["payload"]["roles"]] == ["mira"]
-        await second.send("session.messagesPage", {"session_key": "role:mira"})
+        await second.send("session.messagesPage", {"role_id": "mira"})
         history = await second.receive(method="session.messagesPage")
         assert history["error"] is None
         assert history["payload"]["page"]["messages"][-1]["content"] == "already saved"

@@ -122,7 +122,7 @@ for (const throws of [false, true]) {
     const failure = { code: "internal_error", message: "本地服务处理失败", details: { detail: "session read denied token=private-value" } };
     const view = await mountTestComponent(null, { windowGlobals: { miraDesktop: { invoke: async () => {
       if (throws) throw new BridgeError(failure.message, failure.code, failure.details);
-      return { error: failure };
+      return { id: "session", type: "response", method: "session.openByRole", payload: {}, error: failure };
     } } } });
     try {
       const result = await fetchRoleSession("mira");

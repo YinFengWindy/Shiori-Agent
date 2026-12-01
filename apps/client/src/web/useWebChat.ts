@@ -2,7 +2,8 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import type { ChatSendRequest, ChatSession } from "../shared/types";
 import { isRecord } from "../shared/isRecord";
-import { WebConnection, publicJson, ConnectionError } from "./connection";
+import { WebConnection, publicJson } from "./connection";
+import { ClientApiError, createClientApi } from "../api/clientApi";
 import { parseRoles, parseSession, registerMessageMedia, type WebRole } from "./projection";
 import { createChatSession } from "../session/createChatSession";
 import { createChatTransport } from "../session/protocolAdapter";
@@ -29,17 +30,12 @@ export function useWebChat() {
     return ticket;
   });
   const connection = useMemo(() => new WebConnection(() => setStatus("offline")), []);
+  const api = useMemo(() => createClientApi((method, payload) => connection.request(method, payload)), [connection]);
   const owner = useMemo(() => createChatSession(createChatTransport({
-    scope: () => { if (!model.scope) throw new ConnectionError("设备未配对", false, "unauthorized"); return model.scope; },
-    request: (method, payload) => {
-      const request = { ...payload };
-      // Public cancel identifies the role; the private session key never crosses.
-      if (method === "chat.cancel") delete request.session_key;
-      return connection.request(method, request);
-    },
+    scope: () => { if (!model.scope) throw new ClientApiError("设备未配对", "unauthorized", "rejected"); return model.scope; },
+    request: api.request,
     session: payload => parseSession(payload, media),
     message: item => registerMessageMedia(item, media),
-    uncertain: error => !(error instanceof ConnectionError) || error.uncertain,
   }), {
     read: id => model.sessions.get(id) ?? null,
     write: (id, next) => { model.sessions.set(id, next); if (model.roleId === id) setSession(next); },
@@ -48,13 +44,13 @@ export function useWebChat() {
     report: setError,
     invalidateSessions: () => { model.sessions.clear(); },
     accepted: operation => settleOperationDraft(`${JSON.stringify(model.scope)}:role:${operation.roleId}`, operation),
-  }, window.localStorage), [connection, media, model]);
+  }, window.localStorage), [api, media, model]);
   function clearAuthorization() {
     if (model.scope) { owner.revoke(model.scope); clearChatDraftScope(model.scope); clearChatAttachmentScope(model.scope); }
     model.clear(); connection.close(); setRoleId(""); setSession(null); setRoles([]); setSending(false); setInstanceId(""); setDeviceId("");
   }
   function report(error: unknown) { setError(error instanceof Error ? error.message : String(error)); }
-  async function refreshRoles() { const result = await connection.request("roles.list", {}); setRoles(parseRoles(result.roles)); }
+  async function refreshRoles() { const result = await api.request("roles.list", {}); setRoles(parseRoles(result.roles)); }
   const callbacks = useLatestRef({ refreshRoles, report });
   useEffect(() => {
     let previewRefresh: ReturnType<typeof setTimeout> | undefined;
@@ -83,14 +79,14 @@ export function useWebChat() {
       owner.reset(); model.clearTurns(); setSending(false);
       const ready = await connection.connect();
       if (generation !== model.generation) return;
-      if (ready.instance_id !== auth.instance_id || !isRecord(ready.device) || ready.device.id !== auth.device.id) throw new ConnectionError("连接实例已改变，请重新配对", false, "unauthorized");
+      if (ready.instance_id !== auth.instance_id || !isRecord(ready.device) || ready.device.id !== auth.device.id) throw new ClientApiError("连接实例已改变，请重新配对", "unauthorized", "rejected");
       await refreshRoles();
       if (generation !== model.generation) return;
       if (model.roleId) await owner.sync(model.roleId);
       if (generation === model.generation) setStatus("ready");
     } catch (error) {
       if (generation !== model.generation) return;
-      if (error instanceof ConnectionError && error.code === "unauthorized") {
+      if (error instanceof ClientApiError && error.code === "unauthorized") {
         const previouslyAuthorized = Boolean(model.scope);
         clearAuthorization(); setStatus("pairing");
         if (!previouslyAuthorized && pairToken) { setError(""); return; }
