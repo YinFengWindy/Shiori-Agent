@@ -81,20 +81,20 @@ def read_operation(
             receipt["session_key"], receipt["turn_id"]
         )
         if receipt["epoch"] != PROCESS_EPOCH:
+            # The durable epoch already proves that this runner cannot still
+            # own the operation. Querying it must not mutate the receipt.
             status = "interrupted"
-            store.finish_chat_operations(
-                receipt["session_key"], receipt["turn_id"], status
-            )
         elif running:
             status = "running"
-    session = handler._app_service.session_manager.get_or_create(receipt["session_key"])
     message = store.get_message(receipt["message_id"])
     return {
         "found": True,
         "operation_id": operation_id,
         "status": status,
         "turn_id": receipt["turn_id"],
-        "session": handler._session_presenter.serialize_summary(session),
+        "session": handler._session_presenter.serialize_stored_summary(
+            receipt["session_key"]
+        ),
         "message": (
             handler._session_presenter.serialize_message(message) if message else None
         ),
