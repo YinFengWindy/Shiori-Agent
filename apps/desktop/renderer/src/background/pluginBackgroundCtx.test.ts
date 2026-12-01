@@ -149,6 +149,35 @@ function makeCtx(overrides: Partial<Parameters<typeof createBackgroundCtx>[0]> =
   });
 }
 
+test("legacy SDK chat cancels the exact role turn during teardown through the canonical API", async () => {
+  const turns = new Map<string, string>();
+  const invoke: DesktopInvoke = async ({ method, payload }) => {
+    const roleId = String(payload.role_id);
+    const turnId = String(payload.turn_id);
+    if (method === "chat.send") {
+      turns.set(roleId, turnId);
+      return { id: "send", type: "response", method, payload: { status: "accepted", turn_id: turnId }, error: null };
+    }
+    assert.equal(method, "chat.cancel");
+    assert.deepEqual(Object.keys(payload).sort(), ["role_id", "turn_id"]);
+    assert.equal(turns.get(roleId), turnId, "cancellation must target the originally accepted role and turn");
+    turns.delete(roleId);
+    return { id: "cancel", type: "response", method, payload: { status: "interrupted" }, error: null };
+  };
+  const scope = new BackgroundEffectScope();
+  const ctx = makeCtx({ invoke, scope });
+  // The published SDK does not require operation/client-message IDs. A role may itself contain a prefix.
+  await ctx.chat.send({ role_id: "role:joye", turn_id: "turn-1", content: "hello", media: [] });
+  await assert.rejects(ctx.chat.cancel({ session_key: "channel:joye", turn_id: "turn-1" }), /只能取消角色会话/);
+  assert.equal(turns.size, 1);
+  ctx.effect("cancel running chat", async () => {
+    await ctx.chat.cancel({ session_key: "role:role:joye", turn_id: "turn-1" });
+  });
+  assert.deepEqual(await scope.disposeAll(), []);
+  assert.equal(turns.size, 0);
+  assert.throws(() => ctx.chat.send({ role_id: "role:joye", turn_id: "turn-2", content: "late", media: [] }), /已处置/);
+});
+
 test("ctx.surfaces binds the plugin id ahead of every call", async () => {
   const surfaces = fakeSurfaces();
   const ctx = makeCtx({ surfaces });

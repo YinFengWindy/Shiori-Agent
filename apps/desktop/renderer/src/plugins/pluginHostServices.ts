@@ -1,7 +1,7 @@
 import type { PluginHostServices, RoleRecord } from "@yinfengwindy/shiori-sdk";
 import { AccountDetailActions } from "../accounts/AccountDetailActions";
 import { AccountStatusCard } from "../accounts/AccountStatusCard";
-import { invokeBridgePayload } from "../shared/bridgeInvoke";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 import { toFileUrl } from "../shared/format";
 import { Reveal } from "../shared/ui/Reveal";
 import { SettingsSavedStatus } from "../settings/SettingsSavedIndicator";
@@ -13,8 +13,8 @@ import { HostConfirmDialog, HostInlineError } from "./pluginHostUi";
 const sharedPluginHostServices: Omit<PluginHostServices, "config"> = {
   onEvent: (listener) => window.miraDesktop.onEvent(listener),
   async listRoles() {
-    const payload = await invokeBridgePayload<{ roles: RoleRecord[] }>(window.miraDesktop.invoke, "roles.list", {});
-    return payload.roles;
+    const payload = await createDesktopClientApi().request("roles.list", {});
+    return payload.roles as RoleRecord[];
   },
   async openExternal(url) {
     const result = await window.miraDesktop.openExternal(url);

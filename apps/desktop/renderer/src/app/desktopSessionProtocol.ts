@@ -1,6 +1,7 @@
 import { errorMessage, type SessionMessage, type SessionMessagePage, type SessionMessageUpdatePayload, type SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { isRecord } from "../shared/isRecord";
 import { getSessionPaginationState, parseSessionMessagePage, parseSessionSummary } from "./sessionMessagePagination";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 
 /** Parses the paginated bridge response into the renderer's loaded-message session shape. */
 export function parseOpenedSessionPayload(payload: Record<string, unknown>): SessionPayload | null {
@@ -54,18 +55,8 @@ export async function fetchRoleSession(roleId: string): Promise<{
   page: SessionMessagePage | null;
 }> {
   try {
-    const res = await window.miraDesktop.invoke({
-      method: "session.openByRole",
-      payload: { role_id: roleId },
-    });
-    if (res.error) {
-      return {
-        error: errorMessage(res.error, { includeDetail: true }),
-        session: null,
-        page: null,
-      };
-    }
-    const session = parseOpenedSessionPayload(res.payload);
+    const payload = await createDesktopClientApi().request("session.openByRole", { role_id: roleId });
+    const session = parseOpenedSessionPayload(payload);
     if (!session) {
       return {
         error: "打开角色会话响应无效",
@@ -73,7 +64,7 @@ export async function fetchRoleSession(roleId: string): Promise<{
         page: null,
       };
     }
-    const page = parseSessionMessagePage(res.payload.page);
+    const page = parseSessionMessagePage(payload.page);
     return {
       error: page ? null : "打开角色会话分页响应无效",
       session: page ? session : null,

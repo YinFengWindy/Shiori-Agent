@@ -23,6 +23,7 @@ describe("planModelRegistrationRemoval", () => {
           invoke: async (request: { method: string; payload: Record<string, unknown> }) => {
             if (request.method === "roles.list") {
               return {
+                id: "roles", type: "response", method: request.method,
                 payload: {
                   roles: [{
                     id: "role-1",
@@ -68,7 +69,7 @@ describe("planModelRegistrationRemoval", () => {
   it("fails loudly instead of confirming when roles cannot be read", async () => {
     Object.defineProperty(globalThis, "window", {
       configurable: true,
-      value: { miraDesktop: { invoke: async () => ({ payload: {}, error: { code: "bridge_exit", message: "bridge stopped" } }) } },
+      value: { miraDesktop: { invoke: async () => ({ id: "roles", type: "response", method: "roles.list", payload: {}, error: { code: "bridge_exit", message: "bridge stopped" } }) } },
     });
     await assert.rejects(
       planModelRegistrationRemoval({ id: "r", provider: "openai", model: "m", baseUrl: "", apiKey: "", effort: "none" }),

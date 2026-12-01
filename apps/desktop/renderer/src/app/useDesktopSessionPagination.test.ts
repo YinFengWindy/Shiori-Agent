@@ -167,7 +167,6 @@ describe("useDesktopSessionPagination request lifecycle", () => {
     assert.equal(harness.requests[0]?.method, "session.messagesPage");
     assert.deepEqual(harness.requests[0]?.payload, {
       role_id: "shiori",
-      session_key: "role:shiori",
       before_seq: 10,
       limit: 2,
     });

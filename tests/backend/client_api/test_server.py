@@ -94,3 +94,86 @@ async def test_connections_share_settings_transaction_and_survive_peer_disconnec
     async with connection(local_endpoint) as third:
         await third.send(json.dumps({"id": "reconnected", "method": "health"}))
         assert (await response(third))["payload"]["ok"] is True
+
+
+async def test_local_and_paired_owners_share_business_admission_without_private_authority(
+    local_bridge, local_endpoint
+):
+    """Actual sockets agree on input/errors, while a device cannot become owner IPC."""
+    import httpx
+
+    from client_api.access import RemoteAccessController
+    from tests.backend.client_api.test_access import (
+        HEADERS,
+        ORIGIN,
+        pair,
+        remote_socket,
+        unused_port,
+    )
+    from tests.backend.client_api.test_gateway import create_role
+
+    await create_role(local_bridge)
+    controller = RemoteAccessController(
+        local_bridge, local_bridge.runtime.session_manager.workspace
+    )
+    await controller.handle(
+        "remote.configure",
+        {"enabled": True, "public_origin": ORIGIN, "port": unused_port()},
+    )
+    try:
+        async with httpx.AsyncClient(
+            base_url=controller.status()["local_url"], headers=HEADERS, trust_env=False
+        ) as http:
+            token, _, _ = await pair(controller, http)
+            async with (
+                connection(local_endpoint) as local,
+                remote_socket(controller, token) as remote,
+            ):
+                # A strict cursor contract rejects the same coercion on both paths.
+                invalid = {
+                    "id": "invalid",
+                    "method": "session.messagesPage",
+                    "payload": {"role_id": "mira", "limit": "50"},
+                }
+                await local.send(json.dumps(invalid))
+                await remote.send(json.dumps(invalid))
+                local_error = (await response(local))["error"]
+                remote_error = (await response(remote))["error"]
+                assert local_error == remote_error
+                assert local_error["code"] == "invalid_request"
+
+                missing = {
+                    "id": "missing",
+                    "method": "session.sync",
+                    "payload": {"role_id": "absent"},
+                }
+                await local.send(json.dumps(missing))
+                await remote.send(json.dumps(missing))
+                assert (await response(local))["error"]["code"] == "role_not_found"
+                assert (await response(remote))["error"]["code"] == "role_not_found"
+
+                cancel = {
+                    "id": "cancel",
+                    "method": "chat.cancel",
+                    "payload": {"role_id": "mira", "turn_id": "finished"},
+                }
+                await local.send(json.dumps(cancel))
+                await remote.send(json.dumps(cancel))
+                assert (await response(local))["payload"]["session_key"] == "role:mira"
+                assert (await response(remote))["payload"]["session_key"] == "role:mira"
+
+                await remote.send(
+                    json.dumps(
+                        {
+                            "id": "spoof",
+                            "method": "runtime.status",
+                            "payload": {},
+                            "authority": "local_owner",
+                        }
+                    )
+                )
+                forbidden = await response(remote)
+                assert forbidden["error"]["code"] == "forbidden"
+                assert not forbidden["payload"]
+    finally:
+        await controller.aclose()

@@ -282,7 +282,7 @@ async def test_connections_share_roles_and_history_but_not_responses(local_bridg
         await second.send("roles.list")
         roles = await second.receive(method="roles.list")
         assert [role["id"] for role in roles["payload"]["roles"]] == ["mira"]
-        await second.send("session.messagesPage", {"session_key": "role:mira"})
+        await second.send("session.messagesPage", {"role_id": "mira"})
         history = await second.receive(method="session.messagesPage")
         assert history["error"] is None
         assert history["payload"]["page"]["messages"][-1]["content"] == "already saved"

@@ -10,6 +10,7 @@ import { findRetryableChatErrorKey } from "../chat/chatFailedTurn";
 import type { DesktopSessionStateArgs } from "./desktopSessionTypes";
 import { useDesktopSessionState } from "./useDesktopSessionState";
 import { mergeSessionSummaryAndMessage } from "./sessionMessagePagination";
+import { OperationJournal } from "../../../../client/src/session/operationJournal";
 
 function session(roleId = "mira"): SessionPayload {
   return {
@@ -133,21 +134,34 @@ describe("useDesktopSessionState", () => {
     } finally { await view.cleanup(); }
   });
 
-  it("rolls back the source role cache after a definitive send rejection while another role is open", async () => {
+  it("retains an uncertain source-role send and reuses its identity when explicitly retried", async () => {
     const view = await mountSession();
     try {
-      const before = view.args.activeSessionRef.current;
       const sending = view.send();
+      const originalPayload = view.requests[0]!.request.payload;
       view.switchRole("other");
       await act(async () => view.requests[0]!.result.resolve(response("chat.send", {}, { code: "invalid_request", message: "send failed" })));
       assert.equal(view.requests[1]!.request.method, "chat.operation");
       await act(async () => view.requests[1]!.result.resolve(response("chat.operation", { found: false })));
       assert.equal(view.requests.length, 2);
       assert.equal(await sending, false);
-      assert.equal(view.args.roleSessionCacheRef.current.mira, before);
+      assert.equal(view.args.roleSessionCacheRef.current.mira?.messages[0]?.metadata?.client_message_id, originalPayload.client_message_id);
       assert.equal(view.args.activeSessionRef.current?.key, "role:other");
-      assert.deepEqual(view.args.sendingSessionsRef.current, {});
-      assert.deepEqual(view.feedback.messages("error"), ["send failed"]);
+      assert.deepEqual(view.args.sendingSessionsRef.current, { "role:mira": "mira" });
+      assert.match(view.feedback.messages("error")[0] ?? "", /发送结果尚未确认/);
+      view.switchRole("mira");
+      const retry = view.send();
+      const retried = view.requests[2]!;
+      assert.equal(retried.request.payload.operation_id, originalPayload.operation_id);
+      assert.equal(retried.request.payload.turn_id, originalPayload.turn_id);
+      assert.equal(retried.request.payload.client_message_id, originalPayload.client_message_id);
+      retried.result.resolve(response("chat.send", {
+        status: "completed", turn_id: originalPayload.turn_id,
+        message: { id: "user-1", role: "user", content: "hello", metadata: { client_message_id: originalPayload.client_message_id } },
+      }));
+      assert.equal(await retry, true);
+      assert.deepEqual(view.args.activeSessionRef.current?.messages.map(message => message.id), ["user-1"]);
+      assert.equal(window.localStorage.length, 0);
     } finally { await view.cleanup(); }
   });
 
@@ -225,6 +239,9 @@ describe("useDesktopSessionState", () => {
         assert.equal(view.args.activeSessionRef.current!.messages.at(-1)?.role, "user");
         nextRequest.result.resolve(response("chat.send", { session: session(), message: { id: "u2", role: "user", content: "hello" } }));
         await nextOperation;
+        if (staleRequest === "chat.send") {
+          assert.deepEqual(new OperationJournal(window.localStorage).list("test-instance:local").map(item => item.turnId), [oldTurnId]);
+        }
       } finally { await view.cleanup(); }
     });
   }
@@ -309,9 +326,10 @@ describe("useDesktopSessionState", () => {
         messages: [], limit: 50, has_more: false, oldest_seq: null, newest_seq: null,
         total_count: 0, before_seq: null, next_before_seq: null,
       } });
-      view.requests[1]!.result.resolve(response("session.openByRole", openPayload("second")));
+      assert.equal(view.requests[1]!.request.method, "session.sync");
+      view.requests[1]!.result.resolve(response("session.sync", openPayload("second")));
       assert.equal(await second, true);
-      view.requests[0]!.result.resolve(response("session.openByRole", openPayload("first")));
+      view.requests[0]!.result.resolve(response("session.sync", openPayload("first")));
       assert.equal(await first, false);
       assert.equal(view.args.activeSessionRef.current?.key, "role:second");
       assert.equal(view.args.activeRoleIdRef.current, "second");

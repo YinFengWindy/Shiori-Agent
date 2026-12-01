@@ -50,6 +50,9 @@ jobs:
       - name: Check generated plugin RPC names
         run: .venv/bin/python -m scripts.gen_plugin_rpc --check
 
+      - name: Check generated client request contracts
+        run: .venv/bin/python -m scripts.gen_client_requests --check
+
       - name: Verify every manifest through the real host lifecycle
         timeout-minutes: 5
         run: .venv/bin/python -m scripts.verify_plugin_contracts --output "${{ runner.temp }}/plugin-contracts.json"

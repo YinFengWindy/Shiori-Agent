@@ -1,4 +1,4 @@
-import { BridgeError } from "@yinfengwindy/shiori-sdk";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 import type { ModelRegistrationFormData, PendingRoleModelUpdate } from "../../../src/bridge/shared";
 import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
 
@@ -21,9 +21,8 @@ export async function planModelRegistrationRemoval(
   registration: ModelRegistrationFormData,
   pendingUpdates: PendingRoleModelUpdate[] = [],
 ): Promise<ModelRegistrationRemovalPlan> {
-  const response = await window.miraDesktop.invoke({ method: "roles.list", payload: {} });
-  if (response.error) throw new BridgeError(response.error.message, response.error.code, response.error.details);
-  const roles = Array.isArray(response.payload.roles) ? response.payload.roles as RoleRecord[] : [];
+  const payload = await createDesktopClientApi().request("roles.list", {});
+  const roles = Array.isArray(payload.roles) ? payload.roles as RoleRecord[] : [];
   const effectiveRoles = roles.map((role) => ({
     ...role,
     runtime_config: {

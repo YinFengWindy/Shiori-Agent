@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 import type { ModelRegistrationFormData } from "../../../src/bridge/shared";
 import { type RoleRecord, BridgeError, errorMessage } from "@yinfengwindy/shiori-sdk";
 import { mascotFeedback as feedback } from "../shared/mascot/mascotFeedback";
@@ -29,13 +30,12 @@ export function useRoleModelSelection(activeRoleId: string, bridgeReady: boolean
   const reload = useCallback(async () => {
     if (!activeRoleId || !bridgeReady) return;
     try {
-      const [settings, rolesResponse] = await Promise.all([
+      const [settings, rolesPayload] = await Promise.all([
         window.miraDesktop.readSettings(),
-        window.miraDesktop.invoke({ method: "roles.list", payload: {} }),
+        createDesktopClientApi().request("roles.list", {}),
       ]);
-      if (rolesResponse.error) throw new BridgeError(rolesResponse.error.message, rolesResponse.error.code, rolesResponse.error.details);
-      const roles = Array.isArray(rolesResponse.payload.roles)
-        ? rolesResponse.payload.roles as RoleRecord[]
+      const roles = Array.isArray(rolesPayload.roles)
+        ? rolesPayload.roles as RoleRecord[]
         : [];
       const role = roles.find((item) => item.id === activeRoleId);
       if (!role) throw new Error("当前角色不存在");

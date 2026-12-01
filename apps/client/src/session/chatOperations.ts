@@ -100,7 +100,10 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
         }
         if (receipt?.found) failure = new Error("发送请求与既有回执冲突，消息未发送");
         else if (!receipt || transport.uncertain(error)) {
-          state.report("发送结果尚未确认，已保留消息；重新连接后核对，不会自动重发");
+          // Retain every unconfirmed operation, but a late failure cannot interrupt a newer turn.
+          if (active.get(roleId)?.turnId === operation.turnId) {
+            state.report("发送结果尚未确认，已保留消息；重新连接后核对，不会自动重发");
+          }
           return false;
         }
       }

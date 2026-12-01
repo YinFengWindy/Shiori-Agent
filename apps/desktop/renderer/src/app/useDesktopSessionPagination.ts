@@ -9,6 +9,7 @@ import {
   parseSessionSummary,
 } from "./sessionMessagePagination";
 import { type SessionPayload, BridgeError, errorMessage } from "@yinfengwindy/shiori-sdk";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 
 type UseDesktopSessionPaginationArgs = {
   activeRoleIdRef: React.MutableRefObject<string>;
@@ -39,6 +40,7 @@ export function createDesktopSessionPaginationController({
   generationRef,
   loadingOlderRef,
 }: DesktopSessionPaginationControllerArgs) {
+  const api = createDesktopClientApi(invoke);
   function invalidateSessionPagination(sessionKey: string): void {
     if (!sessionKey) return;
     generationRef.current[sessionKey] = (generationRef.current[sessionKey] ?? 0) + 1;
@@ -61,18 +63,13 @@ export function createDesktopSessionPaginationController({
     loadingOlderRef.current[sessionKey] = true;
     try {
       const roleId = getRoleIdFromSession(current) || activeRoleIdRef.current;
-      const res = await invoke({
-        method: "session.messagesPage",
-        payload: {
-          role_id: roleId,
-          session_key: sessionKey,
-          before_seq: pagination.next_before_seq,
-          limit: pagination.limit,
-        },
+      const payload = await api.request("session.messagesPage", {
+        role_id: roleId,
+        before_seq: pagination.next_before_seq,
+        limit: pagination.limit,
       });
-      if (res.error) throw new BridgeError(res.error.message, res.error.code, res.error.details);
-      const page = parseSessionMessagePage(res.payload.page);
-      const summary = parseSessionSummary(res.payload.session);
+      const page = parseSessionMessagePage(payload.page);
+      const summary = parseSessionSummary(payload.session);
       if (!page || !summary || summary.key !== sessionKey) {
         throw new Error("历史消息分页响应无效");
       }

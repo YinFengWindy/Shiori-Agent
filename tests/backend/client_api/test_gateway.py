@@ -6,6 +6,7 @@ import json
 import pytest
 
 from client_api.gateway import RemoteGateway
+from client_api.caller import ClientCaller
 
 
 async def create_role(bridge, role_id="mira", **extra):
@@ -27,7 +28,9 @@ async def create_role(bridge, role_id="mira", **extra):
 async def call(gateway, method, payload=None, **kwargs):
     return await gateway.invoke(
         {"id": "phone", "method": method, "payload": payload or {}},
-        authorize=kwargs.get("authorize", lambda: None),
+        caller=ClientCaller.paired_owner(
+            "test-device", kwargs.get("authorize", lambda: None)
+        ),
     )
 
 
@@ -131,9 +134,12 @@ async def test_public_requests_cannot_spoof_local_controls_or_paths(local_bridge
         ),
         ("session.messagesPage", {"role_id": "mira", "session_key": "qq:group"}),
     ):
-        assert (await call(gateway, method, payload))["error"][
-            "code"
-        ] == "invalid_request"
+        expected = (
+            "forbidden"
+            if method.startswith(("remote.", "plugins."))
+            else "invalid_request"
+        )
+        assert (await call(gateway, method, payload))["error"]["code"] == expected
     assert (
         local_bridge.runtime.session_manager.get_or_create("role:mira").messages == []
     )
@@ -182,6 +188,114 @@ async def test_revoked_command_waiting_on_shared_lane_cannot_persist(
     assert (
         local_bridge.runtime.session_manager.get_or_create("role:mira").messages == []
     )
+
+
+async def test_repeated_public_send_resolves_receipt_before_expired_upload(
+    local_bridge, monkeypatch, tmp_path
+):
+    """One queue admission preserves the original wire fingerprint and side effect."""
+    from tests.backend.client_api.test_uploads import chunks, image_bytes
+
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    started, release = asyncio.Event(), asyncio.Event()
+    marker = tmp_path / "one-tool-effect.txt"
+
+    async def turn(*, emit_event, request_id, **_kwargs):
+        with marker.open("a", encoding="utf-8") as output:
+            output.write("once\n")
+        started.set()
+        await release.wait()
+        await emit_event(
+            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+        )
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    upload_id, _, _ = await gateway.uploads.receive(
+        chunks(image_bytes()),
+        device_id="test-device",
+        role_id="mira",
+        content_type="image/png",
+        name="picture.png",
+        authorize=lambda: None,
+    )
+    payload = {
+        "role_id": " mira ",
+        "content": "image",
+        "media": [upload_id],
+        "operation_id": "one",
+        "turn_id": "turn",
+    }
+    first = await call(gateway, "chat.send", payload)
+    assert first["error"] is None
+    await asyncio.wait_for(started.wait(), 2)
+    gateway.uploads._record_path(upload_id).unlink()
+    try:
+        repeated = await call(gateway, "chat.send", {**payload, "turn_id": "retry"})
+        assert repeated["error"] is None
+        assert repeated["payload"]["message"]["id"] == first["payload"]["message"]["id"]
+        assert repeated["payload"]["turn_id"] == "turn"
+        assert marker.read_text(encoding="utf-8") == "once\n"
+        assert service.session_manager._store.count_messages("role:mira") == 1
+    finally:
+        release.set()
+        await service.chat_service._tasks_by_session["role:mira"].task
+
+
+async def test_existing_public_receipt_with_omitted_media_survives_shared_admission(
+    local_bridge, monkeypatch
+):
+    """An old accepted public request must not become a conflicting new write."""
+    import hashlib
+
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+
+    async def finished_turn(**_kwargs):
+        return None
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
+    wire_payload = {
+        "role_id": "mira",
+        "content": "saved",
+        "operation_id": "legacy",
+        "turn_id": "original",
+    }
+    # This is the actual encoding the retired public gateway persisted, including
+    # its default [] even when a caller omitted media in the wire request.
+    previous_fingerprint = hashlib.sha256(
+        json.dumps(
+            {
+                "role_id": "mira",
+                "content": "saved",
+                "media": [],
+                "reply_to_message_id": None,
+                "reply_to_content": None,
+                "reply_to_sender": None,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+    existing = await local_bridge.invoke(
+        {"id": "old-client", "method": "chat.send", "payload": wire_payload},
+        caller_scope="device:test-device",
+        operation_fingerprint=previous_fingerprint,
+    )
+    assert existing.error is None
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    repeated = await call(
+        gateway, "chat.send", {**wire_payload, "turn_id": "new-attempt"}
+    )
+    assert repeated["error"] is None
+    assert repeated["payload"]["message"]["id"] == existing.payload["message"]["id"]
+    assert repeated["payload"]["turn_id"] == "original"
+    assert service.session_manager._store.count_messages("role:mira") == 1
 
 
 async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypatch):

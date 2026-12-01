@@ -2,6 +2,7 @@ import type { SessionMessage } from "@yinfengwindy/shiori-sdk";
 import type { ChatSession } from "../shared/types";
 import { isRecord } from "../shared/isRecord";
 import { parseSessionMessagePage } from "../app/sessionMessagePagination";
+import { isUncertainClientError, type ClientRequest } from "../api/clientApi";
 import type { ChatTransport, OperationReceipt, PendingOperation, SessionSnapshot } from "./types";
 
 function message(value: unknown): value is SessionMessage {
@@ -14,16 +15,15 @@ export function parseOperationReceipt(payload: Record<string, unknown>, project:
 }
 /** Translate the shared chat protocol while preserving each host's real session type. */
 export function createChatTransport<S extends ChatSession>(options: {
-  request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  request: ClientRequest;
   scope(): string | Promise<string>;
   session(payload: Record<string, unknown>): S;
   message(message: SessionMessage): SessionMessage;
-  uncertain(error: unknown): boolean;
   summary?(payload: Record<string, unknown>): OperationReceipt["summary"];
 }): ChatTransport<S> {
   function receipt(payload: Record<string, unknown>) { return { ...parseOperationReceipt(payload, options.message), summary: options.summary?.(payload) }; }
   return {
-    scope: options.scope, uncertain: options.uncertain,
+    scope: options.scope, uncertain: isUncertainClientError,
     async sync(roleId) {
       const payload = await options.request("session.sync", { role_id: roleId });
       if (typeof payload.revision !== "number" || typeof payload.epoch !== "string") throw new Error("同步响应缺少修订信息");
@@ -49,7 +49,7 @@ export function createChatTransport<S extends ChatSession>(options: {
     },
     async operation(operation) { return receipt(await options.request("chat.operation", { role_id: operation.roleId, operation_id: operation.operationId })); },
     async cancel(roleId, turnId) {
-      const payload = await options.request("chat.cancel", { role_id: roleId, session_key: `role:${roleId}`, turn_id: turnId });
+      const payload = await options.request("chat.cancel", { role_id: roleId, turn_id: turnId });
       if (payload.status !== "interrupted" && payload.status !== "idle") throw new Error("中止回复失败");
       return receipt({ ...payload, message: payload.message_payload });
     },

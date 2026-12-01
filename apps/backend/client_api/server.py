@@ -15,6 +15,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from desktop_bridge.server import DesktopBridgeServer
+from .caller import ClientCaller
 
 PROTOCOL_VERSION = 1
 transport_logger = logging.getLogger("shiori.client_api.transport")
@@ -96,7 +97,9 @@ class LocalClientServer:
                     raise ConnectionError("local client disconnected") from exc
 
             await self.bridge.serve_streams(
-                read_line=read_line, write_payload=write_payload
+                read_line=read_line,
+                write_payload=write_payload,
+                caller=ClientCaller.local_owner(),
             )
         except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
             await connection.close(1008, "Authentication required")
