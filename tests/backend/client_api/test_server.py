@@ -141,6 +141,7 @@ async def test_local_and_paired_owners_share_business_admission_without_private_
                 remote_error = (await response(remote))["error"]
                 assert local_error == remote_error
                 assert local_error["code"] == "invalid_request"
+                assert local_error["details"] == {"request_outcome": "rejected"}
 
                 missing = {
                     "id": "missing",
@@ -175,5 +176,68 @@ async def test_local_and_paired_owners_share_business_admission_without_private_
                 forbidden = await response(remote)
                 assert forbidden["error"]["code"] == "forbidden"
                 assert not forbidden["payload"]
+
+                # Business text no longer has a new character cap; the paired
+                # transport still rejects oversized frames before any write.
+                from client_api.remote_server import MAX_MESSAGE_BYTES
+
+                await remote.send(
+                    json.dumps(
+                        {
+                            "id": "oversized",
+                            "method": "chat.send",
+                            "payload": {
+                                "role_id": "mira",
+                                "content": "x" * (MAX_MESSAGE_BYTES + 1),
+                                "operation_id": "oversized",
+                            },
+                        }
+                    )
+                )
+                with pytest.raises(ConnectionClosed):
+                    await remote.recv()
+                store = local_bridge.runtime.session_manager._store
+                assert store.count_messages("role:mira") == 0
     finally:
         await controller.aclose()
+
+
+async def test_local_owner_preserves_long_text_and_full_quote(
+    local_bridge, local_endpoint, monkeypatch
+):
+    """Unifying requests must not discard formerly supported Windows content."""
+    from tests.backend.client_api.test_gateway import create_role
+
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+
+    async def finished_turn(**_kwargs):
+        return None
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
+    content, quote = "long text " * 4000, "quoted text " * 1000
+    async with connection(local_endpoint) as local:
+        await local.send(
+            json.dumps(
+                {
+                    "id": "long-message",
+                    "method": "chat.send",
+                    "payload": {
+                        "role_id": "mira",
+                        "content": content.strip(),
+                        "reply_to_content": quote.strip(),
+                        "operation_id": "long-message",
+                    },
+                }
+            )
+        )
+        result = await response(local)
+    assert result["error"] is None
+    store = service.session_manager._store
+    receipt = store.chat_operation("local", "long-message")
+    assert receipt is not None
+    message = store.get_message(receipt["message_id"])
+    assert message["content"] == content.strip()
+    assert message["metadata"]["reply_to_content"] == quote.strip()
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))

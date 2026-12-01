@@ -139,7 +139,9 @@ async def test_public_requests_cannot_spoof_local_controls_or_paths(local_bridge
             if method.startswith(("remote.", "plugins."))
             else "invalid_request"
         )
-        assert (await call(gateway, method, payload))["error"]["code"] == expected
+        error = (await call(gateway, method, payload))["error"]
+        assert error["code"] == expected
+        assert error["details"] == {"request_outcome": "rejected"}
     assert (
         local_bridge.runtime.session_manager.get_or_create("role:mira").messages == []
     )
@@ -242,6 +244,78 @@ async def test_repeated_public_send_resolves_receipt_before_expired_upload(
     finally:
         release.set()
         await service.chat_service._tasks_by_session["role:mira"].task
+
+
+async def test_expired_upload_is_rejected_without_a_message_or_receipt(local_bridge):
+    """A failed staging reference must let the client correct its draft safely."""
+    from tests.backend.client_api.test_uploads import chunks, image_bytes
+
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    upload_id, _, _ = await gateway.uploads.receive(
+        chunks(image_bytes()),
+        device_id="test-device",
+        role_id="mira",
+        content_type="image/png",
+        name="picture.png",
+        authorize=lambda: None,
+    )
+    record_path = gateway.uploads._record_path(upload_id)
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record_path.write_text(json.dumps({**record, "created_at": 0}), encoding="utf-8")
+    failed = await call(
+        gateway,
+        "chat.send",
+        {"role_id": "mira", "media": [upload_id], "operation_id": "expired"},
+    )
+    assert failed["error"]["details"] == {"request_outcome": "rejected"}
+    store = service.session_manager._store
+    assert store.chat_operation("device:test-device", "expired") is None
+    assert store.count_messages("role:mira") == 0
+
+
+async def test_failed_upload_retention_does_not_reject_an_accepted_send(
+    local_bridge, monkeypatch
+):
+    """An invalid_request after acceptance must remain recoverable, not resendable."""
+    from tests.backend.client_api.test_uploads import chunks, image_bytes
+
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+
+    async def finished_turn(**_kwargs):
+        return None
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    upload_id, _, _ = await gateway.uploads.receive(
+        chunks(image_bytes()),
+        device_id="test-device",
+        role_id="mira",
+        content_type="image/png",
+        name="picture.png",
+        authorize=lambda: None,
+    )
+
+    def fail_retention(*_args, **_kwargs):
+        raise ValueError("controlled failure after message persistence")
+
+    monkeypatch.setattr(gateway.uploads, "retain", fail_retention)
+    failed = await call(
+        gateway,
+        "chat.send",
+        {"role_id": "mira", "media": [upload_id], "operation_id": "accepted"},
+    )
+    assert failed["error"]["code"] == "invalid_request"
+    assert failed["error"]["details"] == {}
+    receipt = await call(
+        gateway, "chat.operation", {"role_id": "mira", "operation_id": "accepted"}
+    )
+    assert receipt["error"] is None and receipt["payload"]["found"]
+    assert service.session_manager._store.count_messages("role:mira") == 1
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
 
 
 async def test_existing_public_receipt_with_omitted_media_survives_shared_admission(

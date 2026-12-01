@@ -154,6 +154,7 @@ class DesktopBridgeServer:
     ) -> BridgeResponse:
         request_id = str(request.get("id") or "").strip() or "bridge-request"
         method = str(request.get("method") or "").strip() or "bridge.internal"
+        rejection_known = True
         try:
             # A retry must resolve its durable receipt before runtime admission
             # can reject it as busy or treat it as a natural-chat supplement.
@@ -168,6 +169,10 @@ class DesktopBridgeServer:
                     payload, str(payload.get("turn_id") or request_id)
                 )
                 if operation is not None:
+                    # A failed lookup may hide an earlier accepted attempt.
+                    # Only a confirmed receipt miss proves preparation is safe
+                    # to reject without losing an unresolved operation.
+                    rejection_known = False
                     token = operation_context.operation_fingerprint.set(
                         operation.fingerprint
                     )
@@ -193,6 +198,7 @@ class DesktopBridgeServer:
                             existing.payload,
                             existing.error,
                         )
+                    rejection_known = True
             if (
                 local
                 and self._local_control is not None
@@ -201,6 +207,7 @@ class DesktopBridgeServer:
                 payload = request.get("payload", {})
                 if not isinstance(payload, dict):
                     raise ValueError("payload 必须是对象")
+                rejection_known = False
                 controlled = await self._local_control(method, payload)
                 if controlled is not None:
                     return BridgeResponse(request_id, "response", method, controlled)
@@ -216,6 +223,9 @@ class DesktopBridgeServer:
                     execution_payload["session_key"] = (
                         f"role:{execution_payload['role_id'].strip()}"
                     )
+                # From this boundary onward even a validation-shaped failure
+                # may follow persistence, runtime effects or upload retention.
+                rejection_known = False
                 response = await self.service.handle(
                     {**request, "payload": execution_payload},
                     emit_event=self.service.publish_event,
@@ -232,7 +242,11 @@ class DesktopBridgeServer:
                 request_id,
                 "response",
                 method,
-                error=BridgeError("invalid_request", str(exc)),
+                error=BridgeError(
+                    "invalid_request",
+                    str(exc),
+                    {"request_outcome": "rejected"} if rejection_known else {},
+                ),
             )
         except Exception as exc:
             logger.exception("desktop bridge request failed: %s", method)
@@ -243,7 +257,10 @@ class DesktopBridgeServer:
                 error=BridgeError(
                     code="internal_error",
                     message="本地服务处理失败，请查看详情",
-                    details={"detail": summarize_exception_for_user(exc)},
+                    details={
+                        "detail": summarize_exception_for_user(exc),
+                        **({"request_outcome": "rejected"} if rejection_known else {}),
+                    },
                 ),
             )
 

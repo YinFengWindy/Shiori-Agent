@@ -192,7 +192,7 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
     assert created.error is None
 
     async def fail_effect(*args, **kwargs):
-        raise RuntimeError("controlled failure after durable acceptance")
+        raise ValueError("controlled failure after durable acceptance")
 
     monkeypatch.setattr(
         service.app_service, "_apply_post_persist_runtime_effects", fail_effect
@@ -209,6 +209,8 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
     }
     failed = await local_bridge.invoke(request, caller_scope="device:phone")
     assert failed.error is not None
+    assert failed.error.code == "invalid_request"
+    assert "request_outcome" not in failed.error.details
     store = service.session_manager._store
     reopened = SessionStore(store.db_path)
     try:
@@ -218,6 +220,18 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
         assert receipt["status"] == "interrupted"
     finally:
         reopened.close()
+    original_handle = local_bridge.service.handle
+
+    async def fail_lookup(candidate, **kwargs):
+        if candidate["method"] == "chat.operation":
+            raise ValueError("controlled receipt lookup failure")
+        return await original_handle(candidate, **kwargs)
+
+    with monkeypatch.context() as lookup_failure:
+        lookup_failure.setattr(local_bridge.service, "handle", fail_lookup)
+        unresolved = await local_bridge.invoke(request, caller_scope="device:phone")
+    assert unresolved.error is not None
+    assert "request_outcome" not in unresolved.error.details
     monkeypatch.setattr(chat_operations, "PROCESS_EPOCH", "next-process")
     repeated = await local_bridge.invoke(request, caller_scope="device:phone")
     assert repeated.error is None

@@ -136,7 +136,15 @@ class RemoteGateway:
             method=method,
             payload=projected,
             error=(
-                BridgeError(response.error.code, response.error.message)
+                BridgeError(
+                    response.error.code,
+                    response.error.message,
+                    (
+                        {"request_outcome": "rejected"}
+                        if response.error.details.get("request_outcome") == "rejected"
+                        else {}
+                    ),
+                )
                 if response.error
                 else None
             ),

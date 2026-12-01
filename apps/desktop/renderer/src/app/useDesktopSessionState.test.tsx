@@ -134,36 +134,72 @@ describe("useDesktopSessionState", () => {
     } finally { await view.cleanup(); }
   });
 
-  it("retains an uncertain source-role send and reuses its identity when explicitly retried", async () => {
+  it("clears a definitively rejected send so corrected content and attachments can be submitted", async () => {
     const view = await mountSession();
     try {
-      const sending = view.send();
-      const originalPayload = view.requests[0]!.request.payload;
-      view.switchRole("other");
-      await act(async () => view.requests[0]!.result.resolve(response("chat.send", {}, { code: "invalid_request", message: "send failed" })));
+      const journal = new OperationJournal(window.localStorage);
+      const sending = view.controller.sendMessage({ content: "hello", attachments: ["expired-upload"], replyTarget: null });
+      const rejected = view.requests[0]!;
+      await act(async () => rejected.result.resolve(response("chat.send", {}, {
+        code: "invalid_request", message: "附件已失效", details: { request_outcome: "rejected" },
+      })));
       assert.equal(view.requests[1]!.request.method, "chat.operation");
-      await act(async () => view.requests[1]!.result.resolve(response("chat.operation", { found: false })));
-      assert.equal(view.requests.length, 2);
+      view.requests[1]!.result.resolve(response("chat.operation", { found: false }));
       assert.equal(await sending, false);
-      assert.equal(view.args.roleSessionCacheRef.current.mira?.messages[0]?.metadata?.client_message_id, originalPayload.client_message_id);
-      assert.equal(view.args.activeSessionRef.current?.key, "role:other");
-      assert.deepEqual(view.args.sendingSessionsRef.current, { "role:mira": "mira" });
-      assert.match(view.feedback.messages("error")[0] ?? "", /发送结果尚未确认/);
-      view.switchRole("mira");
-      const retry = view.send();
-      const retried = view.requests[2]!;
-      assert.equal(retried.request.payload.operation_id, originalPayload.operation_id);
-      assert.equal(retried.request.payload.turn_id, originalPayload.turn_id);
-      assert.equal(retried.request.payload.client_message_id, originalPayload.client_message_id);
-      retried.result.resolve(response("chat.send", {
-        status: "completed", turn_id: originalPayload.turn_id,
-        message: { id: "user-1", role: "user", content: "hello", metadata: { client_message_id: originalPayload.client_message_id } },
+      assert.deepEqual(journal.list("test-instance:local"), []);
+      assert.equal(view.args.activeSessionRef.current?.messages.length, 0);
+      assert.deepEqual(view.args.sendingSessionsRef.current, {});
+      assert.deepEqual(view.feedback.messages("error"), ["附件已失效"]);
+
+      const corrected = view.controller.sendMessage({ content: "corrected", attachments: ["fresh-upload"], replyTarget: null });
+      const accepted = view.requests[2]!;
+      assert.ok(accepted, "corrected content must reach the backend instead of being blocked by a stale journal");
+      assert.notEqual(accepted.request.payload.operation_id, rejected.request.payload.operation_id);
+      accepted.result.resolve(response("chat.send", {
+        status: "completed", turn_id: accepted.request.payload.turn_id,
+        message: { id: "user-1", role: "user", content: "corrected", metadata: { client_message_id: accepted.request.payload.client_message_id } },
       }));
-      assert.equal(await retry, true);
-      assert.deepEqual(view.args.activeSessionRef.current?.messages.map(message => message.id), ["user-1"]);
-      assert.equal(window.localStorage.length, 0);
+      assert.equal(await corrected, true);
+      assert.deepEqual(view.args.activeSessionRef.current?.messages.map(message => message.content), ["corrected"]);
+      assert.deepEqual(journal.list("test-instance:local"), []);
     } finally { await view.cleanup(); }
   });
+
+  for (const failure of ["server error", "transport timeout"] as const) {
+    it(`retains an uncertain source-role send after ${failure} and reuses its identity when explicitly retried`, async () => {
+      const view = await mountSession();
+      try {
+        const sending = view.send();
+        const originalPayload = view.requests[0]!.request.payload;
+        view.switchRole("other");
+        await act(async () => {
+          if (failure === "transport timeout") view.requests[0]!.result.reject(new Error("timed out after submission"));
+          else view.requests[0]!.result.resolve(response("chat.send", {}, { code: "invalid_request", message: "send failed" }));
+        });
+        assert.equal(view.requests[1]!.request.method, "chat.operation");
+        await act(async () => view.requests[1]!.result.resolve(response("chat.operation", { found: false })));
+        assert.equal(view.requests.length, 2);
+        assert.equal(await sending, false);
+        assert.equal(view.args.roleSessionCacheRef.current.mira?.messages[0]?.metadata?.client_message_id, originalPayload.client_message_id);
+        assert.equal(view.args.activeSessionRef.current?.key, "role:other");
+        assert.deepEqual(view.args.sendingSessionsRef.current, { "role:mira": "mira" });
+        assert.match(view.feedback.messages("error")[0] ?? "", /发送结果尚未确认/);
+        view.switchRole("mira");
+        const retry = view.send();
+        const retried = view.requests[2]!;
+        assert.equal(retried.request.payload.operation_id, originalPayload.operation_id);
+        assert.equal(retried.request.payload.turn_id, originalPayload.turn_id);
+        assert.equal(retried.request.payload.client_message_id, originalPayload.client_message_id);
+        retried.result.resolve(response("chat.send", {
+          status: "completed", turn_id: originalPayload.turn_id,
+          message: { id: "user-1", role: "user", content: "hello", metadata: { client_message_id: originalPayload.client_message_id } },
+        }));
+        assert.equal(await retry, true);
+        assert.deepEqual(view.args.activeSessionRef.current?.messages.map(message => message.id), ["user-1"]);
+        assert.equal(window.localStorage.length, 0);
+      } finally { await view.cleanup(); }
+    });
+  }
 
   it("keeps a late send acknowledgement in the source role cache after switching roles", async () => {
     const view = await mountSession();

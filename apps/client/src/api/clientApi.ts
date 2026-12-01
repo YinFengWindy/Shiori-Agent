@@ -48,9 +48,10 @@ function responsePayload(method: ClientMethod, response: unknown): Record<string
   if (!isRecord(error) || typeof error.code !== "string" || !error.code
     || typeof error.message !== "string"
     || (error.details !== undefined && !isRecord(error.details))) return invalidResponse();
-  // Even validation/busy errors can follow persistence in the host. Only a local transport
-  // that knows it never submitted the command may mark a failure as rejected.
-  throw new ClientApiError(error.message, error.code, "unknown", error.details);
+  // Error codes can follow persistence. Only the server's pre-execution rejection
+  // evidence permits rollback; a missing or unknown marker requires reconciliation.
+  const outcome = error.details?.request_outcome === "rejected" ? "rejected" : "unknown";
+  throw new ClientApiError(error.message, error.code, outcome, error.details);
 }
 
 /** Applies the same envelope validation and error semantics to every host transport. */

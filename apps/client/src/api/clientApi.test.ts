@@ -40,6 +40,20 @@ test("server failures retain diagnostics and cannot prove a write was rejected b
   }
 });
 
+test("explicit pre-execution rejection evidence permits rollback without losing SDK diagnostics", async () => {
+  const details = { request_outcome: "rejected", detail: "upload expired token=private-value" };
+  const api = createClientApi(async method => ({ id: "request", type: "response", method, payload: {},
+    error: { code: "invalid_request", message: "附件已失效", details } }));
+  await assert.rejects(api.request("chat.send", { role_id: "joye", media: ["expired-upload"] }), error => {
+    assert.ok(error instanceof BridgeError);
+    assert.equal(isUncertainClientError(error), false);
+    assert.deepEqual(error.details, details);
+    assert.match(errorMessage(error, { includeDetail: true }), /upload expired/);
+    assert.doesNotMatch(errorMessage(error, { includeDetail: true }), /private-value/);
+    return true;
+  });
+});
+
 test("a lost transport acknowledgement keeps the original failure and an unknown write outcome", async () => {
   const lost = new Error("socket closed after commit");
   const api = createClientApi(async () => { throw lost; });

@@ -38,7 +38,7 @@ class PageRequest(RoleRequest):
 class SendRequest(RoleRequest):
     """Submit text and opaque host-prepared attachments with optional legacy IDs."""
 
-    content: Annotated[str, Field(max_length=32768)] = ""
+    content: str = ""
     media: Annotated[list[str], Field(max_length=8)] = Field(default_factory=list)
     # Missing legacy fields are omitted with exclude_unset, not serialized as
     # null. Explicitly supplied identities and quote fields must remain strings.
@@ -46,9 +46,7 @@ class SendRequest(RoleRequest):
     client_message_id: Identifier | SkipJsonSchema[None] = None
     operation_id: Identifier | SkipJsonSchema[None] = None
     reply_to_message_id: Identifier | SkipJsonSchema[None] = None
-    reply_to_content: (
-        Annotated[str, Field(min_length=1, max_length=8192)] | SkipJsonSchema[None]
-    ) = None
+    reply_to_content: Annotated[str, Field(min_length=1)] | SkipJsonSchema[None] = None
     reply_to_sender: (
         Annotated[str, Field(min_length=1, max_length=256)] | SkipJsonSchema[None]
     ) = None
