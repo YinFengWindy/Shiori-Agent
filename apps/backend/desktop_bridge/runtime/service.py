@@ -306,7 +306,25 @@ class ReloadableDesktopService:
                         entry.service.chat_service.continue_chat_after(
                             session_key, predecessor.service.chat_service
                         )
-                    return await entry.service.handle(request, emit_event=emit_event)
+                    response = await entry.service.handle(
+                        request, emit_event=emit_event
+                    )
+                    if method == "session.sync" and response.error is None:
+                        key = f"role:{payload.get('role_id', '')}"
+                        response.payload["active_turn"] = next(
+                            (
+                                state
+                                for item in reversed(self._entries)
+                                if (
+                                    state := item.service.chat_service.active_turn_state(
+                                        key
+                                    )
+                                )
+                                is not None
+                            ),
+                            None,
+                        )
+                    return response
         finally:
             entry.requests -= 1
             if not entry.requests:

@@ -13,6 +13,45 @@ from session.manager import (
 )
 
 
+async def test_chat_receipt_and_revision_roll_back_with_the_user_message(
+    tmp_path, monkeypatch
+):
+    """Projection failure must not leave a receipt for a message that never committed."""
+    from session.store.recovery import ChatOperation
+
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("role:mira")
+    manager.save(session)
+    before = manager._store.session_revision(session.key)
+    message = {
+        "role": "user",
+        "content": "atomic",
+        "timestamp": session.updated_at.isoformat(),
+    }
+    operation = ChatOperation("device:phone", "op", "fingerprint", "turn", "epoch")
+
+    def fail_projection(_session):
+        raise RuntimeError("controlled projection failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager, "_project_session_threads", fail_projection)
+        with pytest.raises(RuntimeError, match="projection failure"):
+            await manager.append_messages(
+                session, [message], pending_messages=True, operation=operation
+            )
+    assert manager._store.chat_operation("device:phone", "op") is None
+    assert manager._store.count_messages(session.key) == 0
+    assert manager._store.session_revision(session.key) == before
+    assert session.messages == []
+    await manager.append_messages(
+        session, [message], pending_messages=True, operation=operation
+    )
+    receipt = manager._store.chat_operation("device:phone", "op")
+    assert receipt["message_id"] == session.messages[0]["id"]
+    assert manager._store.session_revision(session.key) > before
+    manager._store.close()
+
+
 def test_safe_filename_replaces_session_key_separator():
     assert _safe_filename("telegram:1") == "telegram_1"
 

@@ -54,6 +54,12 @@ class MethodPolicy:
 _DEFAULT_POLICY = MethodPolicy()
 
 METHOD_POLICIES: dict[str, MethodPolicy] = {
+    "chat.operation": MethodPolicy(
+        concurrency=Concurrency.READ_ONLY, admission_exempt=True
+    ),
+    "session.sync": MethodPolicy(
+        concurrency=Concurrency.READ_ONLY, admission_exempt=True
+    ),
     **{
         # Revocation must stay available while an ordinary mutation is waiting.
         method: MethodPolicy(concurrency=Concurrency.PLUGIN_TRANSPORT)

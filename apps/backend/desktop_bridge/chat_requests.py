@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
@@ -12,6 +13,10 @@ from .chat_service import ChatTurnBusyError, DesktopChatService
 from .session_presenter import DesktopSessionPresenter
 from .context_requests import DesktopContextRequests
 from shiori_sdk.commands import normalize_command
+from session.manager import Session
+from .chat_operations import operation_for_send, read_operation
+from .operation_context import operation_fingerprint
+from .operation_context import PROCESS_EPOCH
 
 EventEmitter = Callable[[dict[str, Any]], Awaitable[None] | None]
 
@@ -35,6 +40,7 @@ class DesktopChatRequestHandler:
         self._start_chat_turn = start_chat_turn
         self._session_presenter = session_presenter
         self._context_requests = context_requests
+        self._operation_lock = asyncio.Lock()
 
     async def handle(
         self,
@@ -52,9 +58,28 @@ class DesktopChatRequestHandler:
                 compact=method == "chat.context.compact",
             )
         if method == "chat.send":
+            if "operation_id" in payload:
+                async with self._operation_lock:
+                    return await self._send(
+                        payload, request_id=request_id, emit_event=emit_event
+                    )
             return await self._send(
                 payload, request_id=request_id, emit_event=emit_event
             )
+        if method == "chat.operation":
+            async with self._operation_lock:
+                return read_operation(
+                    self, payload, fingerprint=operation_fingerprint.get()
+                )
+        if method == "session.sync":
+            role_id = str(payload.get("role_id") or "").strip()
+            self._role_service.repository.get_required(role_id)
+            # Sync is a read: no lazy session creation or maintenance migration.
+            session = Session(key=f"role:{role_id}")
+            result = self._session_presenter.serialize_snapshot(session)
+            result["epoch"] = PROCESS_EPOCH
+            result["active_turn"] = self._chat_service.active_turn_state(session.key)
+            return result
         if method == "chat.cancel":
             result = await self._chat_service.cancel_chat_turn_async(
                 str(payload.get("session_key") or "").strip(),
@@ -181,6 +206,8 @@ class DesktopChatRequestHandler:
         ).strip()
         content = str(payload.get("content") or "").strip()
         if normalize_command(content) == "/compact":
+            if "operation_id" in payload:
+                raise ValueError("上下文操作不支持聊天 operation_id")
             if self._context_requests is None:
                 raise RuntimeError("上下文压缩尚未就绪")
             return {
@@ -198,6 +225,11 @@ class DesktopChatRequestHandler:
             raise ValueError("turn_id 不能为空")
         aggregate = await self._role_service.open_role_async(role_id)
         session = aggregate.session
+        operation = operation_for_send(payload, turn_id)
+        if operation is not None:
+            existing = read_operation(self, payload, fingerprint=operation.fingerprint)
+            if existing["found"]:
+                return existing
         self._chat_service.supersede_chat_turn(session.key)
 
         reply_to_content = str(payload.get("reply_to_content") or "").strip()
@@ -217,12 +249,62 @@ class DesktopChatRequestHandler:
             role_id=aggregate.role.id,
             chat_id=session.key,
         )
+        try:
+            persisted_message = await self._persist_and_start(
+                session=session,
+                aggregate=aggregate,
+                content=content,
+                inbound_content=inbound_content,
+                media=media,
+                metadata=metadata,
+                operation=operation,
+                request_id=request_id,
+                turn_id=turn_id,
+                emit_event=emit_event,
+            )
+        except BaseException:
+            if operation is not None:
+                self._app_service.session_manager._store.interrupt_chat_operation(
+                    operation
+                )
+            raise
+        return {
+            "session": self._session_presenter.serialize_summary(session),
+            "message": self._session_presenter.serialize_message(persisted_message),
+            "turn_id": turn_id,
+            **(
+                {
+                    "operation_id": operation.operation_id,
+                    "status": "accepted",
+                    "found": True,
+                }
+                if operation
+                else {}
+            ),
+            "events": [],
+        }
+
+    async def _persist_and_start(
+        self,
+        *,
+        session,
+        aggregate,
+        content,
+        inbound_content,
+        media,
+        metadata,
+        operation,
+        request_id,
+        turn_id,
+        emit_event,
+    ):
         persisted_message = await self._app_service.persist_desktop_user_message(
             session=session,
             role_id=aggregate.role.id,
             content=content,
             media=media,
             metadata=metadata,
+            **({"operation": operation} if operation is not None else {}),
         )
         # Attempts may change turn_id (chat.retry), but every reply keeps the
         # exact original user row as its anchor. Do not rewrite that row's IDs.
@@ -237,12 +319,7 @@ class DesktopChatRequestHandler:
             omit_user_turn=True,
             emit_event=emit_event,
         )
-        return {
-            "session": self._session_presenter.serialize_summary(session),
-            "message": self._session_presenter.serialize_message(persisted_message),
-            "turn_id": turn_id,
-            "events": [],
-        }
+        return persisted_message
 
     def _build_metadata(
         self,

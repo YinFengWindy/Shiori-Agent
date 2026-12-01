@@ -10,6 +10,7 @@ from pathlib import Path
 
 from conversation.store import ensure_conversation_schema
 from infra.persistence.sqlite_transaction import immediate_transaction
+from .recovery import ensure_recovery_schema
 
 # Triggers that keep the external-content messages_fts index in sync with messages.
 _FTS_TRIGGERS = ("messages_ai", "messages_ad", "messages_au")
@@ -81,6 +82,7 @@ class _SessionConnection:
                 )
                 """)
             ensure_conversation_schema(self._conn)
+            ensure_recovery_schema(self._conn)
             self._ensure_next_seq_values()
             self._drop_retired_metadata_keys()
             self._ensure_fts()

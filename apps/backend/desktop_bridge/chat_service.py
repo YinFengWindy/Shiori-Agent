@@ -122,6 +122,16 @@ class DesktopChatService:
         turn = self._tasks_by_session.get(session_key)
         return turn is not None and not turn.completed and not turn.task.done()
 
+    def active_turn_state(self, session_key: str) -> dict[str, Any] | None:
+        """Return reconnect-visible turn ownership without restarting its task."""
+        turn = self._tasks_by_session.get(session_key)
+        if turn is None or turn.completed or turn.task.done():
+            return None
+        return {
+            "turn_id": turn.turn_id,
+            "status": "cancelling" if turn.cancel_requested else "running",
+        }
+
     def owns_chat_turn(self, session_key: str, turn_id: str | None = None) -> bool:
         """Whether this service actually owns the active turn, never a borrowed alias.
 
@@ -803,7 +813,27 @@ class DesktopChatService:
                 self._discard_interrupt_state(turn.session_key, state)
         finally:
             turn.completed = True
-            await complete_despite_cancellation(self._flush_deferred_events(turn))
+            terminal_status = {
+                "chat.done": "completed",
+                "chat.error": "failed",
+                "chat.cancelled": "cancelled",
+            }
+            status = next(
+                (
+                    terminal_status[event["method"]]
+                    for event in reversed(turn.deferred_events)
+                    if event.get("method") in terminal_status
+                ),
+                "interrupted",
+            )
+            try:
+                self._session_manager._store.finish_chat_operations(
+                    turn.session_key, turn.turn_id, status
+                )
+            finally:
+                # Storage failure must still release clients waiting for the
+                # terminal event; the persistence error continues to propagate.
+                await complete_despite_cancellation(self._flush_deferred_events(turn))
 
     async def _publish_interrupted_turn(
         self,

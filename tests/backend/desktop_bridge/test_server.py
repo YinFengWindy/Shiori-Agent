@@ -7,6 +7,225 @@ from contextlib import asynccontextmanager
 import pytest
 
 
+async def test_durable_operation_retries_do_not_restart_tools_or_restore_undone_messages(
+    local_bridge, monkeypatch, tmp_path
+):
+    """A lost response must not repeat effects, even across concurrent retries."""
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    release = asyncio.Event()
+    started = asyncio.Event()
+    artifact = tmp_path / "tool-effects.txt"
+
+    async def turn(*, emit_event, request_id, **_kwargs):
+        with artifact.open("a", encoding="utf-8") as file:
+            file.write("executed\n")
+        started.set()
+        await release.wait()
+        await emit_event(
+            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+        )
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
+    created = await local_bridge.invoke(
+        {
+            "id": "create",
+            "method": "roles.create",
+            "payload": {"role_id": "mira", "name": "Mira", "system_prompt": "test"},
+        }
+    )
+    assert created.error is None
+    payload = {
+        "role_id": "mira",
+        "content": "hello",
+        "operation_id": "stable",
+        "turn_id": "original",
+    }
+
+    async def send(**changes):
+        return await local_bridge.invoke(
+            {"id": "request", "method": "chat.send", "payload": {**payload, **changes}},
+            caller_scope="device:phone",
+        )
+
+    first, duplicate = await asyncio.gather(send(), send(turn_id="retry-id"))
+    assert first.error is None and duplicate.error is None
+    assert first.payload["message"]["id"] == duplicate.payload["message"]["id"]
+    assert duplicate.payload["turn_id"] == "original"
+    await asyncio.wait_for(started.wait(), 2)
+    assert artifact.read_text(encoding="utf-8") == "executed\n"
+    store = service.session_manager._store
+    assert store.count_messages("role:mira") == 1
+    conflict = await send(content="changed")
+    assert conflict.error is not None
+    hidden = await local_bridge.invoke(
+        {
+            "id": "query",
+            "method": "chat.operation",
+            "payload": {"role_id": "mira", "operation_id": "stable"},
+        },
+        caller_scope="device:other",
+    )
+    assert hidden.payload == {"found": False, "operation_id": "stable"}
+    release.set()
+    await service.chat_service._tasks_by_session["role:mira"].task
+    before = store.session_revision("role:mira")
+    assert store.delete_message(first.payload["message"]["id"])
+    retry = await send()
+    assert retry.error is None and retry.payload["message"] is None
+    assert retry.payload["status"] == "completed"
+    assert store.count_messages("role:mira") == 0
+    assert store.session_revision("role:mira") > before
+    snapshot = await local_bridge.invoke(
+        {"id": "sync", "method": "session.sync", "payload": {"role_id": "mira"}}
+    )
+    assert snapshot.error is None
+    assert snapshot.payload["page"]["messages"] == []
+    assert snapshot.payload["revision"] == snapshot.payload["page"]["revision"]
+    assert artifact.read_text(encoding="utf-8") == "executed\n"
+
+
+async def test_receipt_does_not_bind_to_a_recreated_roles_new_message(
+    local_bridge, monkeypatch
+):
+    """Role deletion may reset seq, but cannot reuse a prior acceptance identity."""
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+
+    async def finished_turn(**_kwargs):
+        return None
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
+
+    async def invoke(method, **payload):
+        result = await local_bridge.invoke(
+            {"id": "request", "method": method, "payload": payload},
+            caller_scope="device:phone",
+        )
+        assert result.error is None
+        return result.payload
+
+    role = {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
+    await invoke("roles.create", **role)
+    old = {"role_id": "mira", "content": "old", "operation_id": "old", "turn_id": "old"}
+    first = await invoke("chat.send", **old)
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    await invoke("roles.delete", role_id="mira")
+    await invoke("roles.create", **role)
+    second = await invoke(
+        "chat.send", role_id="mira", content="new", operation_id="new", turn_id="new"
+    )
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    assert first["message"]["id"] == second["message"]["id"]
+    replay = await invoke("chat.send", **old)
+    assert replay["message"] is None
+    assert service.session_manager._store.count_messages("role:mira") == 1
+
+
+async def test_receipt_storage_failure_still_publishes_the_turn_terminal(
+    local_bridge, monkeypatch
+):
+    """A failed receipt write must not strand clients in the sending state."""
+    import sqlite3
+
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    release = asyncio.Event()
+    events = []
+
+    async def turn(*, emit_event, request_id, **_kwargs):
+        await release.wait()
+        await emit_event(
+            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+        )
+
+    async def receive(event):
+        events.append(event)
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
+    service.add_event_listener(receive)
+    created = await local_bridge.invoke(
+        {
+            "id": "create",
+            "method": "roles.create",
+            "payload": {"role_id": "mira", "name": "Mira", "system_prompt": "test"},
+        }
+    )
+    assert created.error is None
+    sent = await local_bridge.invoke(
+        {
+            "id": "send",
+            "method": "chat.send",
+            "payload": {"role_id": "mira", "content": "hello", "operation_id": "op"},
+        }
+    )
+    assert sent.error is None
+    task = service.chat_service._tasks_by_session["role:mira"].task
+    store = service.session_manager._store
+    store._conn.execute("PRAGMA query_only=ON")
+    try:
+        release.set()
+        with pytest.raises(sqlite3.OperationalError):
+            await task
+        assert any(event["method"] == "chat.done" for event in events)
+        assert not service.chat_service.is_busy("role:mira")
+    finally:
+        store._conn.execute("PRAGMA query_only=OFF")
+
+
+async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_after_restart(
+    local_bridge, monkeypatch
+):
+    """The commit/start crash window is explicit, never permission to repeat work."""
+    from desktop_bridge import chat_operations
+    from session.store import SessionStore
+
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    created = await local_bridge.invoke(
+        {
+            "id": "create",
+            "method": "roles.create",
+            "payload": {"role_id": "mira", "name": "Mira", "system_prompt": "test"},
+        }
+    )
+    assert created.error is None
+
+    async def fail_effect(*args, **kwargs):
+        raise RuntimeError("controlled failure after durable acceptance")
+
+    monkeypatch.setattr(
+        service.app_service, "_apply_post_persist_runtime_effects", fail_effect
+    )
+    request = {
+        "id": "send",
+        "method": "chat.send",
+        "payload": {
+            "role_id": "mira",
+            "content": "committed",
+            "operation_id": "durable",
+            "turn_id": "turn",
+        },
+    }
+    failed = await local_bridge.invoke(request, caller_scope="device:phone")
+    assert failed.error is not None
+    store = service.session_manager._store
+    reopened = SessionStore(store.db_path)
+    try:
+        receipt = reopened.chat_operation("device:phone", "durable")
+        assert receipt is not None
+        assert reopened.get_message(receipt["message_id"])["content"] == "committed"
+        assert receipt["status"] == "interrupted"
+    finally:
+        reopened.close()
+    monkeypatch.setattr(chat_operations, "PROCESS_EPOCH", "next-process")
+    repeated = await local_bridge.invoke(request, caller_scope="device:phone")
+    assert repeated.error is None
+    assert repeated.payload["status"] == "interrupted"
+    assert store.count_messages("role:mira") == 1
+    assert not service.chat_service.is_busy("role:mira")
+
+
 class StreamClient:
     def __init__(self, server, *, write_payload=None):
         self.incoming = asyncio.Queue()

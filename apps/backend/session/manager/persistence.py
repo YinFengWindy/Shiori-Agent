@@ -10,6 +10,7 @@ from typing import Any
 
 from .models import Session, message_thread_id
 from session.store.common import ContextScope
+from session.store.recovery import ChatOperation
 
 
 class _PersistenceMixin:
@@ -296,6 +297,7 @@ class _PersistenceMixin:
         pending_messages: bool = False,
         removed_metadata_keys: tuple[str, ...] = (),
         before_commit: Callable[[], Awaitable[bool]] | None = None,
+        operation: ChatOperation | None = None,
     ) -> bool:
         """Serialize formal replies and commit private messages only after delivery.
 
@@ -326,6 +328,7 @@ class _PersistenceMixin:
                 expected_mood_updated_at=expected_mood_updated_at,
                 pending_messages=pending_messages,
                 removed_metadata_keys=removed_metadata_keys,
+                operation=operation,
             )
             return True
 
@@ -343,6 +346,7 @@ class _PersistenceMixin:
         expected_mood_updated_at: str | None = None,
         pending_messages: bool = False,
         removed_metadata_keys: tuple[str, ...] = (),
+        operation: ChatOperation | None = None,
     ) -> None:
         """Commit message facts and state together; optionally publish private drafts.
 
@@ -378,6 +382,14 @@ class _PersistenceMixin:
                 with self._store.transaction():
                     self._ensure_session_meta(staged, commit=False)
                     self._persist_messages(staged, msgs_copy, commit=False)
+                    if operation is not None:
+                        if len(msgs_copy) != 1 or msgs_copy[0].get("role") != "user":
+                            raise ValueError(
+                                "chat acceptance requires one user message"
+                            )
+                        self._store.accept_chat_operation(
+                            operation, staged.key, str(msgs_copy[0]["id"])
+                        )
                     self._project_session_threads(staged)
             except BaseException:
                 for message, previous in zip(msgs_copy, previous_messages, strict=True):

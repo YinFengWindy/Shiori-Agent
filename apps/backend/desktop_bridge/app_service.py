@@ -10,6 +10,7 @@ from core.roles.affection_access import AffectionGetter
 from session.manager import Session, SessionManager
 from session.manager.helpers import role_id_from_session_key
 from session.manager.models import build_session_message
+from session.store.recovery import ChatOperation
 
 
 class DesktopAppService:
@@ -173,11 +174,12 @@ class DesktopAppService:
         content: str,
         media: list[str],
         metadata: dict[str, object] | None,
+        operation: ChatOperation | None = None,
     ) -> dict[str, Any]:
         """Persists a user message and returns it after all runtime effects finish."""
         original_length = len(session.messages)
         original_updated_at = session.updated_at
-        session.add_message(
+        message = build_session_message(
             "user",
             content,
             media=media or None,
@@ -187,13 +189,32 @@ class DesktopAppService:
                 chat_id=session.key,
             ),
         )
-        # Other writers can append while persistence or runtime effects await.
-        persisted_message = session.messages[original_length]
+        if operation is not None:
+            # A role recreated with the same ID may reuse its message sequence.
+            # Keep the receipt's identity on the message across legitimate saves.
+            message["metadata"]["_chat_operation"] = {
+                "scope": operation.scope,
+                "id": operation.operation_id,
+            }
+        # Idempotent sends stay private while waiting for the session lock: a
+        # concurrent save must never persist the message without its receipt.
+        if operation is None:
+            session.messages.append(message)
+        persisted_message = message
         try:
-            await self.session_manager.append_messages(session, [persisted_message])
+            if operation is None:
+                await self.session_manager.append_messages(session, [persisted_message])
+            else:
+                await self.session_manager.append_messages(
+                    session,
+                    [persisted_message],
+                    pending_messages=True,
+                    operation=operation,
+                )
         except Exception:
-            del session.messages[original_length:]
-            session.updated_at = original_updated_at
+            if operation is None:
+                del session.messages[original_length:]
+                session.updated_at = original_updated_at
             raise
         self.sync_desktop_session_thread(session, role_id=role_id)
         _ = await self._apply_post_persist_runtime_effects(
