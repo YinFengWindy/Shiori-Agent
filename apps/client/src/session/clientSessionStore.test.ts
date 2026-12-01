@@ -1,0 +1,261 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createClientApi } from "../api/clientApi";
+import type { ClientMethod } from "../api/requests.generated";
+import type { ClientMessage, ClientRole, ClientSessionSnapshot, ClientSessionSummary } from "../api/responses.generated";
+import { findRetryableChatErrorKey } from "../chat/chatFailedTurn";
+import { createClientSessionStore } from "./clientSessionStore";
+import { OperationJournal } from "./operationJournal";
+
+function storage(): Storage {
+  const data = new Map<string, string>();
+  return { get length() { return data.size; }, clear: () => data.clear(), getItem: key => data.get(key) ?? null,
+    key: index => [...data.keys()][index] ?? null, removeItem: key => { data.delete(key); }, setItem: (key, value) => { data.set(key, value); } };
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (error: unknown) => void;
+  return { promise: new Promise<T>((yes, no) => { resolve = yes; reject = no; }), resolve, reject };
+}
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+function role(id: string): ClientRole {
+  return { id, name: id, description: "", system_prompt: "", background: "", profile: { version: 1,
+    character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } },
+    runtime_config: {}, memory_init_state: {}, avatar: null, avatar_abs: null, chat_background: null, chat_background_abs: null,
+    illustrations: [], illustrations_abs: [], asset_categories: [], asset_category_bindings: {}, plugin_state: {}, created_at: "", updated_at: "" };
+}
+function summary(id = "joye", revision = 1): ClientSessionSummary {
+  return { key: `role:${id}`, created_at: "", updated_at: "", last_consolidated: 0, metadata: { role_id: id }, revision };
+}
+function snapshot(id = "joye", options: Partial<ClientSessionSnapshot> = {}): ClientSessionSnapshot {
+  return { session: summary(id), page: { messages: [], limit: 50, has_more: false, oldest_seq: null, newest_seq: null,
+    session_oldest_seq: null, session_newest_seq: null, total_count: 0, before_seq: null, next_before_seq: null, revision: 1 },
+    revision: 1, epoch: "epoch-1", active_turn: null, connection_id: "connection-1", watermark: 0, observed_watermark: 0, ...options };
+}
+function harness(scope: () => string | Promise<string> = () => "instance:device") {
+  const pending: Array<{ method: ClientMethod; payload: Record<string, unknown>; result: ReturnType<typeof deferred<unknown>>; handled: boolean }> = [];
+  const local = storage();
+  const api = createClientApi((method, payload) => {
+    const result = deferred<unknown>();
+    pending.push({ method, payload, result, handled: false });
+    return result.promise;
+  });
+  const store = createClientSessionStore({ request: api.request, scope, storage: local });
+  store.resetConnection({ connectionId: "connection-1", epoch: "epoch-1" });
+  async function next(method: ClientMethod) {
+    await tick();
+    const item = pending.find(item => !item.handled && item.method === method);
+    assert.ok(item, `expected ${method}; pending ${pending.filter(item => !item.handled).map(item => item.method)}`);
+    item.handled = true;
+    return { payload: item.payload,
+      ok(payload: unknown) { item.result.resolve({ id: "request", type: "response", method, payload, error: null }); },
+      fail(error: unknown) { item.result.resolve({ id: "request", type: "response", method, payload: {}, error }); },
+      reject: item.result.reject };
+  }
+  async function open(options?: Partial<ClientSessionSnapshot>) {
+    const work = store.sync("joye"), request = await next("session.sync");
+    request.ok(snapshot("joye", options));
+    assert.ok(await work);
+  }
+  return { store, local, pending, next, open, close: () => store.disconnect() };
+}
+function accepted(payload: Record<string, unknown>, id = "user-1") {
+  return { found: true, operation_id: payload.operation_id, status: "running", turn_id: payload.turn_id, session: summary(),
+    message: { id, seq: 1, role: "user", content: "hello", metadata: { client_message_id: payload.client_message_id } } };
+}
+const request = { content: "hello", attachments: [], replyTarget: null };
+
+// These cases replace the desktop state-owner tests at the actual shared owner.
+// They guard isolation, durable identity, cancellation and recovery, not rendering coverage.
+test("trusted ready survives identify; old connection and authorization reads cannot replace the current state", async () => {
+  const scope = deferred<string>();
+  let identity: string | Promise<string> = scope.promise;
+  const view = harness(() => identity);
+  try {
+    const oldIdentity = view.store.identify();
+    await tick();
+    view.store.resetConnection({ connectionId: "connection-2", epoch: "epoch-2" });
+    identity = "second:device";
+    assert.equal(await view.store.identify(), true);
+    scope.resolve("first:device");
+    assert.equal(await oldIdentity, false);
+    assert.equal(view.store.getSnapshot().scope, "second:device");
+    const loading = view.store.sync("joye"), old = await view.next("session.sync");
+    view.store.resetConnection({ connectionId: "connection-3", epoch: "epoch-3" });
+    old.ok(snapshot("joye", { connection_id: "connection-2", epoch: "epoch-2" }));
+    assert.equal(await loading, null);
+    const current = view.store.sync("joye"), fresh = await view.next("session.sync");
+    view.store.resetConnection({ connectionId: "connection-3", epoch: "epoch-3" });
+    fresh.ok(snapshot("joye", { connection_id: "connection-3", epoch: "epoch-3", active_turn: { turn_id: "live", status: "running" } }));
+    assert.ok(await current);
+    assert.equal(view.store.receive({ method: "chat.delta", connection_id: "connection-3", epoch: "epoch-3", watermark: 1,
+      payload: { session_key: "role:joye", turn_id: "live", content_delta: "visible", thinking_delta: "reason" } }), true);
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.content, "visible");
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.reasoning_content, "reason");
+  } finally { view.close(); }
+});
+
+test("one connection cursor advances for catalog and unopened-role events, ignoring private and old-connection events", async () => {
+  const view = harness();
+  try {
+    await view.open({ active_turn: { turn_id: "live", status: "running" } });
+    const event = (method: string, watermark: number, payload: Record<string, unknown>, connection = "connection-1") =>
+      ({ method, watermark, payload, connection_id: connection, epoch: "epoch-1" });
+    assert.equal(view.store.receive(event("roles.updated", 1, {})), true);
+    assert.equal(view.store.receive(event("chat.delta", 2, { session_key: "role:unopened", turn_id: "other", content_delta: "", thinking_delta: "" })), true);
+    assert.equal(view.store.receive(event("plugins.changed", 900, {})), false);
+    assert.equal(view.store.receive(event("chat.delta", 99, { session_key: "role:joye", turn_id: "live", content_delta: "old", thinking_delta: "" }, "old")), false);
+    assert.equal(view.store.receive(event("chat.delta", 3, { session_key: "role:joye", turn_id: "live", content_delta: "hello", thinking_delta: "" })), true);
+    await tick();
+    assert.equal(view.pending.length, 1, "unopened roles must not create a false gap in the next loaded role");
+    assert.equal(view.store.receive(event("roles.updated", 5, {})), true);
+    const repair = await view.next("session.sync");
+    repair.ok(snapshot("joye", { watermark: 5, observed_watermark: 5 }));
+    await tick();
+    assert.equal(view.store.receive(event("roles.updated", 5, {})), false);
+  } finally { view.close(); }
+});
+
+test("a stale page cannot resurrect messages after a new revision or role removal", async () => {
+  const view = harness();
+  try {
+    const base = snapshot();
+    await view.open({ page: { ...base.page, has_more: true, next_before_seq: 10, messages: [{ id: "u10", seq: 10, role: "user", content: "new" }] } });
+    const paging = view.store.loadOlder("joye"), page = await view.next("session.messagesPage");
+    const syncing = view.store.sync("joye"), refresh = await view.next("session.sync");
+    refresh.ok(snapshot("joye", { revision: 2, session: summary("joye", 2), page: { ...base.page, revision: 2 } }));
+    await syncing;
+    page.ok({ session: summary(), page: { ...base.page, messages: [{ id: "deleted", seq: 1, role: "user", content: "old" }] } });
+    assert.equal(await paging, false);
+    assert.deepEqual(view.store.readSession("joye")?.messages, []);
+    view.store.setRoles([role("joye")]);
+    const deleting = view.store.sync("joye"), removed = await view.next("session.sync");
+    view.store.removeRole("joye");
+    removed.ok(snapshot());
+    assert.equal(await deleting, null);
+    assert.equal(view.store.readSession("joye"), null);
+  } finally { view.close(); }
+});
+
+test("unknown send outcomes keep the journal and reuse the same IDs only on an explicit retry", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    const sending = view.store.send("joye", request), first = await view.next("chat.send");
+    first.fail({ code: "invalid_request", message: "failure after persistence" });
+    const lookup = await view.next("chat.operation");
+    lookup.ok({ found: false, operation_id: first.payload.operation_id });
+    assert.equal(await sending, false);
+    const journal = new OperationJournal(view.local);
+    assert.equal(journal.list("instance:device").length, 1);
+    assert.equal(view.store.readSession("joye")?.messages.length, 1);
+    const retrying = view.store.send("joye", request), retry = await view.next("chat.send");
+    assert.deepEqual(retry.payload, first.payload);
+    retry.ok({ ...accepted(retry.payload), status: "completed" });
+    assert.equal(await retrying, true);
+    assert.equal(journal.list("instance:device").length, 0);
+    assert.deepEqual(view.store.readSession("joye")?.messages.map(message => message.id), ["user-1"]);
+  } finally { view.close(); }
+});
+
+test("definite rejection rolls back only its own optimistic row and preserves the SDK diagnostic", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    const sending = view.store.send("joye", request), send = await view.next("chat.send");
+    send.fail({ code: "invalid_request", message: "附件已失效", details: { request_outcome: "rejected", role_id: "joye" } });
+    const lookup = await view.next("chat.operation");
+    lookup.ok({ found: false, operation_id: send.payload.operation_id });
+    assert.equal(await sending, false);
+    assert.deepEqual(view.store.readSession("joye")?.messages, []);
+    assert.equal(view.local.length, 0);
+    assert.equal(view.store.getSnapshot().errors.joye, "附件已失效");
+    assert.equal(view.store.getSnapshot().turns.joye, undefined);
+  } finally { view.close(); }
+});
+
+test("cancel publishes cancelling immediately and applies its partial reply only to the source role", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    const sending = view.store.send("joye", request), send = await view.next("chat.send");
+    send.ok(accepted(send.payload));
+    await sending;
+    const cancelling = view.store.cancel("joye"), cancel = await view.next("chat.cancel");
+    assert.equal(view.store.getSnapshot().turns.joye?.cancelling, true);
+    view.store.observeRole("other");
+    cancel.ok({ status: "interrupted", session_key: "role:joye", turn_id: send.payload.turn_id, message: "", session: summary(),
+      message_payload: { id: "partial", seq: 2, role: "assistant", content: "partial", metadata: { turn_id: send.payload.turn_id } } });
+    assert.equal(await cancelling, true);
+    assert.equal(view.store.getSnapshot().turns.joye, undefined);
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.id, "partial");
+    assert.equal(view.store.readSession("other"), null);
+  } finally { view.close(); }
+});
+
+test("failed-turn retry keeps one persisted user row and cannot restore an old error after a newer turn starts", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    view.store.updateSession("joye", current => current && { ...current, messages: [
+      { id: "u1", seq: 1, role: "user", content: "hello" }, { role: "error", content: "failed" },
+    ] });
+    const retrying = view.store.retry("joye", findRetryableChatErrorKey(view.store.readSession("joye")!.messages));
+    const retry = await view.next("chat.retry");
+    assert.equal(retry.payload.user_message_id, "u1");
+    const newer = view.store.send("joye", request), send = await view.next("chat.send");
+    retry.fail({ code: "invalid_request", message: "old retry failure", details: { request_outcome: "rejected" } });
+    assert.equal(await retrying, false);
+    assert.equal(view.store.getSnapshot().turns.joye?.turnId, send.payload.turn_id);
+    assert.equal(view.store.getSnapshot().errors.joye, undefined);
+    assert.equal(view.store.readSession("joye")?.messages.filter(message => message.id === "u1").length, 1);
+    send.ok(accepted(send.payload, "u2"));
+    await newer;
+    assert.equal(view.pending.filter(item => item.method === "chat.send").length, 1);
+  } finally { view.close(); }
+});
+
+test("a durable update during the final bounded snapshot is recovered after a cooldown", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    const updating = view.store.sync("joye"), first = await view.next("session.sync");
+    first.ok(snapshot("joye", { watermark: 0, observed_watermark: 1 }));
+    const second = await view.next("session.sync");
+    const appended: ClientMessage = { id: "new", seq: 1, role: "assistant", content: "after second read" };
+    view.store.receive({ method: "session.updated", connection_id: "connection-1", epoch: "epoch-1", watermark: 1,
+      payload: { session: summary(), session_key: "role:joye", role_id: "joye", message: appended, messages: [appended], change: "message_appended" } });
+    second.ok(snapshot());
+    await updating;
+    assert.equal(view.pending.filter(item => item.method === "session.sync").length, 3, "only two immediate recovery reads");
+    await wait(125);
+    const scheduled = await view.next("session.sync");
+    scheduled.ok(snapshot("joye", { watermark: 1, observed_watermark: 1, page: { ...snapshot().page, messages: [appended] } }));
+    await tick();
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.id, "new");
+  } finally { view.close(); }
+});
+
+test("unread counts only new proactive assistant messages and no-op selectors retain their snapshot", async () => {
+  const view = harness();
+  try {
+    await view.store.identify();
+    view.store.setRoles([role("joye")]);
+    const before = view.store.getSnapshot();
+    view.store.setRoles(roles => roles); view.store.observeRole("");
+    assert.equal(view.store.getSnapshot(), before);
+    const message: ClientMessage = { id: "proactive", role: "assistant", content: "hello", metadata: { proactive: true } };
+    const update = (watermark: number, change: string, messages: ClientMessage[]) => ({ method: "session.updated", connection_id: "connection-1", epoch: "epoch-1", watermark,
+      payload: { session: summary(), session_key: "role:joye", role_id: "joye", message: messages.at(-1) ?? null, messages, change } });
+    view.store.receive(update(1, "metadata_updated", [message]));
+    assert.deepEqual(view.store.getSnapshot().unreadCounts, {});
+    view.store.receive(update(2, "message_appended", [message]));
+    view.store.receive(update(2, "message_appended", [message]));
+    assert.equal(view.store.getSnapshot().unreadCounts.joye, 1);
+    view.store.observeRole("joye", true);
+    assert.equal(view.store.getSnapshot().unreadCounts.joye, 0);
+    view.store.removeRole("joye");
+    assert.equal(view.store.getSnapshot().unreadCounts.joye, undefined);
+  } finally { view.close(); }
+});

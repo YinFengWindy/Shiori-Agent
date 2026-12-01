@@ -1,4 +1,4 @@
-import type { PluginHostServices, RoleRecord } from "@yinfengwindy/shiori-sdk";
+import type { PluginHostServices } from "@yinfengwindy/shiori-sdk";
 import { AccountDetailActions } from "../accounts/AccountDetailActions";
 import { AccountStatusCard } from "../accounts/AccountStatusCard";
 import { createDesktopClientApi } from "../client/desktopClientApi";
@@ -14,7 +14,7 @@ const sharedPluginHostServices: Omit<PluginHostServices, "config"> = {
   onEvent: (listener) => window.miraDesktop.onEvent(listener),
   async listRoles() {
     const payload = await createDesktopClientApi().request("roles.list", {});
-    return payload.roles as RoleRecord[];
+    return payload.roles;
   },
   async openExternal(url) {
     const result = await window.miraDesktop.openExternal(url);

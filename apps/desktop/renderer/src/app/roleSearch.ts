@@ -1,20 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
 import type { RoleSearchResult, SessionSearchResult } from "../shared/types";
-
-type FetchRoleSession = (roleId: string) => Promise<{
-  error: string | null;
-  session: SessionPayload | null;
-}>;
 
 type UseRoleSearchArgs = {
   roles: RoleRecord[];
   showSearchDialog: boolean;
   searchQuery: string;
-  activeRoleId: string;
-  activeSession: SessionPayload | null;
-  fetchRoleSession: FetchRoleSession;
-  cacheRoleSession: (roleId: string, session: SessionPayload) => void;
 };
 
 function roleForSearchResult(

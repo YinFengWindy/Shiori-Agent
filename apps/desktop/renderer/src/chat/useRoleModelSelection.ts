@@ -34,10 +34,7 @@ export function useRoleModelSelection(activeRoleId: string, bridgeReady: boolean
         window.miraDesktop.readSettings(),
         createDesktopClientApi().request("roles.list", {}),
       ]);
-      const roles = Array.isArray(rolesPayload.roles)
-        ? rolesPayload.roles as RoleRecord[]
-        : [];
-      const role = roles.find((item) => item.id === activeRoleId);
+      const role = rolesPayload.roles.find((item) => item.id === activeRoleId);
       if (!role) throw new Error("当前角色不存在");
       setRegistrations(settings.formData.models.registrations);
       setSelection(selectionFromRole(role, settings.formData.models.registrations));

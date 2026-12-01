@@ -28,6 +28,11 @@ describe("planModelRegistrationRemoval", () => {
                   roles: [{
                     id: "role-1",
                     name: "Shiori",
+                    description: "", system_prompt: "", background: "",
+                    profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } },
+                    memory_init_state: {}, plugin_state: {}, avatar: null, avatar_abs: null,
+                    chat_background: null, chat_background_abs: null, illustrations: [], illustrations_abs: [],
+                    asset_categories: [], asset_category_bindings: {}, created_at: "", updated_at: "",
                     runtime_config: {
                       dialogue_model_registration_id: "registration-1",
                       visual_model_registration_id: "registration-1",

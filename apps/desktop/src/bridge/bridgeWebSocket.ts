@@ -1,6 +1,7 @@
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk/contract";
 import type { BridgeResponse } from "./shared.js";
 import { bridgeTimeoutPolicy } from "./bridgeTimeoutPolicy.js";
+import { CLIENT_API_VERSION } from "./clientProtocol.generated.js";
 
 /** Private parent-process bootstrap data; never forward this frame to a renderer. */
 export type BridgeEndpoint = { url: string; token: string; protocol: 1 };
@@ -27,10 +28,13 @@ export function parseBridgeEndpoint(frame: unknown): BridgeEndpoint {
   return { url: url.href, token: payload.token, protocol: 1 };
 }
 
+/** Identity established by the authenticated backend handshake. */
+export type BridgeConnectionIdentity = { connection_id: string; epoch: string; client_api_version: number };
+
 type Callbacks = {
   receive(frame: BridgeResponse | BridgeEvent): void;
   disconnected(): void;
-  reconnected(): void;
+  reconnected(identity: BridgeConnectionIdentity): void;
 };
 
 /** One reconnecting socket to an owned backend; never queues or replays RPCs. */
@@ -39,6 +43,7 @@ export class BridgeWebSocket {
   private socket: WebSocket | null = null;
   private authenticated = false;
   private connectedBefore = false;
+  private identity: BridgeConnectionIdentity | null = null;
   private closed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private handshakeTimer: NodeJS.Timeout | null = null;
@@ -71,6 +76,11 @@ export class BridgeWebSocket {
   /** Waits only for the initial authenticated connection, bounded by startup timeout. */
   waitUntilReady(): Promise<void> {
     return this.initialReady;
+  }
+
+  /** Returns only the public connection identity, never the process credential. */
+  connectionIdentity(): BridgeConnectionIdentity | null {
+    return this.authenticated ? this.identity : null;
   }
 
   /** Writes an RPC once; a disconnected transport rejects it without retaining it. */
@@ -125,11 +135,20 @@ export class BridgeWebSocket {
           socket.close(1002, "Invalid bridge handshake");
           return;
         }
+        if (!("client_api_version" in frame) || frame.client_api_version !== CLIENT_API_VERSION
+          || !("connection_id" in frame) || typeof frame.connection_id !== "string" || !frame.connection_id
+          || !("epoch" in frame) || typeof frame.epoch !== "string" || !frame.epoch) {
+          this.rejectReady(new Error(`Unsupported client API handshake (expected version ${CLIENT_API_VERSION})`));
+          if (this.connectedBefore) this.callbacks.disconnected();
+          this.close();
+          return;
+        }
+        this.identity = { connection_id: frame.connection_id, epoch: frame.epoch, client_api_version: frame.client_api_version };
         this.authenticated = true;
         if (this.handshakeTimer) clearTimeout(this.handshakeTimer);
         clearTimeout(this.startupTimer);
         this.resolveReady();
-        if (this.connectedBefore) this.callbacks.reconnected();
+        if (this.connectedBefore) this.callbacks.reconnected(this.identity);
         this.connectedBefore = true;
         return;
       }

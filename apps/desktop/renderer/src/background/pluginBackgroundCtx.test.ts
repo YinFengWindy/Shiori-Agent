@@ -156,13 +156,18 @@ test("legacy SDK chat cancels the exact role turn during teardown through the ca
     const turnId = String(payload.turn_id);
     if (method === "chat.send") {
       turns.set(roleId, turnId);
-      return { id: "send", type: "response", method, payload: { status: "accepted", turn_id: turnId }, error: null };
+      return { id: "send", type: "response", method, payload: {
+        session: { key: `role:${roleId}`, metadata: { role_id: roleId }, created_at: "", updated_at: "", last_consolidated: 0, revision: 1 },
+        message: { id: "original-user", role: "user", content: "hello" }, turn_id: turnId, events: [],
+      }, error: null };
     }
     assert.equal(method, "chat.cancel");
     assert.deepEqual(Object.keys(payload).sort(), ["role_id", "turn_id"]);
     assert.equal(turns.get(roleId), turnId, "cancellation must target the originally accepted role and turn");
     turns.delete(roleId);
-    return { id: "cancel", type: "response", method, payload: { status: "interrupted" }, error: null };
+    return { id: "cancel", type: "response", method, payload: {
+      status: "interrupted", session_key: `role:${roleId}`, turn_id: turnId, message: "已中止",
+    }, error: null };
   };
   const scope = new BackgroundEffectScope();
   const ctx = makeCtx({ invoke, scope });

@@ -29,13 +29,15 @@ export type ChatTransport<S extends ChatSession> = {
   cancel(roleId: string, turnId: string): Promise<OperationReceipt>;
   uncertain(error: unknown): boolean;
 };
-/** Existing shell state is retained; both hosts use the same business owner. */
+/** State belongs to the shared store; the algorithms do not retain a second copy. */
 export type ChatState<S extends ChatSession> = {
   read(roleId: string): S | null;
   write(roleId: string, session: S): void;
   activeRole(): string;
+  roleIds(): string[];
+  activeTurn(roleId: string): { turnId: string; cancelling: boolean } | undefined;
   turn(roleId: string, value: { turnId: string; cancelling: boolean } | null): void;
-  report(message: string): void;
+  report(message: string, roleId?: string, failure?: unknown): void;
   invalidateSessions?(): void;
   accepted?(operation: PendingOperation): void;
 };

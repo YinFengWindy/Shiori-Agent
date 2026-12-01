@@ -34,9 +34,10 @@ import { useRoleSearch } from "./app/roleSearch";
 import { navigateToRoleSearchResult } from "./app/roleSearchNavigation";
 import { buildDesktopViewModel } from "./app/desktopSelectors";
 import { useRolePresentation } from "./app/useRolePresentation";
-import type { RoleSessionCache } from "./chat/roleSessionCache";
+import { useSharedChatSession } from "./app/useSharedChatSession";
+import { useClientSessionSnapshot } from "../../../client/src/session/useClientSessionSnapshot";
 import { requestChatModelMenu } from "./chat/chatModelMenuRequests";
-import { chatSendFailureAction, chatSendFailurePersona } from "./chat/chatSendFailure";
+import { chatSendFailureAction, chatSendFailurePersona, type ChatSendFailure } from "./chat/chatSendFailure";
 import { openChatRole } from "./chat/chatRoleSwitchTransition";
 import { mascotFeedback as feedback } from "./shared/mascot/mascotFeedback";
 import { FeedbackToaster } from "./shared/feedback/FeedbackToaster";
@@ -55,7 +56,7 @@ import { type RoleWorkspaceSectionId } from "./roles/RoleWorkspaceSidebar";
 import { useRoleFormAdapters } from "./roles/useRoleFormAdapters";
 import { type SettingsSectionId } from "./settings/SettingsSidebar";
 import { useSettingsSubsectionMemory } from "./settings/useSettingsSubsectionMemory";
-import { useLatestRef, type RoleRecord, type SessionPayload } from "@yinfengwindy/shiori-sdk";
+import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { setInFlightChatTurns } from "./shared/chatTurnActivity";
 import { useLeftSidebarState } from "./shared/useLeftSidebarState";
 import { useRightSidebarState } from "./shared/useRightSidebarState";
@@ -79,15 +80,18 @@ function App(): React.ReactElement {
   const [health, setHealth] = useState("connecting");
   const mascotEnabled = useMascotEnabled();
   const [bridgeError, setBridgeError] = useState("");
-  const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [activeRoleId, setActiveRoleId] = useState("");
-  const [activeSession, setActiveSession] = useState<SessionPayload | null>(null);
+  const clientSession = useSharedChatSession(reportSendFailure);
+  const clientSnapshot = useClientSessionSnapshot(clientSession);
+  const { roles, unreadCounts } = clientSnapshot;
+  const setRoles = clientSession.setRoles;
+  const activeSession = clientSnapshot.sessions[activeRoleId] ?? null;
+  const sendingSessions = Object.fromEntries(Object.keys(clientSnapshot.turns).map(roleId => [`role:${roleId}`, roleId]));
+  const cancellingSessions = Object.fromEntries(Object.entries(clientSnapshot.turns)
+    .filter(([, turn]) => turn.cancelling).map(([roleId]) => [`role:${roleId}`, roleId]));
   const [savingRole, setSavingRole] = useState(false);
   const [savingRoleAssets, setSavingRoleAssets] = useState(false);
   const [deletingRole, setDeletingRole] = useState(false);
-  // Track in-flight chat turns by session so role switches don't leak typing state into other chats.
-  const [sendingSessions, setSendingSessions] = useState<Record<string, string>>({});
-  const [cancellingSessions, setCancellingSessions] = useState<Record<string, string>>({});
   const [pendingRoleCardAction, setPendingRoleCardAction] = useState<PendingRoleCardAction>(null);
   const [showSearchDialog, setShowSearchDialog] = useState(false);
   const [pendingDeleteRoleId, setPendingDeleteRoleId] = useState("");
@@ -114,7 +118,6 @@ function App(): React.ReactElement {
   // so navigation history and SettingsPage share one resolve/remember
   // implementation instead of each reaching into the record separately.
   const settingsSubsectionMemory = useSettingsSubsectionMemory();
-  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const chatLatestImageSidebar = useRightSidebarState({
     minWidth: chatLatestImageSidebarMinWidth,
     maxWidth: chatLatestImageSidebarMaxWidth,
@@ -135,12 +138,7 @@ function App(): React.ReactElement {
   const healthRef = useLatestRef(health);
   const activeSessionRef = useLatestRef(activeSession);
   const pendingMessageNavigationRef = useLatestRef(pendingMessageNavigation);
-  const roleSessionCacheRef = useRef<RoleSessionCache>({});
   const mainViewRef = useLatestRef<AppMainView>(mainView);
-  const rolesRef = useLatestRef(roles);
-  const sendingSessionsRef = useLatestRef(sendingSessions);
-  const cancellingSessionsRef = useLatestRef(cancellingSessions);
-  const unreadCountsRef = useLatestRef(unreadCounts);
   const roleFormRef = useLatestRef(roleForm);
   const imageHistorySessionKeyRef = useRef("");
   const activeSessionKeyForImages = activeSession?.key ?? "";
@@ -148,7 +146,9 @@ function App(): React.ReactElement {
   const lastNonSettingsViewRef = useDesktopViewSynchronization({
     mainView,
     activeRoleId,
-    setUnreadCounts,
+    sessionLoaded: activeSession !== null,
+    windowVisible,
+    store: clientSession,
   });
 
   const roleWorkspaceViewActive =
@@ -215,7 +215,7 @@ function App(): React.ReactElement {
       setPendingMessageNavigation(null);
       setHighlightedMessageKey("");
     });
-  }, [activeRoleIdRef, pendingMessageNavigationRef]);
+  }, [activeRoleIdRef, pendingMessageNavigationRef, setHighlightedMessageKey, setPendingMessageNavigation]);
 
   const { chooseIllustration, applyRoleSnapshot, rememberIllustration } = useRolePresentation({
     activeRoleIdRef,
@@ -253,54 +253,44 @@ function App(): React.ReactElement {
     applyRoleSnapshot,
   });
 
-  const {
-    cacheRoleSession,
-    removeCachedRoleSession,
-    loadRolesFromBridge,
-    fetchRoleSession,
-    refreshSession,
-    clearAllSendingSessions,
-    cancelChatTurn,
-    retryFailedChatTurn,
-    openRole,
-    sendMessage,
-    loadOlderMessages,
-    loadMessagesAround,
-    commitActiveSession,
-    updateCommittedActiveSession,
-    receiveChatEvent,
-    resetSharedChat,
-  } = useDesktopSessionState({
-    setRoles,
-    setActiveRoleId,
-    setActiveSession,
-    feedback,
-    reportSendFailure: (failure) => feedback.error(failure.message, {
+  function reportSendFailure(failure: ChatSendFailure): void {
+    feedback.error(failure.message, {
       detail: typeof failure.details?.detail === "string" ? failure.details.detail : undefined,
       action: chatSendFailureAction(failure, {
         chooseRoleModel: requestChatModelMenu,
         openModelSettings: () => openSettingsWorkspace("models"),
       }),
       persona: chatSendFailurePersona(failure),
-    }),
-    setUnreadCounts,
+    });
+  }
+
+  const {
+    removeCachedRoleSession,
+    loadRolesFromBridge,
+    refreshSession,
+    cancelChatTurn,
+    retryFailedChatTurn,
+    openRole,
+    sendMessage,
+    loadOlderMessages,
+    loadMessagesAround,
+    updateCommittedActiveSession,
+    receiveChatEvent,
+    resetSharedChat,
+    connectSharedChat,
+  } = useDesktopSessionState({
+    store: clientSession,
+    setActiveRoleId,
+    feedback,
     setSelectedAvatarAsset,
     setSelectedChatBackground,
     setActiveIllustration,
-    setSendingSessions,
-    setCancellingSessions,
     applyRoleSnapshot,
     buildNavigationEntry,
     pushNavigationEntry,
     replaceNavigationEntry,
     activeRoleIdRef,
-    activeSessionRef,
-    roleSessionCacheRef,
     mainViewRef,
-    rolesRef,
-    sendingSessionsRef,
-    cancellingSessionsRef,
-    unreadCountsRef,
     openRoleRequestIdRef,
   });
 
@@ -337,11 +327,12 @@ function App(): React.ReactElement {
   }, [activeSessionKeyForImages, activeSessionUpdatedAtForImages]);
 
   // Lets actions outside the chat tree (the plugins page relaunch) see running turns.
-  useEffect(() => setInFlightChatTurns(Object.keys(sendingSessions).length), [sendingSessions]);
+  useEffect(() => setInFlightChatTurns(Object.keys(clientSnapshot.turns).length), [clientSnapshot.turns]);
 
   const bridgeLifecycle = useDesktopBridgeLifecycle({
     receiveChatEvent,
     resetSharedChat,
+    connectSharedChat,
     activeRoleId,
     activeIllustration,
     setActiveRoleId,
@@ -352,14 +343,10 @@ function App(): React.ReactElement {
     healthRef,
     setWindowMaximized,
     setWindowVisible,
-    setUnreadCounts,
     activeRoleIdRef,
-    activeSessionRef,
-    mainViewRef,
-    rolesRef,
+    activeSession,
+    roles,
     chooseIllustration,
-    clearAllSendingSessions,
-    commitActiveSession,
     loadRolesFromBridge,
     openRole,
     buildNavigationEntry,
@@ -370,10 +357,6 @@ function App(): React.ReactElement {
     roles,
     showSearchDialog,
     searchQuery,
-    activeRoleId,
-    activeSession,
-    fetchRoleSession,
-    cacheRoleSession,
   });
 
   const pendingDeleteRole = roles.find((role) => role.id === pendingDeleteRoleId) ?? null;
@@ -492,7 +475,6 @@ function App(): React.ReactElement {
     loadRolesFromBridge,
     openRole,
     applyRoleSnapshot,
-    commitActiveSession,
     removeCachedRoleSession,
     rememberIllustration,
     roleAssetSaveRequestIdRef,

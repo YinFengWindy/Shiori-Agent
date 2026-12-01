@@ -1,29 +1,24 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
-import type { ChatSendRequest, ChatSession } from "../shared/types";
+import type { ChatSendRequest } from "../shared/types";
 import { isRecord } from "../shared/isRecord";
 import { WebConnection, publicJson } from "./connection";
 import { ClientApiError, createClientApi } from "../api/clientApi";
-import { parseRoles, parseSession, registerMessageMedia, type WebRole } from "./projection";
-import { createChatSession } from "../session/createChatSession";
-import { createChatTransport } from "../session/protocolAdapter";
+import { createClientSessionStore } from "../session/clientSessionStore";
+import { useClientSessionSnapshot } from "../session/useClientSessionSnapshot";
 import { clearChatDraftScope } from "../chat/chatDraftStore";
-import { settleOperationDraft } from "../session/settleOperationDraft";
 import { clearChatAttachmentScope } from "../chat/chatAttachmentPreparation";
-import { WebChatMemory } from "./webChatMemory";
+import { createWebAuthorization } from "./webAuthorization";
 
-/** Authentication and screen selection only; both hosts use the same session owners. */
+/** Authentication, device resources and navigation; the shared store owns business state. */
 export function useWebChat() {
   const [status, setStatus] = useState<"connecting" | "pairing" | "ready" | "offline">("connecting");
-  const [error, setError] = useState("");
-  const [roles, setRoles] = useState<WebRole[]>([]);
+  const [authError, setAuthError] = useState("");
   const [roleId, setRoleId] = useState("");
-  const [session, setSession] = useState<ChatSession | null>(null);
-  const [sending, setSending] = useState(false);
-  const [instanceId, setInstanceId] = useState("");
-  const [deviceId, setDeviceId] = useState("");
-  const model = useMemo(() => new WebChatMemory(), []);
-  const media = model.media;
+  const roleRef = useLatestRef(roleId);
+  const [identity, setIdentity] = useState({ instanceId: "", deviceId: "" });
+  const authorization = useMemo(() => createWebAuthorization(), []);
+  const media = authorization.media;
   const [pairToken] = useState(() => {
     const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket") ?? location.hash.slice(1);
     if (location.hash) history.replaceState(null, "", location.pathname);
@@ -31,85 +26,98 @@ export function useWebChat() {
   });
   const connection = useMemo(() => new WebConnection(() => setStatus("offline")), []);
   const api = useMemo(() => createClientApi((method, payload) => connection.request(method, payload)), [connection]);
-  const owner = useMemo(() => createChatSession(createChatTransport({
-    scope: () => { if (!model.scope) throw new ClientApiError("设备未配对", "unauthorized", "rejected"); return model.scope; },
-    request: api.request,
-    session: payload => parseSession(payload, media),
-    message: item => registerMessageMedia(item, media),
-  }), {
-    read: id => model.sessions.get(id) ?? null,
-    write: (id, next) => { model.sessions.set(id, next); if (model.roleId === id) setSession(next); },
-    activeRole: () => model.roleId,
-    turn: (id, value) => { if (value) model.turns.add(id); else model.turns.delete(id); if (model.roleId === id) setSending(Boolean(value)); },
-    report: setError,
-    invalidateSessions: () => { model.sessions.clear(); },
-    accepted: operation => settleOperationDraft(`${JSON.stringify(model.scope)}:role:${operation.roleId}`, operation),
-  }, window.localStorage), [api, media, model]);
+  const store = useMemo(() => createClientSessionStore({
+    request: api.request, storage: window.localStorage,
+    scope: () => {
+      if (!authorization.scope) throw new ClientApiError("设备未配对", "unauthorized", "rejected");
+      return authorization.scope;
+    },
+    onMedia: authorization.registerMedia,
+  }), [api, authorization]);
+  const snapshot = useClientSessionSnapshot(store);
   function clearAuthorization() {
-    if (model.scope) { owner.revoke(model.scope); clearChatDraftScope(model.scope); clearChatAttachmentScope(model.scope); }
-    model.clear(); connection.close(); setRoleId(""); setSession(null); setRoles([]); setSending(false); setInstanceId(""); setDeviceId("");
+    if (authorization.scope) {
+      clearChatDraftScope(authorization.scope);
+      clearChatAttachmentScope(authorization.scope);
+    }
+    store.revoke(); authorization.clear(); connection.close();
+    setRoleId(""); setIdentity({ instanceId: "", deviceId: "" });
   }
-  function report(error: unknown) { setError(error instanceof Error ? error.message : String(error)); }
-  async function refreshRoles() { const result = await api.request("roles.list", {}); setRoles(parseRoles(result.roles)); }
-  const callbacks = useLatestRef({ refreshRoles, report });
+  function report(error: unknown) { setAuthError(error instanceof Error ? error.message : String(error)); }
   useEffect(() => {
-    let previewRefresh: ReturnType<typeof setTimeout> | undefined;
-    const off = connection.subscribe(event => {
-      if (event.method === "roles.updated") { void callbacks.current.refreshRoles().catch(callbacks.current.report); return; }
-      if ((event.method === "session.updated" || event.method === "chat.message") && previewRefresh === undefined) {
-        previewRefresh = setTimeout(() => {
-          previewRefresh = undefined;
-          void callbacks.current.refreshRoles().catch(callbacks.current.report);
-        }, 1000);
-      }
-      owner.receive(event);
-    });
-    return () => { if (previewRefresh !== undefined) clearTimeout(previewRefresh); off(); owner.reset(); connection.close(); };
-  }, [connection, owner, callbacks]);
+    const off = connection.subscribe(store.receive);
+    return () => { off(); store.disconnect(); connection.close(); };
+  }, [connection, store]);
+  useEffect(() => {
+    const observe = () => store.observeRole(roleId, document.visibilityState !== "hidden");
+    observe();
+    document.addEventListener("visibilitychange", observe);
+    return () => document.removeEventListener("visibilitychange", observe);
+  }, [roleId, store]);
   async function connect() {
-    const generation = model.advance();
-    setStatus("connecting"); setError("");
+    const generation = authorization.advance();
+    store.disconnect(); connection.close(); setStatus("connecting"); setAuthError("");
     try {
       const auth = await publicJson("/api/session");
-      if (generation !== model.generation) return;
+      if (generation !== authorization.generation) return;
       if (typeof auth.instance_id !== "string" || !isRecord(auth.device) || typeof auth.device.id !== "string") throw new Error("设备身份无效");
       const nextScope = `${auth.instance_id}:${auth.device.id}`;
-      if (model.scope && model.scope !== nextScope) clearAuthorization();
-      model.identify(nextScope); setInstanceId(auth.instance_id); setDeviceId(auth.device.id);
-      owner.reset(); model.clearTurns(); setSending(false);
+      const changed = Boolean(authorization.scope && authorization.scope !== nextScope);
+      if (changed) clearAuthorization();
+      authorization.identify(nextScope);
+      setIdentity({ instanceId: auth.instance_id, deviceId: auth.device.id });
       const ready = await connection.connect();
-      if (generation !== model.generation) return;
-      if (ready.instance_id !== auth.instance_id || !isRecord(ready.device) || ready.device.id !== auth.device.id) throw new ClientApiError("连接实例已改变，请重新配对", "unauthorized", "rejected");
-      await refreshRoles();
-      if (generation !== model.generation) return;
-      if (model.roleId) await owner.sync(model.roleId);
-      if (generation === model.generation) setStatus("ready");
+      if (generation !== authorization.generation) return;
+      if (ready.instance_id !== auth.instance_id || !isRecord(ready.device) || ready.device.id !== auth.device.id
+        || typeof ready.connection_id !== "string" || typeof ready.epoch !== "string") {
+        throw new ClientApiError("连接实例已改变，请重新配对", "unauthorized", "rejected");
+      }
+      store.resetConnection({ connectionId: ready.connection_id, epoch: ready.epoch });
+      await store.refreshRoles();
+      if (generation !== authorization.generation) return;
+      if (!changed && roleRef.current) await store.sync(roleRef.current);
+      if (generation === authorization.generation) setStatus("ready");
     } catch (error) {
-      if (generation !== model.generation) return;
+      if (generation !== authorization.generation) return;
       if (error instanceof ClientApiError && error.code === "unauthorized") {
-        const previouslyAuthorized = Boolean(model.scope);
+        const previouslyAuthorized = Boolean(authorization.scope);
         clearAuthorization(); setStatus("pairing");
-        if (!previouslyAuthorized && pairToken) { setError(""); return; }
+        if (!previouslyAuthorized && pairToken) { setAuthError(""); return; }
       } else setStatus("offline");
       report(error);
     }
   }
   const reconnect = useEffectEvent(connect);
-  useEffect(() => { void reconnect(); return () => { model.advance(); }; }, [model]);
-  useEffect(() => { if (status !== "offline") return; const timer = setTimeout(() => { void reconnect(); }, 3000); return () => clearTimeout(timer); }, [status]);
+  useEffect(() => { void reconnect(); return () => { authorization.advance(); }; }, [authorization]);
+  useEffect(() => {
+    if (status !== "offline") return;
+    store.disconnect();
+    const timer = setTimeout(() => { void reconnect(); }, 3000);
+    return () => clearTimeout(timer);
+  }, [status, store]);
   async function pair(name: string) {
-    setError("");
-    try { await publicJson("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: pairToken, name }) }); await connect(); }
-    catch (error) { report(error); }
+    setAuthError("");
+    try {
+      await publicJson("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: pairToken, name }) });
+      await connect();
+    } catch (error) { report(error); }
   }
   async function openRole(id: string) {
-    model.select(id); setRoleId(id); setSession(model.sessions.get(id) ?? null); setSending(model.turns.has(id));
-    await owner.sync(id);
+    setRoleId(id); store.observeRole(id, document.visibilityState !== "hidden");
+    await store.sync(id);
   }
-  async function send(request: ChatSendRequest) { return status === "ready" && Boolean(model.roleId) ? owner.send(model.roleId, request) : false; }
-  async function cancel() { if (model.roleId) await owner.cancel(model.roleId); }
-  async function loadOlder() { return model.roleId ? owner.loadOlder(model.roleId) : false; }
-  async function refreshSession(): Promise<void> { if (model.roleId) await owner.sync(model.roleId); }
-  return { status, error, setError, roles, roleId, session, instanceId, deviceId, draftScope: `${instanceId}:${deviceId}`, media, pairToken, pair, connect, openRole,
-    back: () => { model.select(""); setRoleId(""); }, send, cancel, loadOlder, refreshSession, sending };
+  async function send(request: ChatSendRequest) { return status === "ready" && roleId ? store.send(roleId, request) : false; }
+  async function cancel() { if (status === "ready" && roleId) await store.cancel(roleId); }
+  async function retry(errorKey: string) { if (status === "ready" && roleId) await store.retry(roleId, errorKey); }
+  async function loadOlder() { return status === "ready" && roleId ? store.loadOlder(roleId) : false; }
+  async function refreshSession(): Promise<void> { if (status === "ready" && roleId) await store.sync(roleId); }
+  const active = snapshot.turns[roleId];
+  return {
+    status, error: authError || snapshot.errors[roleId] || snapshot.errors[""] || "",
+    setError: (message: string) => store.report(message, roleId),
+    roles: snapshot.roles, roleId, session: snapshot.sessions[roleId] ?? null,
+    ...identity, draftScope: snapshot.scope, media, pairToken, pair, connect, openRole,
+    back: () => { store.observeRole(""); setRoleId(""); }, send, cancel, retry, loadOlder, refreshSession,
+    sending: Boolean(active), cancelling: active?.cancelling ?? false, unreadCounts: snapshot.unreadCounts,
+  };
 }

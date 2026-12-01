@@ -1,10 +1,10 @@
 import type { ClientMedia } from "../platform/ClientHost";
-import type { ChatEvent } from "../session/types";
+import type { ClientEvent } from "../api/clientDecoder";
 import { isRecord } from "../shared/isRecord";
-import { ClientApiError } from "../api/clientApi";
-import type { ClientMethod, ClientRequestMap } from "../api/requests.generated";
+import { ClientApiError, decodeClientEvent } from "../api/clientApi";
+import { CLIENT_API_VERSION, type ClientMethod, type ClientRequestMap } from "../api/requests.generated";
 
-export type PublicEvent = ChatEvent & { type: string };
+export type PublicEvent = ClientEvent;
 /** Own one authenticated socket. A new connection never replays pending commands. */
 export class WebConnection {
   private socket: WebSocket | null = null;
@@ -30,7 +30,10 @@ export class WebConnection {
         if (!isRecord(message)) { socket.close(); return; }
         this.lastActivity = Date.now();
         if (message.type === "ready") {
-          if (message.protocol !== 1 || typeof message.instance_id !== "string" || !isRecord(message.device)) {
+          if (message.protocol !== 1 || message.client_api_version !== CLIENT_API_VERSION
+            || typeof message.instance_id !== "string" || !isRecord(message.device)
+            || typeof message.connection_id !== "string" || !message.connection_id
+            || typeof message.epoch !== "string" || !message.epoch) {
             clearTimeout(timer); reject(new ClientApiError("客户端协议不兼容", "incompatible", "rejected")); socket.close(); return;
           }
           clearTimeout(timer);
@@ -43,12 +46,11 @@ export class WebConnection {
           return;
         }
         if (message.type === "pong") return;
-        if (message.type === "event" && typeof message.method === "string" && isRecord(message.payload)) {
-          const value: PublicEvent = { type: "event", method: message.method, payload: message.payload,
-            epoch: typeof message.epoch === "string" ? message.epoch : undefined,
-            watermark: typeof message.watermark === "number" ? message.watermark : undefined,
-            connection_id: typeof message.connection_id === "string" ? message.connection_id : undefined };
-          for (const listener of this.listeners) listener(value);
+        if (message.type === "event") {
+          try {
+            const value = decodeClientEvent(message);
+            if (value) for (const listener of this.listeners) listener(value);
+          } catch { socket.close(); }
           return;
         }
         const id = typeof message.id === "string" ? message.id : "";

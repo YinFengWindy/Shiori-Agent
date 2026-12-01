@@ -208,6 +208,7 @@ export function registerDesktopIpcHandlers(
     return {
       running: bridge.isRunning(),
       lastError: bridge.getLastError(),
+      connection: bridge.getConnectionIdentity(),
     };
   });
   host.handle("desktop:bridge-restart", async () => {

@@ -16,6 +16,8 @@ from websockets.http11 import Request, Response
 
 from desktop_bridge.server import DesktopBridgeServer
 from .caller import ClientCaller
+from .frames import ClientEventTooLarge, encode_frame
+from .observation import ClientObservation
 
 PROTOCOL_VERSION = 1
 transport_logger = logging.getLogger("shiori.client_api.transport")
@@ -76,8 +78,15 @@ class LocalClientServer:
             ):
                 await connection.close(1008, "Authentication required")
                 return
+            observation = ClientObservation()
             await connection.send(
-                json.dumps({"type": "ready", "protocol": PROTOCOL_VERSION})
+                json.dumps(
+                    {
+                        "type": "ready",
+                        "protocol": PROTOCOL_VERSION,
+                        **observation.ready(),
+                    }
+                )
             )
 
             async def read_line() -> str | None:
@@ -92,7 +101,12 @@ class LocalClientServer:
 
             async def write_payload(payload: dict[str, Any]) -> None:
                 try:
-                    await connection.send(json.dumps(payload, ensure_ascii=False))
+                    await connection.send(encode_frame(payload))
+                except ClientEventTooLarge:
+                    await connection.close(
+                        1009, "Business event too large; resync required"
+                    )
+                    raise
                 except ConnectionClosed as exc:
                     raise ConnectionError("local client disconnected") from exc
 
@@ -100,10 +114,13 @@ class LocalClientServer:
                 read_line=read_line,
                 write_payload=write_payload,
                 caller=ClientCaller.local_owner(),
+                observation=observation,
             )
         except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
             await connection.close(1008, "Authentication required")
         except ConnectionClosed:
+            return
+        except ClientEventTooLarge:
             return
         finally:
             await connection.close()

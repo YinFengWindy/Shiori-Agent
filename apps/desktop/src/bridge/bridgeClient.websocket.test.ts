@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk/contract";
 import { DesktopBridgeClient } from "./bridgeClient.js";
 import { parseBridgeEndpoint } from "./bridgeWebSocket.js";
+import { CLIENT_API_VERSION } from "./clientProtocol.generated.js";
 
 // A real child process and loopback WebSocket peer exercise the private stdout
 // bootstrap, masked client frames, authenticated RPCs and owner stdin lifetime.
@@ -63,7 +64,7 @@ server.on('upgrade', (request, socket) => {
       if (!ready) {
         if (frame.type !== 'auth' || frame.token !== token) { socket.destroy(); return; }
         ready = true; authenticated++;
-        send(socket, {type: 'ready', protocol: 1});
+        send(socket, {type: 'ready', protocol: 1, client_api_version: ${CLIENT_API_VERSION}, connection_id: 'connection-' + connections, epoch: 'test-epoch'});
         continue;
       }
       requests.push(frame.method);
@@ -91,10 +92,10 @@ process.stdin.on('end', () => {
 });
 `;
 
-async function withClient(run: (client: DesktopBridgeClient, events: BridgeEvent[]) => Promise<void>) {
+async function withClient(run: (client: DesktopBridgeClient, events: BridgeEvent[]) => Promise<void>, script = probe) {
   const directory = mkdtempSync(join(tmpdir(), "shiori-websocket-"));
   const path = join(directory, "probe.mjs");
-  writeFileSync(path, probe, "utf8");
+  writeFileSync(path, script, "utf8");
   const client = new DesktopBridgeClient({
     executable: process.execPath,
     args: [path, "bridge", "--transport", "websocket"],
@@ -121,6 +122,8 @@ test("authenticates a real loopback peer and never exposes bootstrap credentials
     const stats = await client.invoke({ method: "stats", payload: {} });
     assert.equal(stats.payload?.authenticated, 1);
     assert.equal(events[0]?.method, "bridge.ready");
+    assert.deepEqual(events[0]?.payload, { connection_id: "connection-1", epoch: "test-epoch", client_api_version: CLIENT_API_VERSION });
+    assert.deepEqual(client.getConnectionIdentity(), events[0]?.payload);
     assert.equal(events.at(-1)?.method, "session.updated");
     assert.equal(JSON.stringify(events).includes("private-process-secret"), false);
     assert.equal(events.some(event => event.method === "bridge.listening"), false);
@@ -151,7 +154,13 @@ test("socket loss leaves its child running, reports unknown outcome and never re
     assert.equal(stats.payload?.authenticated, 2);
     assert.deepEqual(stats.payload?.requests, ["health", "disconnect", "stats"]);
     assert.equal(events.filter(event => event.method === "bridge.ready").length, 2);
+    assert.equal(client.getConnectionIdentity()?.connection_id, "connection-2");
   });
+});
+
+test("rejects an incompatible client API before sending any business RPC", { timeout: 10_000 }, async () => {
+  await assert.rejects(withClient(async () => assert.fail("incompatible backend must not start"),
+    probe.replace(`client_api_version: ${CLIENT_API_VERSION}`, "client_api_version: 999")), /Unsupported client API handshake/);
 });
 
 test("a backend process exit settles all waiting socket requests", { timeout: 10_000 }, async () => {

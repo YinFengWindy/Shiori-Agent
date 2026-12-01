@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, useRef, useState } from "react";
 import { useLatestRef, type RoleRecord, type PluginRoleSettingsContribution, type PluginRoleValues } from "@yinfengwindy/shiori-sdk";
+import type { ClientRole } from "../../../../client/src/api/responses.generated";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { createRoleFormFromRole, isRoleFormDirty } from "../roles/roleFormState";
 import { pluginRoleSettingsRegistry } from "../plugins/pluginFeatureRegistry";
@@ -9,7 +10,7 @@ import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../pl
 import type { AppMainView, RoleFormState } from "../shared/types";
 import { useRoleManagement } from "./useRoleManagement";
 import { useRolePresentation } from "./useRolePresentation";
-import { createDesktopRoleList } from "./desktopRoleList";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 
 function readSampleValues(state: PluginRoleValues): PluginRoleValues {
   return { enabled: false, limit: 35, batchSize: 6, mode: "daily", ...state };
@@ -26,8 +27,9 @@ const secondaryRoleSettings: PluginRoleSettingsContribution = {
   afterSave: (values, client) => client.background.call("sync", { activate: values.enabled === true }),
 };
 
-function role(id: string): RoleRecord {
+function role(id: string): ClientRole {
   return { id, name: id, description: "", system_prompt: "prompt", runtime_config: {},
+    background: "", profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } }, memory_init_state: {},
     avatar: null, avatar_abs: null, chat_background: null, chat_background_abs: null,
     illustrations: [], illustrations_abs: [], asset_categories: [], asset_category_bindings: {},
     created_at: "", updated_at: "", plugin_state: { sample: readSampleValues({}), secondary: { enabled: false } } };
@@ -53,8 +55,8 @@ async function fixture(enableSecondary = false) {
       ? { payload: {}, error: { code: "offline", message: "close failed" } } : { payload: {} };
     if (method === "roles.list") {
       if (refreshFails) throw new Error("offline");
-      return refreshRejected ? { payload: {}, error: { code: "offline", message: "list failed" } }
-        : { payload: { roles: [...stored.values()] } };
+      return refreshRejected ? { id: "roles", type: "response", method, payload: {}, error: { code: "offline", message: "list failed" } }
+        : { id: "roles", type: "response", method, payload: { roles: [...stored.values()] }, error: null };
     }
     if (method === "plugins.communication.call" && payload.target === "secondary") {
       const enabled = stored.get("mira")?.plugin_state?.secondary.enabled === true;
@@ -82,7 +84,7 @@ async function fixture(enableSecondary = false) {
     return { payload: stored.get(current.id)!.plugin_state!.sample };
   };
   function Harness() {
-    const [roles, setRoles] = useState([...stored.values()]);
+    const [roles, setRoles] = useState<RoleRecord[]>([...stored.values()]);
     const [id, setId] = useState("mira");
     const current = roles.find((value) => value.id === id)!;
     const [form, setForm] = useState<RoleFormState>(() => ({ ...createRoleFormFromRole(current), name: "edited", illustrationSources: ["picture.png"], pluginSettings: { sample: readSampleValues({ enabled: true }), secondary: { enabled: enableSecondary } } }));
@@ -94,16 +96,22 @@ async function fixture(enableSecondary = false) {
     const feedback = { error: (message: string) => messages.push(message), success: (message: string) => messages.push(message), info: () => {}, warning: () => {} };
     const presentation = useRolePresentation({ activeRoleIdRef, mainViewRef, roleFormRef: formRef,
       setActiveRoleId: setId, setActiveIllustration: () => {}, setSelectedAvatarAsset: () => {}, setSelectedChatBackground: () => {}, updateRoleForm: setForm });
-    const roleList = createDesktopRoleList({ setRoles, setUnreadCounts: () => {}, feedback, retainCachedRoleSessions: () => {} });
+    const loadRolesFromBridge = async () => {
+      try {
+        const payload = await createDesktopClientApi().request("roles.list", {});
+        setRoles(payload.roles);
+        return payload.roles;
+      } catch { return null; }
+    };
     const actions = useRoleManagement({
       activeRoleId: id, detailRoleId: id, detailRole: current, activeIllustration: "", selectedAvatarAsset: "", selectedChatBackground: "",
       roleFormRef: formRef, setSavingRole: setSaving, setSavingRoleAssets: () => {}, setDeletingRole: () => {}, setPendingRoleCardAction: () => {},
       feedback,
       setRoles, setActiveRoleId: () => {}, setSelectedAvatarAsset: () => {}, setSelectedChatBackground: () => {}, setActiveIllustration: () => {},
       updateRoleForm: setForm, openRoleWorkspace: () => {}, buildNavigationEntry: () => ({ view: { kind: "roles-list" }, activeRoleId: "mira", settingsSection: "general", settingsSubsection: "" }), replaceNavigationEntry: () => {},
-      loadRolesFromBridge: roleList.loadRolesFromBridge,
+      loadRolesFromBridge,
       openRole: async (_id, updated) => { if (updated) presentation.applyRoleSnapshot(updated); return true; },
-      applyRoleSnapshot: presentation.applyRoleSnapshot, commitActiveSession: () => {}, removeCachedRoleSession: () => {}, rememberIllustration: async () => {}, roleAssetSaveRequestIdRef: request,
+      applyRoleSnapshot: presentation.applyRoleSnapshot, removeCachedRoleSession: () => {}, rememberIllustration: async () => {}, roleAssetSaveRequestIdRef: request,
     });
     save = actions.saveRole;
     selectOther = () => { setId("other"); setForm(createRoleFormFromRole(stored.get("other")!)); };

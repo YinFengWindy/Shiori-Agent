@@ -177,7 +177,7 @@ export function WebApp() {
                 <button className={iconButtonClass} type="button" aria-label="重新连接" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </header>
               <div className="grid content-start gap-2 overflow-auto p-3">
-                <RoleList roles={chat.roles} activeRoleId={chat.roleId} unreadCounts={{}} bridgeReady={chat.status === "ready"}
+                <RoleList roles={chat.roles} activeRoleId={chat.roleId} unreadCounts={chat.unreadCounts} bridgeReady={chat.status === "ready"}
                   now={new Date()} onOpenRole={openRole} renderAvatar={item => {
                     const avatar = chat.roles.find(value => value.id === item.id)?.avatar_abs;
                     return avatar
@@ -199,9 +199,9 @@ export function WebApp() {
                   <ChatSurface
                     activeRole={role} activeRoleId={chat.roleId} activeSession={chat.session}
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}
-                    highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={false}
+                    highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
                     onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
-                    visibleIllustrationUrl={role.background} windowVisible
+                    visibleIllustrationUrl={role.chat_background_abs ?? ""} windowVisible
                     chatLatestImagePath="" chatLatestImagePosition={0} chatLatestImageSidebarAnimating={false}
                     chatLatestImageSidebarResizing={false} chatLatestImageSidebarCollapsed
                     chatLatestImageSidebarCount={images.length} chatLatestImageSidebarWidth={0}
@@ -213,6 +213,7 @@ export function WebApp() {
                     onJumpToMessage={jumpToMessage} onBeginAttachmentDrag={() => {}}
                     onCopyMessage={text => void copyTextToClipboard(text).catch(error => chat.setError(String(error)))}
                     onSendMessage={chat.send} onCancelChat={() => void chat.cancel()} onLoadOlderMessages={chat.loadOlder}
+                    onRetryFailedTurn={errorKey => void chat.retry(errorKey)}
                     onToggleChatLatestImageSidebar={() => openImage(images.at(-1)?.historyKey ?? "")}
                   />
                 </>

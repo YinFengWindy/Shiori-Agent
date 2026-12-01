@@ -34,25 +34,39 @@ async def call(gateway, method, payload=None, **kwargs):
     )
 
 
-async def test_public_dtos_do_not_leak_configuration_or_external_history(local_bridge):
-    await create_role(local_bridge, runtime_config={"secret": "private config"})
+async def test_owner_role_views_share_configuration_and_hide_private_session_state(
+    local_bridge,
+):
+    managed = local_bridge.runtime.session_manager.workspace / "imports" / "tool.png"
+    managed.parent.mkdir(parents=True, exist_ok=True)
+    managed.write_bytes(b"image")
+    await create_role(
+        local_bridge, runtime_config={"secret": "private config", "path": str(managed)}
+    )
     gateway = RemoteGateway(
         local_bridge, local_bridge.runtime.session_manager.workspace
     )
     roles = await call(gateway, "roles.list")
     assert roles["error"] is None and roles["payload"]["roles"][0]["id"] == "mira"
-    assert "private" not in json.dumps(roles)
+    local_roles = await local_bridge.invoke(
+        {"id": "local", "method": "roles.list", "payload": {}}
+    )
+    assert roles["payload"] == local_roles.payload
+    assert roles["payload"]["roles"][0]["runtime_config"]["secret"] == "private config"
     session = local_bridge.runtime.session_manager.get_or_create("role:mira")
     session.metadata["token"] = "session-secret"
     session.add_message(
         "user", "desktop hello", metadata={"private_field": "message-secret"}
     )
+    session.messages[-1]["unexpected_field"] = "top-level-secret"
     session.add_message(
         "assistant",
         "desktop reply",
         reasoning_content="public thought",
+        proactive=True,
         metadata={
             "streamed_reply": True,
+            "interrupted_reply": True,
             "private_field": "message-secret",
             "turn_metrics": {
                 "total_tokens": 321,
@@ -64,6 +78,22 @@ async def test_public_dtos_do_not_leak_configuration_or_external_history(local_b
     session.add_message(
         "user", "external-secret", metadata={"thread_id": "network:mira:qq:group"}
     )
+    session.messages[1]["tool_chain"] = [
+        {
+            "text": "",
+            "reasoning_content": "",
+            "calls": [
+                {
+                    "call_id": "reference",
+                    "name": "read",
+                    "status": "success",
+                    "arguments": {"path": str(managed)},
+                    "final_arguments": {"path": str(managed)},
+                    "result": str(managed),
+                }
+            ],
+        }
+    ]
     local_bridge.runtime.session_manager.save(session)
     page = await call(gateway, "session.messagesPage", {"role_id": "mira"})
     assert page["error"] is None
@@ -91,10 +121,9 @@ async def test_public_dtos_do_not_leak_configuration_or_external_history(local_b
         {
             "type": "event",
             "method": "session.updated",
-            "payload": {
-                "session": {"key": "role:mira", "metadata": session.metadata},
-                "messages": session.messages,
-            },
+            "payload": local_bridge.service._current.service._build_session_update_payload(
+                session, change="message_appended", messages=session.messages
+            ),
         }
     )
     assert projected is not None
@@ -113,10 +142,42 @@ async def test_public_dtos_do_not_leak_configuration_or_external_history(local_b
         reply = rows[1]
         assert reply["reasoning_content"] == "public thought"
         assert reply["metadata"]["streamed_reply"] is True
+        assert reply["metadata"]["interrupted_reply"] is True
+        assert reply["metadata"]["proactive"] is True
         assert reply["metadata"]["turn_metrics"] == {
             "total_tokens": 321,
             "thinking_duration_ms": 40,
         }
+    assert not gateway.media._grants
+    service = local_bridge.service._current.service
+    published = []
+    service.add_event_listener(published.append)
+    await service._broadcast_session_updated(
+        request_id="channel-only", session=session, messages=[session.messages[-1]]
+    )
+    channel_update = next(event for event in published if event["id"] == "channel-only")
+    assert channel_update["payload"]["messages"] == []
+    assert "external-secret" not in json.dumps(channel_update)
+    assert gateway.project_event(channel_update)["payload"]["messages"] == []
+    deleted = await local_bridge.invoke(
+        {"id": "delete", "method": "roles.delete", "payload": {"role_id": "mira"}}
+    )
+    assert deleted.error is None
+    await service.publish_event(
+        {
+            "id": "late",
+            "type": "event",
+            "method": "chat.delta",
+            "payload": {
+                "session_key": "role:mira",
+                "turn_id": "old",
+                "content_delta": "late-secret",
+                "thinking_delta": "",
+            },
+        }
+    )
+    assert not any(event["id"] == "late" for event in published)
+    service.remove_event_listener(published.append)
 
 
 async def test_public_requests_cannot_spoof_local_controls_or_paths(local_bridge):
@@ -210,7 +271,21 @@ async def test_repeated_public_send_resolves_receipt_before_expired_upload(
         started.set()
         await release.wait()
         await emit_event(
-            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+            {
+                "id": request_id,
+                "type": "event",
+                "method": "chat.done",
+                "payload": {
+                    "session_key": _kwargs["session_key"],
+                    "turn_id": _kwargs["turn_id"],
+                    "role_id": "mira",
+                    "reply": "",
+                    "thinking": "",
+                    "tools_used": [],
+                    "total_tokens": 0,
+                    "thinking_duration_ms": 0,
+                },
+            }
         )
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
@@ -326,6 +401,61 @@ async def test_unconfigured_model_is_rejected_before_acceptance(local_bridge):
     store = service.session_manager._store
     assert store.chat_operation("device:test-device", "no-model") is None
     assert store.count_messages("role:mira") == 0
+
+
+async def test_paired_retry_reuses_the_original_user_row(local_bridge, monkeypatch):
+    """A failed turn retry is a new runner, never a second user submission."""
+    role_id = "r" * 128
+    await create_role(local_bridge, role_id)
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+    attempts = []
+
+    async def failed_turn(*, emit_event, request_id, session_key, turn_id, **_kwargs):
+        attempts.append(turn_id)
+        await emit_event(
+            {
+                "id": request_id,
+                "type": "event",
+                "method": "chat.error",
+                "payload": {
+                    "session_key": session_key,
+                    "turn_id": turn_id,
+                    "message": "controlled model failure",
+                },
+            }
+        )
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", failed_turn)
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    sent = await call(
+        gateway,
+        "chat.send",
+        {
+            "role_id": role_id,
+            "content": "keep this row",
+            "turn_id": "first",
+            "operation_id": "original",
+        },
+    )
+    assert sent["error"] is None
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    message_id = sent["payload"]["message"]["id"]
+    retried = await call(
+        gateway,
+        "chat.retry",
+        {
+            "role_id": role_id,
+            "user_message_id": message_id,
+            "turn_id": "retry",
+        },
+    )
+    assert retried["error"] is None
+    assert retried["payload"]["message"]["id"] == message_id
+    assert retried["payload"]["turn_id"] == "retry"
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+    assert attempts == ["first", "retry"]
+    assert service.session_manager._store.count_messages(f"role:{role_id}") == 1
 
 
 async def test_failed_upload_retention_does_not_reject_an_accepted_send(
@@ -450,7 +580,7 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
 
         async def execute(self, text, **_kwargs):
             marker.write_text(text, encoding="utf-8")
-            return "local action completed"
+            return "local action completed " + "x" * 3000
 
     async def model(_self, **kwargs):
         if not kwargs.get("tools"):
@@ -494,6 +624,7 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
     try:
         assert app.core is not None
         bridge = DesktopBridgeServer(app.core, app=app, config_path=config_path)
+        bridge.service._current.service.chat_service._streaming_enabled = True
         app.core.tools.register(LocalAction(), always_on=True, external_allowed=False)
         await create_role(
             bridge,
@@ -518,9 +649,12 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
         assert sent["error"] is None
         done = None
         updated_messages = None
+        live_tools = {}
         async with asyncio.timeout(15):
             while done is None or updated_messages is None:
                 event = await events.get()
+                if event["method"] in {"chat.tool.started", "chat.tool.completed"}:
+                    live_tools[event["method"]] = event["payload"]
                 if event["method"] in {"chat.done", "chat.error"}:
                     assert event["method"] == "chat.done", event
                     done = event
@@ -556,6 +690,7 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
             tool = calls[0]
             assert tool["arguments"] == {"text": "executed by Windows host"}
             assert tool["final_arguments"] == {"text": "executed by Windows host"}
+            assert tool["result"] == "local action completed " + "x" * 3000
             assert set(tool) == {
                 "call_id",
                 "name",
@@ -564,6 +699,16 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
                 "arguments",
                 "final_arguments",
             }
+        assert live_tools["chat.tool.started"]["arguments"] == {
+            "text": "executed by Windows host"
+        }
+        assert live_tools["chat.tool.completed"]["final_arguments"] == {
+            "text": "executed by Windows host"
+        }
+        assert (
+            live_tools["chat.tool.completed"]["result_preview"]
+            == "local action completed " + "x" * 3000
+        )
         assert (
             app.core.session_manager.get_or_create("role:mira").messages[-1]["content"]
             == "local action completed"

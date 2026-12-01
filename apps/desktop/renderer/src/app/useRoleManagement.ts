@@ -40,7 +40,6 @@ type UseRoleManagementArgs = {
   loadRolesFromBridge: () => Promise<RoleRecord[] | null>;
   openRole: (roleId: string, roleOverride?: RoleRecord | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
   applyRoleSnapshot: (role: RoleRecord, sessionOverride?: SessionPayload | null) => void;
-  commitActiveSession: (nextSession: null) => void;
   removeCachedRoleSession: (roleId: string) => void;
   rememberIllustration: (roleId: string, illustration: string) => Promise<void>;
   roleAssetSaveRequestIdRef: React.MutableRefObject<number>;
@@ -72,7 +71,6 @@ export function useRoleManagement({
   loadRolesFromBridge,
   openRole,
   applyRoleSnapshot,
-  commitActiveSession,
   removeCachedRoleSession,
   rememberIllustration,
   roleAssetSaveRequestIdRef,
@@ -269,7 +267,6 @@ export function useRoleManagement({
     setPendingRoleCardAction(null);
     if (!roleIdOverride || roleId === activeRoleId) {
       setActiveRoleId("");
-      commitActiveSession(null);
       setActiveIllustration("");
     }
     removeCachedRoleSession(roleId);

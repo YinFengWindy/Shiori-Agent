@@ -22,6 +22,8 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
 from client_api.caller import ClientCaller
+from client_api.frames import ClientEventTooLarge, encode_frame
+from client_api.observation import ClientObservation
 from client_api.web_assets import ClientWebAssets
 from desktop_bridge.operation_context import PROCESS_EPOCH
 
@@ -228,40 +230,33 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             raise
         outgoing: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
         pending: set[asyncio.Task] = set()
-        watermark = 0
+        observation = ClientObservation(connection_id)
+        close_code = 1008
 
         def enqueue(payload: dict) -> None:
+            nonlocal close_code
             if stopped.is_set():
                 return
             try:
                 controller.authenticate(token)
-                serialized = json.dumps(payload, ensure_ascii=False)
-                if len(serialized.encode()) > 2 * 1024 * 1024:
-                    stopped.set()
-                    return
+                serialized = encode_frame(payload)
                 outgoing.put_nowait(serialized)
+            except ClientEventTooLarge:
+                close_code = 1009
+                stopped.set()
             except (AccessDenied, asyncio.QueueFull):
                 stopped.set()
 
         async def publish(event: dict) -> None:
-            nonlocal watermark
             # Never await a network writer while the shared business publisher runs.
             if not stopped.is_set():
                 projected = controller.gateway.project_event(event)
                 if projected is not None:
-                    watermark += 1
-                    enqueue(
-                        {
-                            **projected,
-                            "watermark": watermark,
-                            "epoch": PROCESS_EPOCH,
-                            "connection_id": connection_id,
-                        }
-                    )
+                    enqueue(observation.event(projected))
 
         async def invoke(request: dict) -> None:
             try:
-                before = watermark
+                before = observation.watermark
                 response = await controller.gateway.invoke(
                     request,
                     caller=ClientCaller.paired_owner(
@@ -273,10 +268,8 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                 if request.get("method") == "session.sync" and not response.get(
                     "error"
                 ):
-                    response["payload"].update(
-                        watermark=before,
-                        observed_watermark=watermark,
-                        connection_id=connection_id,
+                    response["payload"] = observation.snapshot(
+                        response["payload"], before
                     )
                 enqueue(response)
             except AccessDenied:
@@ -331,7 +324,8 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                             {
                                 "type": "pong",
                                 "epoch": PROCESS_EPOCH,
-                                "watermark": watermark,
+                                "watermark": observation.watermark,
+                                "connection_id": connection_id,
                             }
                         )
                         continue
@@ -367,9 +361,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                 "protocol": 1,
                 "instance_id": controller.status()["instance_id"],
                 "device": controller.device_view(device),
-                "epoch": PROCESS_EPOCH,
-                "connection_id": connection_id,
-                "watermark": watermark,
+                **observation.ready(),
                 "heartbeat_interval_ms": 25000,
             }
         )
@@ -392,7 +384,14 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                 task.cancel()
             await asyncio.gather(*tasks, *pending, return_exceptions=True)
             with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
-                await connection.close(code=1008)
+                await connection.close(
+                    code=close_code,
+                    reason=(
+                        "Business event too large; resync required"
+                        if close_code == 1009
+                        else ""
+                    ),
+                )
 
     return Starlette(
         routes=[
