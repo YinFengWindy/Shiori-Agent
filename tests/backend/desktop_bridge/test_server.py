@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager
 
 import pytest
+from desktop_bridge.chat_service import ChatTurnBusyError
 
 
 async def test_durable_operation_retries_do_not_restart_tools_or_restore_undone_messages(
@@ -173,8 +174,12 @@ async def test_receipt_storage_failure_still_publishes_the_turn_terminal(
         store._conn.execute("PRAGMA query_only=OFF")
 
 
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(ValueError, "invalid_request"), (ChatTurnBusyError, "chat_busy")],
+)
 async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_after_restart(
-    local_bridge, monkeypatch
+    local_bridge, monkeypatch, failure, code
 ):
     """The commit/start crash window is explicit, never permission to repeat work."""
     from desktop_bridge import chat_operations
@@ -192,7 +197,7 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
     assert created.error is None
 
     async def fail_effect(*args, **kwargs):
-        raise ValueError("controlled failure after durable acceptance")
+        raise failure("controlled failure after durable acceptance")
 
     monkeypatch.setattr(
         service.app_service, "_apply_post_persist_runtime_effects", fail_effect
@@ -209,7 +214,7 @@ async def test_receipt_committed_before_failed_runtime_effect_is_not_reexecuted_
     }
     failed = await local_bridge.invoke(request, caller_scope="device:phone")
     assert failed.error is not None
-    assert failed.error.code == "invalid_request"
+    assert failed.error.code == code
     assert "request_outcome" not in failed.error.details
     store = service.session_manager._store
     reopened = SessionStore(store.db_path)

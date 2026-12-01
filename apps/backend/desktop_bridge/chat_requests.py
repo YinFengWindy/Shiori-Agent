@@ -2,7 +2,7 @@ from __future__ import annotations
 import asyncio
 
 from collections.abc import Awaitable, Callable
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from shiori_sdk.channels.message_source import PERSISTED_USER_CONTENT_KEY
 from core.roles import RoleAggregateService
@@ -19,6 +19,19 @@ from .operation_context import operation_fingerprint
 from .operation_context import PROCESS_EPOCH
 
 EventEmitter = Callable[[dict[str, Any]], Awaitable[None] | None]
+
+
+class ChatSendRejected(ValueError):
+    """A chat-send refusal proven to precede persistence and turn acceptance."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: Literal["invalid_request", "chat_busy"] = "invalid_request",
+    ) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class DesktopChatRequestHandler:
@@ -207,7 +220,7 @@ class DesktopChatRequestHandler:
         content = str(payload.get("content") or "").strip()
         if normalize_command(content) == "/compact":
             if "operation_id" in payload:
-                raise ValueError("上下文操作不支持聊天 operation_id")
+                raise ChatSendRejected("上下文操作不支持聊天 operation_id")
             if self._context_requests is None:
                 raise RuntimeError("上下文压缩尚未就绪")
             return {
@@ -220,9 +233,9 @@ class DesktopChatRequestHandler:
             else []
         )
         if not content and not media:
-            raise ValueError("content 和 media 不能同时为空")
+            raise ChatSendRejected("content 和 media 不能同时为空")
         if not turn_id:
-            raise ValueError("turn_id 不能为空")
+            raise ChatSendRejected("turn_id 不能为空")
         aggregate = await self._role_service.open_role_async(role_id)
         session = aggregate.session
         operation = operation_for_send(payload, turn_id)
@@ -230,7 +243,12 @@ class DesktopChatRequestHandler:
             existing = read_operation(self, payload, fingerprint=operation.fingerprint)
             if existing["found"]:
                 return existing
-        self._chat_service.supersede_chat_turn(session.key)
+        try:
+            self._chat_service.supersede_chat_turn(session.key)
+        except ChatTurnBusyError as exc:
+            # This refusal is before _persist_and_start; a busy error from
+            # starting the accepted turn later must remain uncertain.
+            raise ChatSendRejected(str(exc), code="chat_busy") from exc
 
         reply_to_content = str(payload.get("reply_to_content") or "").strip()
         reply_to_sender = str(payload.get("reply_to_sender") or "").strip()

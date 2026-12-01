@@ -275,6 +275,59 @@ async def test_expired_upload_is_rejected_without_a_message_or_receipt(local_bri
     assert store.count_messages("role:mira") == 0
 
 
+async def test_domain_refusal_leaves_no_receipt_and_allows_corrected_send(
+    local_bridge, monkeypatch
+):
+    """A supported command refusal must not strand the phone's next normal draft."""
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    monkeypatch.setattr(service, "model_resolver", None)
+
+    async def finished_turn(**_kwargs):
+        return None
+
+    monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    failed = await call(
+        gateway,
+        "chat.send",
+        {"role_id": "mira", "content": "/compact", "operation_id": "command"},
+    )
+    assert failed["error"]["code"] == "invalid_request"
+    assert failed["error"]["details"] == {"request_outcome": "rejected"}
+    receipt = await call(
+        gateway, "chat.operation", {"role_id": "mira", "operation_id": "command"}
+    )
+    assert receipt["payload"]["found"] is False
+    store = service.session_manager._store
+    assert store.count_messages("role:mira") == 0
+    corrected = await call(
+        gateway,
+        "chat.send",
+        {"role_id": "mira", "content": "hello", "operation_id": "corrected"},
+    )
+    assert corrected["error"] is None
+    assert corrected["payload"]["message"]["content"] == "hello"
+    assert store.count_messages("role:mira") == 1
+    await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+
+
+async def test_unconfigured_model_is_rejected_before_acceptance(local_bridge):
+    """The real model-selection gate can refuse a send without leaving a receipt."""
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    failed = await call(
+        gateway,
+        "chat.send",
+        {"role_id": "mira", "content": "hello", "operation_id": "no-model"},
+    )
+    assert failed["error"]["details"] == {"request_outcome": "rejected"}
+    store = service.session_manager._store
+    assert store.chat_operation("device:test-device", "no-model") is None
+    assert store.count_messages("role:mira") == 0
+
+
 async def test_failed_upload_retention_does_not_reject_an_accepted_send(
     local_bridge, monkeypatch
 ):

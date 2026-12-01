@@ -270,7 +270,11 @@ class ReloadableDesktopService:
                 request_id,
                 "response",
                 method,
-                error=BridgeError("runtime_reloading", "正在更新渠道配置，请稍后重试"),
+                error=BridgeError(
+                    "runtime_reloading",
+                    "正在更新渠道配置，请稍后重试",
+                    {"request_outcome": "rejected"} if method == "chat.send" else {},
+                ),
             )
         entry = self._owner(policy.owner_routing, payload)
         predecessor = None
@@ -290,7 +294,15 @@ class ReloadableDesktopService:
                     request_id,
                     "response",
                     method,
-                    error=BridgeError("chat_busy", "当前会话已有正在执行的聊天任务"),
+                    error=BridgeError(
+                        "chat_busy",
+                        "当前会话已有正在执行的聊天任务",
+                        (
+                            {"request_outcome": "rejected"}
+                            if method == "chat.send"
+                            else {}
+                        ),
+                    ),
                 )
             # Generations are published in order; only actual owners participate.
             # Borrowed aliases from invalid requests are not accepted turns.

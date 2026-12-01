@@ -45,7 +45,7 @@ from core.roles.model_runtime import ModelConfigurationError, RoleModelRuntime
 from desktop_bridge.app_service import DesktopAppService
 from desktop_bridge.account_requests import DesktopAccountRequestHandler
 from desktop_bridge.identity_requests import DesktopIdentityRequestHandler
-from desktop_bridge.chat_requests import DesktopChatRequestHandler
+from desktop_bridge.chat_requests import ChatSendRejected, DesktopChatRequestHandler
 from desktop_bridge.context_requests import DesktopContextRequests
 from desktop_bridge.chat_service import ChatTurnBusyError, DesktopChatService
 from desktop_bridge.method_policy import MethodPolicy, resolve_plugin_method_policy
@@ -808,6 +808,7 @@ class DesktopBridgeService:
         raw_payload = request.get("payload")
         payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
         self.start_background_tasks()
+        dispatch_started = False
         try:
             with ExitStack() as task_scope:
                 if (
@@ -826,6 +827,9 @@ class DesktopBridgeService:
                             purpose,
                         )
                     )
+                # Model activation has not accepted a message. Once the router
+                # runs, failures (including context exit) may follow persistence.
+                dispatch_started = True
                 result = await self.request_router.dispatch(
                     method,
                     payload,
@@ -847,6 +851,11 @@ class DesktopBridgeService:
                 details={
                     "role_id": exc.role_id,
                     "detail": summarize_exception_for_user(exc),
+                    **(
+                        {"request_outcome": "rejected"}
+                        if method == "chat.send" and not dispatch_started
+                        else {}
+                    ),
                 },
             )
         except KeyError as exc:
@@ -862,7 +871,29 @@ class DesktopBridgeService:
             )
         except ModelConfigurationError as exc:
             return self._error(
-                request_id, method, exc.code, str(exc), details=exc.to_details()
+                request_id,
+                method,
+                exc.code,
+                str(exc),
+                details={
+                    **exc.to_details(),
+                    **(
+                        {"request_outcome": "rejected"}
+                        if method == "chat.send" and not dispatch_started
+                        else {}
+                    ),
+                },
+            )
+        except ChatSendRejected as exc:
+            return self._error(
+                request_id,
+                method,
+                exc.code,
+                public_validation_message(exc),
+                details={
+                    "detail": summarize_exception_for_user(exc),
+                    "request_outcome": "rejected",
+                },
             )
         except ValueError as exc:
             return self._error(
@@ -870,7 +901,14 @@ class DesktopBridgeService:
                 method,
                 "invalid_request",
                 public_validation_message(exc),
-                details={"detail": summarize_exception_for_user(exc)},
+                details={
+                    "detail": summarize_exception_for_user(exc),
+                    **(
+                        {"request_outcome": "rejected"}
+                        if method == "chat.send" and not dispatch_started
+                        else {}
+                    ),
+                },
             )
         except ChatTurnBusyError as exc:
             return self._error(request_id, method, "chat_busy", str(exc))
