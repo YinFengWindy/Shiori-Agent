@@ -168,10 +168,14 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
     class LocalAction(Tool):
         name = "local_action"
         description = "Write a local test marker"
-        parameters = {"type": "object", "properties": {}}
+        parameters = {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        }
 
-        async def execute(self, **_kwargs):
-            marker.write_text("executed by Windows host", encoding="utf-8")
+        async def execute(self, text, **_kwargs):
+            marker.write_text(text, encoding="utf-8")
             return "local action completed"
 
     async def model(_self, **kwargs):
@@ -180,7 +184,12 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
         if marker.exists():
             return LLMResponse(content="local action completed")
         return LLMResponse(
-            content="", tool_calls=[ToolCall("local-call", "local_action", {})]
+            content="",
+            tool_calls=[
+                ToolCall(
+                    "local-call", "local_action", {"text": "executed by Windows host"}
+                )
+            ],
         )
 
     monkeypatch.setattr(LLMProvider, "chat", model)
@@ -233,12 +242,18 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
             {"role_id": "mira", "content": "run local action", "turn_id": "phone-turn"},
         )
         assert sent["error"] is None
+        done = None
+        updated_messages = None
         async with asyncio.timeout(15):
-            while True:
+            while done is None or updated_messages is None:
                 event = await events.get()
                 if event["method"] in {"chat.done", "chat.error"}:
                     assert event["method"] == "chat.done", event
-                    break
+                    done = event
+                if event["method"] == "session.updated":
+                    rows = event["payload"].get("messages", [])
+                    if any(row.get("tool_chain") for row in rows):
+                        updated_messages = rows
         assert marker.read_text(encoding="utf-8") == "executed by Windows host"
         page = await call(gateway, "session.messagesPage", {"role_id": "mira"})
         messages = page["payload"]["page"]["messages"]
@@ -247,7 +262,34 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
             "local action completed",
         ]
         assert page["payload"]["session"]["key"] == "role:mira"
-        assert event["payload"]["turn_id"] == "phone-turn"
+        assert done["payload"]["turn_id"] == "phone-turn"
+        snapshot = await call(gateway, "session.sync", {"role_id": "mira"})
+        assert snapshot["error"] is None
+        # The shared renderer reads argument objects even when tool details are
+        # collapsed. Opening history and receiving a committed turn must agree.
+        for rows in (
+            messages,
+            snapshot["payload"]["page"]["messages"],
+            updated_messages,
+        ):
+            calls = [
+                tool
+                for row in rows
+                for group in row.get("tool_chain", [])
+                for tool in group["calls"]
+            ]
+            assert len(calls) == 1
+            tool = calls[0]
+            assert tool["arguments"] == {"text": "executed by Windows host"}
+            assert tool["final_arguments"] == {"text": "executed by Windows host"}
+            assert set(tool) == {
+                "call_id",
+                "name",
+                "status",
+                "result",
+                "arguments",
+                "final_arguments",
+            }
         assert (
             app.core.session_manager.get_or_create("role:mira").messages[-1]["content"]
             == "local action completed"

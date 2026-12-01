@@ -75,7 +75,7 @@ class RemoteProjection:
                 "interrupted",
             ),
         )
-        # Tool results remain chat content; a path in a tool result is not a grant.
+        # Tool arguments/results remain chat content; their paths are not grants.
         groups = value.get("tool_chain")
         result["tool_chain"] = []
         if isinstance(groups, list):
@@ -88,7 +88,19 @@ class RemoteProjection:
                         **fields(group, ("text", "reasoning_content")),
                         "calls": (
                             [
-                                fields(call, ("call_id", "name", "status", "result"))
+                                {
+                                    **fields(
+                                        call, ("call_id", "name", "status", "result")
+                                    ),
+                                    **{
+                                        name: (
+                                            dict(call[name])
+                                            if isinstance(call.get(name), dict)
+                                            else {}
+                                        )
+                                        for name in ("arguments", "final_arguments")
+                                    },
+                                }
                                 for call in calls
                                 if isinstance(call, dict)
                             ]
