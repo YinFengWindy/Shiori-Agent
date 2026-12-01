@@ -45,16 +45,34 @@ async def test_public_dtos_do_not_leak_configuration_or_external_history(local_b
         "user", "desktop hello", metadata={"private_field": "message-secret"}
     )
     session.add_message(
+        "assistant",
+        "desktop reply",
+        reasoning_content="public thought",
+        metadata={
+            "streamed_reply": True,
+            "private_field": "message-secret",
+            "turn_metrics": {
+                "total_tokens": 321,
+                "thinking_duration_ms": 40,
+                "private_field": "metrics-secret",
+            },
+        },
+    )
+    session.add_message(
         "user", "external-secret", metadata={"thread_id": "network:mira:qq:group"}
     )
     local_bridge.runtime.session_manager.save(session)
     page = await call(gateway, "session.messagesPage", {"role_id": "mira"})
     assert page["error"] is None
     assert [row["content"] for row in page["payload"]["page"]["messages"]] == [
-        "desktop hello"
+        "desktop hello",
+        "desktop reply",
     ]
     assert "secret" not in json.dumps(page)
-    assert page["payload"]["page"]["total_count"] == 1
+    assert page["payload"]["page"]["total_count"] == 2
+    snapshot = await call(gateway, "session.sync", {"role_id": "mira"})
+    assert snapshot["error"] is None
+    assert "secret" not in json.dumps(snapshot)
     # Live updates use the same isolation, including plugin payloads and metadata.
     assert (
         gateway.project_event(
@@ -78,9 +96,24 @@ async def test_public_dtos_do_not_leak_configuration_or_external_history(local_b
     )
     assert projected is not None
     assert [row["content"] for row in projected["payload"]["messages"]] == [
-        "desktop hello"
+        "desktop hello",
+        "desktop reply",
     ]
     assert "secret" not in json.dumps(projected)
+    # A persisted reply needs its stream marker to retain the thinking section.
+    # Only the two display metrics may accompany it across the public boundary.
+    for rows in (
+        page["payload"]["page"]["messages"],
+        snapshot["payload"]["page"]["messages"],
+        projected["payload"]["messages"],
+    ):
+        reply = rows[1]
+        assert reply["reasoning_content"] == "public thought"
+        assert reply["metadata"]["streamed_reply"] is True
+        assert reply["metadata"]["turn_metrics"] == {
+            "total_tokens": 321,
+            "thinking_duration_ms": 40,
+        }
 
 
 async def test_public_requests_cannot_spoof_local_controls_or_paths(local_bridge):

@@ -73,8 +73,14 @@ class RemoteProjection:
                 "reply_to_content",
                 "reply_to_sender",
                 "interrupted",
+                "streamed_reply",
             ),
         )
+        metrics = metadata.get("turn_metrics") if isinstance(metadata, dict) else None
+        if isinstance(metrics, dict):
+            result["metadata"]["turn_metrics"] = fields(
+                metrics, ("total_tokens", "thinking_duration_ms")
+            )
         # Tool arguments/results remain chat content; their paths are not grants.
         groups = value.get("tool_chain")
         result["tool_chain"] = []
