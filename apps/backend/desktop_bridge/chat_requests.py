@@ -13,6 +13,7 @@ from .chat_service import ChatTurnBusyError, DesktopChatService
 from .session_presenter import DesktopSessionPresenter
 from .context_requests import DesktopContextRequests
 from shiori_sdk.commands import normalize_command
+from session.manager import Session
 from .chat_operations import operation_for_send, read_operation
 from .operation_context import operation_fingerprint
 from .operation_context import PROCESS_EPOCH
@@ -73,7 +74,8 @@ class DesktopChatRequestHandler:
         if method == "session.sync":
             role_id = str(payload.get("role_id") or "").strip()
             self._role_service.repository.get_required(role_id)
-            session = self._app_service.session_manager.get_or_create(f"role:{role_id}")
+            # Sync is a read: no lazy session creation or maintenance migration.
+            session = Session(key=f"role:{role_id}")
             result = self._session_presenter.serialize_snapshot(session)
             result["epoch"] = PROCESS_EPOCH
             result["active_turn"] = self._chat_service.active_turn_state(session.key)

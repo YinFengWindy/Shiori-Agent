@@ -61,24 +61,30 @@ class DesktopSessionPresenter:
             "revision": self._session_store().session_revision(session.key),
         }
 
+    def serialize_stored_summary(self, session_key: str) -> dict[str, Any]:
+        """Read authoritative metadata without loading or creating a cached session."""
+        store = self._session_store()
+        meta = store.get_session_meta(session_key)
+        summary = self.serialize_summary(Session(key=session_key))
+        if meta is not None:
+            summary.update(
+                {
+                    key: meta[key]
+                    for key in (
+                        "created_at",
+                        "updated_at",
+                        "last_consolidated",
+                        "metadata",
+                    )
+                }
+            )
+        return summary
+
     def serialize_snapshot(self, session: Session) -> dict[str, Any]:
         """Read summary and latest page under one database snapshot."""
         store = self._session_store()
         with store.transaction():
-            meta = store.get_session_meta(session.key)
-            summary = self.serialize_summary(session)
-            if meta is not None:
-                summary.update(
-                    {
-                        key: meta[key]
-                        for key in (
-                            "created_at",
-                            "updated_at",
-                            "last_consolidated",
-                            "metadata",
-                        )
-                    }
-                )
+            summary = self.serialize_stored_summary(session.key)
             page = self.serialize_page(session)
             return {"session": summary, "page": page, "revision": summary["revision"]}
 
