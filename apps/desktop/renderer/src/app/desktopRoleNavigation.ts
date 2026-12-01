@@ -12,7 +12,8 @@ type Args = Pick<DesktopSessionStateArgs, "activeRoleIdRef" | "activeSessionRef"
   & Pick<ReturnType<typeof createDesktopSessionCache>, "readCachedRoleSession" | "cacheRoleSession">
   & ReturnType<typeof createDesktopRoleList>
   & Pick<ReturnType<typeof useDesktopSessionPagination>, "invalidateSessionPagination">
-  & { latestCallbacks: React.MutableRefObject<Pick<DesktopSessionStateArgs, "applyRoleSnapshot" | "buildNavigationEntry" | "pushNavigationEntry" | "replaceNavigationEntry">> };
+  & { latestCallbacks: React.MutableRefObject<Pick<DesktopSessionStateArgs, "applyRoleSnapshot" | "buildNavigationEntry" | "pushNavigationEntry" | "replaceNavigationEntry">>;
+    fetchSession?: (roleId: string) => ReturnType<typeof fetchRoleSession> | Promise<{ error: string | null; session: import("@yinfengwindy/shiori-sdk").SessionPayload | null }> };
 /** Opens role sessions with optimistic navigation and stale-request protection. */
 export function createDesktopRoleNavigation({
   activeRoleIdRef,
@@ -32,7 +33,8 @@ export function createDesktopRoleNavigation({
   readCachedRoleSession,
   commitActiveSession,
   cacheRoleSession,
-  loadRolesFromBridge
+  loadRolesFromBridge,
+  fetchSession = fetchRoleSession,
 }: Args) {
   async function openRole(
     roleId: string,
@@ -67,7 +69,7 @@ export function createDesktopRoleNavigation({
     if (!preserveCurrentSession && immediateSession !== activeSessionRef.current) {
       commitActiveSession(immediateSession);
     }
-    const { error: sessionError, session } = await fetchRoleSession(roleId);
+    const { error: sessionError, session } = await fetchSession(roleId);
     if (openRoleRequestIdRef.current !== requestId) {
       return false;
     }
@@ -104,7 +106,7 @@ export function createDesktopRoleNavigation({
     cacheRoleSession(roleId, session);
     invalidateSessionPagination(session.key);
     setActiveRoleId(roleId);
-    commitActiveSession(session);
+    commitActiveSession(session, { replace: true });
     const resolvedRole = roleOverride
       ?? latestRoles?.find((item) => item.id === roleId)
       ?? rolesRef.current.find((item) => item.id === roleId)
@@ -132,5 +134,7 @@ export function createDesktopRoleNavigation({
     }
   }
 
-  return { openRole, refreshSession };
+  return { openRole, refreshSession,
+    invalidatePendingNavigation: () => { openRoleRequestIdRef.current++; },
+  };
 }

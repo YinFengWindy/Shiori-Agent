@@ -6,8 +6,8 @@ const drafts = new Map<string, { snapshot: ChatSendRequest; editRevision: number
 const listeners = new Set<() => void>();
 
 /** Desktop chats have one authoritative session per role, including while that session is loading. */
-export function getChatDraftKey(activeRoleId: string): string | null {
-  return activeRoleId ? `role:${activeRoleId}` : null;
+export function getChatDraftKey(activeRoleId: string, scope?: string): string | null {
+  return activeRoleId ? `${scope ? JSON.stringify(scope) + ":" : ""}role:${activeRoleId}` : null;
 }
 
 /** Reads an in-memory draft; unchanged and absent drafts have stable snapshot identities. */
@@ -67,4 +67,11 @@ export async function submitChatDraft(
       } : request, editRevision);
     }
   }
+}
+
+/** Drop private drafts when their authentication scope is no longer authorized. */
+export function clearChatDraftScope(scope: string): void {
+  const prefix = JSON.stringify(scope) + ":";
+  for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key);
+  for (const listener of listeners) listener();
 }

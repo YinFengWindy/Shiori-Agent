@@ -1,11 +1,13 @@
 import { mascotFeedback } from "../shared/mascot/mascotFeedback";
+import { toFileUrl } from "../shared/format";
 import type { ClientHost } from "../../../../client/src/platform/ClientHost";
-/** Existing trusted desktop primitives supplied only to the local renderer. */
+
+/** Trusted local primitives; the shared chat never reads the desktop global itself. */
 export const desktopClientHost: ClientHost = {
-    assetUrl: (reference) => window.miraDesktop.localAssetUrl(reference),
-    mediaInfo: () => undefined,
-    pickImages: () => window.miraDesktop.pickChatAttachments({ multiple: true }),
-    importImages: (files) => window.miraDesktop.importChatImages(files),
-    openExternal: (url) => window.miraDesktop.openExternal(url),
-    reportError: (message) => mascotFeedback.error(message),
+  assetUrl: toFileUrl,
+  mediaInfo: () => undefined,
+  pickImages: () => window.miraDesktop.pickChatAttachments({ multiple: true }),
+  importImages: files => window.miraDesktop.importChatImages(files),
+  openExternal: url => window.miraDesktop.openExternal(url),
+  reportError: message => mascotFeedback.error(message),
 };

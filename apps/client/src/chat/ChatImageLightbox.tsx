@@ -1,5 +1,8 @@
+import { CaretLeft, CaretRight, Plus, Minus, ArrowsOut, FolderPlus } from "@phosphor-icons/react";
+import { useChatImageGestures } from "./useChatImageGestures";
+import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import React from "react";
-import { useClientHost } from "../platform/ClientHost";
+import { useChatMediaSource } from "./useChatMediaSource";
 import { useEffect, useRef, useState } from "react";
 import {
   clampChatImageOffset,
@@ -18,7 +21,7 @@ type ChatImageLightboxProps = {
   imagePath: string;
   addingToAssetLibrary: boolean;
   open: boolean;
-  onAddToAssetLibrary: () => void;
+  onAddToAssetLibrary?: () => void;
   onClose: () => void;
   onGoToNext: () => void;
   onGoToPrevious: () => void;
@@ -41,22 +44,18 @@ export function ChatImageLightbox({
   onGoToPrevious,
   onLocateMessage,
 }: ChatImageLightboxProps) {
-  const {assetUrl:toFileUrl} = useClientHost();
+  const source = useChatMediaSource(imagePath);
   const [zoom, setZoom] = useState(1);
-  const [dragging, setDragging] = useState(false);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [imageNaturalSize, setImageNaturalSize] = useState<ChatImageLightboxSize>({ width: 0, height: 0 });
   const [stageSize, setStageSize] = useState<ChatImageLightboxSize>({ width: 0, height: 0 });
-  const dragStateRef = useRef<{
-    originX: number;
-    originY: number;
-    startX: number;
-    startY: number;
-  } | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const navigationButtonClass =
     "pointer-events-auto grid h-10 w-10 place-items-center rounded-full border border-transparent bg-transparent text-ink-secondary transition hover:border-black hover:bg-white/92 hover:text-ink focus:outline-none disabled:cursor-default disabled:opacity-40";
   const fittedImageSize = fitChatImageToStage(stageSize, imageNaturalSize);
+  const gestures = useChatImageGestures({ zoom, offset, stageSize, imageSize: fittedImageSize, setZoom, setOffset, previous: canGoToPrevious ? onGoToPrevious : undefined, next: canGoToNext ? onGoToNext : undefined });
 
   useEffect(() => {
     if (!open) return;
@@ -91,8 +90,9 @@ export function ChatImageLightbox({
     if (!open) return;
     setZoom(1);
     setOffset({ x: 0, y: 0 });
-    dragStateRef.current = null;
-    setDragging(false);
+    gestures.reset();
+    // Reset belongs to the selected image, not transient pointer updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imagePath, open]);
 
   useEffect(() => {
@@ -129,6 +129,21 @@ export function ChatImageLightbox({
     });
   }, [fittedImageSize, stageSize, zoom]);
 
+  useEffect(() => {
+    if (!open) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled),a[href],[tabindex='0']") ?? []);
+      const first = controls[0], last = controls.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    window.addEventListener("keydown", trap);
+    return () => { window.removeEventListener("keydown", trap); previousFocus?.focus({ preventScroll: true }); };
+  }, [open]);
+
   if (!open || !imagePath) {
     return null;
   }
@@ -136,40 +151,6 @@ export function ChatImageLightbox({
   function handleWheel(event: React.WheelEvent<HTMLDivElement>): void {
     event.preventDefault();
     setZoom((currentZoom) => clampChatImageZoom(getNextChatImageZoom(currentZoom, event.deltaY)));
-  }
-
-  function handlePointerDown(event: React.PointerEvent<HTMLDivElement>): void {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragStateRef.current = {
-      originX: offset.x,
-      originY: offset.y,
-      startX: event.clientX,
-      startY: event.clientY,
-    };
-    setDragging(true);
-  }
-
-  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>): void {
-    const dragState = dragStateRef.current;
-    if (!dragState) return;
-
-    const unclampedOffset = {
-      x: dragState.originX + event.clientX - dragState.startX,
-      y: dragState.originY + event.clientY - dragState.startY,
-    };
-    const nextOffset = clampChatImageOffset(unclampedOffset, stageSize, fittedImageSize, clampChatImageZoom(zoom));
-    setOffset((currentOffset) => (
-      currentOffset.x === nextOffset.x && currentOffset.y === nextOffset.y
-        ? currentOffset
-        : nextOffset
-    ));
-  }
-
-  function stopDragging(): void {
-    dragStateRef.current = null;
-    setDragging(false);
   }
 
   return (
@@ -181,12 +162,14 @@ export function ChatImageLightbox({
         onClick={onClose}
       />
       <section
+        ref={dialogRef}
         className="motion-dialog-enter relative z-[1] grid h-full max-h-[min(92vh,980px)] w-full max-w-[min(92vw,1400px)] min-h-0 min-w-0 place-items-center overflow-hidden rounded-xl bg-surface-soft p-5 shadow-pop"
         role="dialog"
         aria-modal="true"
         aria-label="聊天图片放大预览"
       >
         <button
+          ref={closeRef}
           className="absolute right-4 top-4 z-[3] grid h-10 w-10 place-items-center rounded-full border border-line-soft bg-white/94 text-ink shadow-soft transition hover:border-black hover:bg-white"
           type="button"
           aria-label="关闭聊天图片弹层"
@@ -207,26 +190,28 @@ export function ChatImageLightbox({
               onClick={onGoToPrevious}
               disabled={!canGoToPrevious}
             >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m15 18-6-6 6-6" />
-              </svg>
+              <CaretLeft className="h-4 w-4" />
             </button>
           </div>
           <div
-            className={`grid h-full w-full min-h-0 min-w-0 place-items-center select-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
-            style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${clampChatImageZoom(zoom)})` }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={stopDragging}
-            onPointerCancel={stopDragging}
-            onLostPointerCapture={stopDragging}
+            className={`grid h-full w-full min-h-0 min-w-0 place-items-center select-none ${gestures.dragging ? "cursor-grabbing" : "cursor-grab"}`}
+            style={{ touchAction: "none", transform: `translate(${offset.x}px, ${offset.y}px) scale(${clampChatImageZoom(zoom)})` }}
+            onPointerDown={gestures.start}
+            onPointerMove={gestures.move}
+            onPointerUp={gestures.end}
+            onPointerCancel={gestures.end}
+            onLostPointerCapture={gestures.end}
           >
             <img
               className="block object-contain"
-              src={toFileUrl(imagePath)}
-              alt="enlarged chat preview"
+              key={source.attempt}
+              src={source.url}
+              onError={source.onError}
+              alt="聊天图片"
+              draggable={false}
               style={{ width: fittedImageSize.width || undefined, height: fittedImageSize.height || undefined }}
               onLoad={(event) => {
+                source.onLoad();
                 const nextSize = {
                   width: event.currentTarget.naturalWidth,
                   height: event.currentTarget.naturalHeight,
@@ -247,10 +232,14 @@ export function ChatImageLightbox({
               onClick={onGoToNext}
               disabled={!canGoToNext}
             >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m9 18 6-6-6-6" />
-              </svg>
+              <CaretRight className="h-4 w-4" />
             </button>
+          </div>
+          {source.failed ? <div className="absolute inset-0 z-[2] grid place-items-center bg-surface-soft"><button type="button" className={iconButtonClass} onClick={() => void source.retry()} aria-label="重新加载图片">重试</button></div> : null}
+          <div className="absolute left-4 top-4 z-[3] flex gap-2">
+            <button className={iconButtonClass} type="button" aria-label="缩小图片" disabled={zoom <= 1} onClick={() => setZoom(value => clampChatImageZoom(value - 0.5))}><Minus /></button>
+            <button className={iconButtonClass} type="button" aria-label="放大图片" disabled={zoom >= 4} onClick={() => setZoom(value => clampChatImageZoom(value + 0.5))}><Plus /></button>
+            <button className={iconButtonClass} type="button" aria-label="适应屏幕" onClick={() => { setZoom(1); setOffset({ x: 0, y: 0 }); }}><ArrowsOut /></button>
           </div>
           <div className="pointer-events-none absolute bottom-4 right-4 z-[2] flex items-center gap-3">
             {pluginActions}
@@ -263,7 +252,7 @@ export function ChatImageLightbox({
             >
               <LocateIcon className="h-5 w-5 fill-current" />
             </button>
-            <button
+            {onAddToAssetLibrary ? <button
               className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full border border-line-soft bg-white/94 text-ink shadow-soft transition hover:border-black hover:bg-white disabled:cursor-default disabled:opacity-40"
               type="button"
               aria-label="加入素材库"
@@ -273,12 +262,9 @@ export function ChatImageLightbox({
               {addingToAssetLibrary ? (
                 <span className="text-[11px] font-medium">...</span>
               ) : (
-                <svg viewBox="0 0 1024 1024" className="h-5 w-5 fill-current" aria-hidden="true">
-                  <path d="M881.29024 412.94848a28.16 28.16 0 0 0-28.16 28.16v111.06816c-53.1456-38.9888-118.13376-60.76416-185.78432-61.14816l-1.87392-0.00512c-105.81504 0-209.51552 50.47296-292.17792 142.2592-45.19936 50.18624-93.08672 76.47744-142.32576 78.13632-54.84544 1.95584-98.74432-27.41248-116.44416-41.42592V239.8208a15.83616 15.83616 0 0 1 15.8208-15.8208h509.35808a28.16 28.16 0 0 0 0-56.32H130.33984c-39.77728 0-72.1408 32.36352-72.1408 72.1408v598.12352c0 39.77728 32.36352 72.13568 72.1408 72.13568h706.9696c39.7824 0 72.14592-32.3584 72.14592-72.13568V441.10848a28.17024 28.17024 0 0 0-28.16512-28.16z m-43.98592 440.81152H130.33984a15.83616 15.83616 0 0 1-15.8208-15.81568v-100.49024c27.8016 15.50336 66.20672 30.36672 111.40096 30.36672 2.03264 0 4.08576-0.03072 6.14912-0.09216 65.41312-1.95584 127.01184-34.5088 183.07584-96.75776 71.84384-79.7696 160.68096-123.62752 250.3424-123.62752h1.55136c71.94624 0.40448 137.6 28.60032 186.10176 79.5392v211.06176a15.85664 15.85664 0 0 1-15.83616 15.81568z" />
-                  <path d="M193.4336 457.51808c0 64.0256 52.09088 116.11648 116.1216 116.11648 64.0256 0 116.11648-52.09088 116.11648-116.11648S373.5808 341.4016 309.5552 341.4016c-64.03072 0-116.1216 52.09088-116.1216 116.11648z m175.91808 0c0 32.9728-26.82368 59.79648-59.79648 59.79648s-59.8016-26.82368-59.8016-59.79648S276.5824 397.7216 309.5552 397.7216c32.9728 0 59.79648 26.82368 59.79648 59.79648zM962.39616 211.87584H869.2224V118.70208c0-18.46784-13.5168-33.44384-30.1824-33.44384s-30.1824 14.976-30.1824 33.44384v93.17376h-93.17376c-18.46784 0-33.44384 13.5168-33.44384 30.1824s14.976 30.1824 33.44384 30.1824h93.17376V365.4144c0 18.46784 13.5168 33.44384 30.1824 33.44384s30.1824-14.976 30.1824-33.44384V272.24064h93.17376c18.46784 0 33.44384-13.5168 33.44384-30.1824s-14.976-30.1824-33.44384-30.1824z" />
-                </svg>
+                <FolderPlus className="h-5 w-5" />
               )}
-            </button>
+            </button> : null}
           </div>
         </div>
       </section>

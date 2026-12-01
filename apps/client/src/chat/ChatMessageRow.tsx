@@ -1,3 +1,4 @@
+import { DotsThree } from "@phosphor-icons/react";
 import { useClientHost } from "../platform/ClientHost";
 import type { ChatRole } from "../shared/types";
 import React, { useCallback } from "react";
@@ -99,6 +100,17 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
     if (event.defaultPrevented || !isChatMessageContextMenuKey(event)) return;
     openContextMenu(event);
   }, [openContextMenu]);
+  const moreButton = (
+    <button
+      type="button"
+      className="message-more inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface-hover"
+      aria-label="消息操作"
+      aria-haspopup="menu"
+      onClick={openContextMenu}
+    >
+      <DotsThree className="h-5 w-5" />
+    </button>
+  );
   const retry = useCallback(() => onRetryMessage(renderKey), [onRetryMessage, renderKey]);
 
   if (isError) {
@@ -112,6 +124,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
         onContextMenu={openContextMenu}
         onKeyDown={openContextMenuFromKeyboard}
       >
+        {moreButton}
         <ChatErrorRow content={message.content} detail={String(message.metadata?.error_detail ?? "")} canRetry={availability.retry} onRetry={retry} />
       </article>
     );
@@ -155,11 +168,14 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
             onBeginAttachmentDrag={onBeginAttachmentDrag}
             onOpenImagePreview={onOpenImagePreview}
           />
+          <div className="flex items-center gap-1">
+          {moreButton}
           {message.timestamp ? (
             <div className={cx("message-time mt-1 flex items-center gap-2 text-ink-muted opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100", chatMinorTextClass)}>
               <span>{formatTimestamp(message.timestamp)}</span>
             </div>
           ) : null}
+          </div>
         </div>
       </div>
     </article>

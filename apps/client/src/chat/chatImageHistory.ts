@@ -31,6 +31,7 @@ export function collectChatImageHistory(session: SessionPayload | null): ChatIma
 /** Builds chat-image entries from either the loaded chat window or a media-only bridge projection. */
 export function collectChatImageHistoryFromMessages(
   messages: ReadonlyArray<ChatImageHistorySourceMessage>,
+  isImage: (reference: string) => boolean = isChatImageAsset,
 ): ChatImageHistoryEntry[] {
 
   const history: ChatImageHistoryEntry[] = [];
@@ -40,7 +41,7 @@ export function collectChatImageHistoryFromMessages(
     for (let mediaIndex = 0; mediaIndex < media.length; mediaIndex += 1) {
       const rawPath = media[mediaIndex];
       const path = typeof rawPath === "string" ? rawPath.trim() : "";
-      if (!path || !isChatImageAsset(path)) {
+      if (!path || !isImage(path)) {
         continue;
       }
       const messageId = String(message.id ?? `${message.role}-${messageIndex}`);

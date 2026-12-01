@@ -1,0 +1,86 @@
+import type { ChatSession } from "../shared/types";
+import { mergeSessionMessage, getSessionPaginationState } from "../app/sessionMessagePagination";
+import type { ChatState, ChatTransport, SessionSnapshot } from "./types";
+import { getChatMessageMatchStrength } from "../chat/chatMessageMatching";
+
+/** Owns role generations, authoritative refresh and history-page invalidation. */
+export function createChatSessionReads<S extends ChatSession>(transport: ChatTransport<S>, state: ChatState<S>) {
+  const generations = new Map<string, number>();
+  const snapshots = new Map<string, SessionSnapshot<S>>();
+  const loading = new Set<string>();
+  const refreshes = new Map<string, Promise<S | null>>();
+  const dirty = new Set<string>();
+  let epoch = "";
+  let lifetime = 0;
+  let afterSync: ((roleId: string) => Promise<void>) | undefined;
+  function invalidate(roleId: string) { generations.set(roleId, (generations.get(roleId) ?? 0) + 1); }
+  async function sync(roleId: string): Promise<S | null> {
+    if (refreshes.has(roleId)) { dirty.add(roleId); return refreshes.get(roleId)!; }
+    const life = lifetime;
+    const work = (async () => {
+      let session: S;
+      let checkedWatermark = false;
+      do {
+        dirty.delete(roleId);
+        invalidate(roleId);
+        const snapshot = await transport.sync(roleId);
+        if (life !== lifetime) return null;
+        const restarted = Boolean(epoch && epoch !== snapshot.epoch);
+        if (restarted) {
+          snapshots.clear();
+          generations.clear();
+          state.invalidateSessions?.();
+        }
+        epoch = snapshot.epoch;
+        snapshots.set(roleId, snapshot);
+        session = snapshot.session;
+        const current = restarted ? null : state.read(roleId);
+        const turnId = snapshot.activeTurn?.turnId;
+        // Persisted rows are replaced, so old pages cannot resurrect undone rows.
+        // Only an unfinished reply still owned by this running turn can survive.
+        const transient = turnId
+          ? current?.messages.filter(message => message.role === "assistant" && !message.id && message.seq == null
+            && message.streaming && message.metadata?.turn_id === turnId
+            && !session.messages.some(persisted => getChatMessageMatchStrength(message, persisted) > 0)) ?? [] : [];
+        if (transient.length) session = { ...session, messages: [...session.messages, ...transient] };
+        state.write(roleId, session);
+        state.turn(roleId, snapshot.activeTurn);
+        // Check an overlapping snapshot once. Registered durable events keep the
+        // role dirty; continuous token traffic must not cause a busy refresh loop.
+        if (!checkedWatermark && snapshot.watermark !== undefined && snapshot.observedWatermark !== snapshot.watermark) dirty.add(roleId);
+        checkedWatermark = true;
+      } while (dirty.has(roleId));
+      await afterSync?.(roleId);
+      return state.read(roleId) ?? session;
+    })().catch((error: unknown) => {
+      if (life === lifetime) state.report(error instanceof Error ? error.message : String(error));
+      return null;
+    }).finally(() => { if (refreshes.get(roleId) === work) refreshes.delete(roleId); });
+    refreshes.set(roleId, work);
+    return work;
+  }
+  async function loadOlder(roleId: string): Promise<boolean> {
+    const current = state.read(roleId), page = current?.pagination;
+    if (!current || !page?.has_more || page.next_before_seq == null || loading.has(roleId)) return false;
+    const life = lifetime, generation = generations.get(roleId) ?? 0;
+    loading.add(roleId);
+    try {
+      const result = await transport.page(roleId, page.next_before_seq, page.limit);
+      if (life !== lifetime || generation !== (generations.get(roleId) ?? 0)) return false;
+      if (snapshots.get(roleId)?.revision !== result.revision) { await sync(roleId); return false; }
+      const latest = state.read(roleId);
+      if (!latest || latest.key !== current.key) return false;
+      const messages = result.page.messages.reduce((rows, item) => mergeSessionMessage(rows, item), latest.messages);
+      state.write(roleId, { ...latest, messages, pagination: getSessionPaginationState(result.page) });
+      return true;
+    } catch (error) { state.report(error instanceof Error ? error.message : String(error)); return false; }
+    finally { loading.delete(roleId); }
+  }
+  return {
+    sync, loadOlder, invalidate,
+    snapshot: (roleId: string) => snapshots.get(roleId),
+    syncing: (roleId: string) => refreshes.has(roleId),
+    onSync: (callback: (roleId: string) => Promise<void>) => { afterSync = callback; },
+    reset: () => { lifetime++; snapshots.clear(); generations.clear(); loading.clear(); dirty.clear(); refreshes.clear(); epoch = ""; },
+  };
+}

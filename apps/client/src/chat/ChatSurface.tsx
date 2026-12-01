@@ -1,3 +1,4 @@
+import { useClientHost } from "../platform/ClientHost";
 import type { ChatRole, ChatSession } from "../shared/types";
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChatComposer } from "./ChatComposer";
@@ -90,7 +91,7 @@ export type ChatSurfaceProps = {
   onGoToPreviousChatImage: () => void;
   onOpenChatImageLightbox: () => void;
   onOpenChatImagePreview: (target: { historyKey: string }) => void;
-  onOpenRoleDetail: () => void;
+  onOpenRoleDetail?: () => void;
   onJumpToMessage: (messageKey: string) => void;
   onBeginAttachmentDrag: (path: string) => void;
   onCopyMessage: (content: string) => void;
@@ -153,7 +154,14 @@ export function ChatSurface({
   const highlightedMessageKeyRef = useLatestRef(highlightedMessageKey);
   const [chatLatestImageSidebarMounted, setChatLatestImageSidebarMounted] = useState(!chatLatestImageSidebarCollapsed);
   const messageContextMenu = useChatMessageContextMenu();
-  const draftKey = getChatDraftKey(activeRoleId);
+  const host = useClientHost();
+  const draftKey = getChatDraftKey(activeRoleId, host.draftScope);
+  const registerOverlay = host.registerOverlay;
+  const messageMenuOpen = Boolean(messageContextMenu.menu);
+  useEffect(() => {
+    if (!messageMenuOpen) return;
+    return registerOverlay?.(messageContextMenu.close);
+  }, [messageMenuOpen, registerOverlay, messageContextMenu.close]);
   const [conversationPaneHeight, setConversationPaneHeight] = useState(0);
   const hasStatusIllustration = Boolean(moodIllustrationUrl);
   const hasStatusContent = hasStatusIllustration || Boolean(roleSelfView);
@@ -308,7 +316,7 @@ export function ChatSurface({
     windowActive: windowFocused,
   });
   const showScrollToBottom = scrollState.isScrollable && !scrollState.isAtBottom;
-  const canOpenRoleDetail = Boolean(activeRole && activeRoleId);
+  const canOpenRoleDetail = Boolean(activeRole && activeRoleId && onOpenRoleDetail);
   const detailRole = canOpenRoleDetail ? activeRole : null;
   const showEmptyState = Boolean(activeRole && activeSession && !sessionMessages.length && !canLoadOlderMessages);
 
@@ -324,7 +332,7 @@ export function ChatSurface({
 
   const handleOpenRoleDetail = useCallback(() => {
     if (!canOpenRoleDetail) return;
-    onOpenRoleDetail();
+    onOpenRoleDetail?.();
   }, [canOpenRoleDetail, onOpenRoleDetail]);
 
   // The list's bottom spacer and the scroll-to-bottom button track the
@@ -365,11 +373,11 @@ export function ChatSurface({
 
   return (
     <section className="chat-surface relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)_auto] overflow-hidden bg-gradient-app bg-fixed">
-      <ChatPanelToggle
+      {renderSidebar ? <ChatPanelToggle
         open={panelOpen}
         badged={shouldBadgeChatPanelToggle(panelBadges, panelOpen)}
         onToggle={onToggleChatLatestImageSidebar}
-      />
+      /> : null}
       {contextMenuState ? (
         <ChatMessageContextMenu
           menu={contextMenuState}

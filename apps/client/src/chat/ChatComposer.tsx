@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Stop } from "@phosphor-icons/react";
+import { Stop, ArrowClockwise, X } from "@phosphor-icons/react";
 import { ChatComposerAttachments } from "./ChatComposerAttachments";
 import { ChatComposerReplyTarget } from "./ChatComposerReplyTarget";
 import { ChatEmojiPicker } from "./ChatEmojiPicker";
@@ -12,6 +12,7 @@ import { AutosizeTextarea, compactIconButtonClass, compactPressableClass, cx, er
 import { useClientHost } from "../platform/ClientHost";
 import { appendImportedChatAttachments, getChatDraftKey, submitChatDraft, updateChatDraft } from "./chatDraftStore";
 import { useChatDraft } from "./useChatDraft";
+import { prepareChatImages, removePreparingAttachment, retryPreparingAttachment, usePreparingAttachments } from "./chatAttachmentPreparation";
 
 /** Shared by send and stop so swapping between them keeps the same press feel. */
 const sendButtonClass = cx(
@@ -53,11 +54,12 @@ export const ChatComposer = React.memo(function ChatComposer({
   const composerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
-  const draftKey = getChatDraftKey(activeRoleId);
+  const host = useClientHost();
+  const draftKey = getChatDraftKey(activeRoleId, host.draftScope);
+  const preparing = usePreparingAttachments(draftKey);
   const { content: draft, attachments: pendingAttachments, replyTarget } = useChatDraft(draftKey);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
-  const host = useClientHost();
-  const canSubmit = canSubmitChatMessage(draft, pendingAttachments);
+  const canSubmit = preparing.length === 0 && canSubmitChatMessage(draft, pendingAttachments);
   const composerInputDisabled = !activeRoleId || !bridgeReady;
   const showStop = sending && (!canSubmit || cancelling);
   const limits = getChatComposerLimits(paneHeight);
@@ -123,11 +125,29 @@ export const ChatComposer = React.memo(function ChatComposer({
     event.preventDefault();
     const files = Array.from(event.dataTransfer.files);
     if (!files.length) return;
-    void addAttachments(() => host.importImages(files));
+    if (host.prepareImage) {
+      void prepareChatImages(draftKey, files, host).catch(error => host.reportError(errorMessage(error)));
+    } else {
+      void addAttachments(() => host.importImages(files));
+    }
+  }
+
+  async function selectAttachments(): Promise<void> {
+    if (composerInputDisabled) return;
+    if (!host.selectImages || !host.prepareImage) {
+      await addAttachments(() => host.pickImages());
+      return;
+    }
+    try {
+      await prepareChatImages(draftKey, await host.selectImages(), host);
+    } catch (error) {
+      host.reportError(errorMessage(error));
+    }
   }
 
   function removePendingAttachment(path: string): void {
     updateChatDraft(draftKey, (current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }));
+    void host.discardImages?.([path]).catch(error => host.reportError(errorMessage(error)));
   }
 
   async function submitMessage(): Promise<void> {
@@ -159,7 +179,7 @@ export const ChatComposer = React.memo(function ChatComposer({
   }
 
   function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter") return;
+    if (host.enterToSend === false || event.key !== "Enter") return;
     if (event.ctrlKey || event.shiftKey) return;
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     event.preventDefault();
@@ -190,6 +210,29 @@ export const ChatComposer = React.memo(function ChatComposer({
             maxHeight={limits.attachmentsMaxHeight}
             onRemove={removePendingAttachment}
           />
+          {preparing.length ? (
+            <ul className="grid gap-2" aria-label="待上传图片">
+              {preparing.map(item => (
+                <li key={item.id} className="flex items-center gap-2 rounded-md bg-surface-soft p-2">
+                  <img src={item.previewUrl} alt="" className="h-12 w-12 rounded-sm object-cover" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-caption">{item.name}</div>
+                    <div role="status" className="text-caption text-ink-muted">
+                      {item.status === "uploading" ? "正在上传…" : item.error}
+                    </div>
+                  </div>
+                  {item.status === "failed" ? (
+                    <button type="button" className={compactIconButtonClass} aria-label={`重试上传 ${item.name}`} onClick={() => retryPreparingAttachment(draftKey, item.id)}>
+                      <ArrowClockwise className="h-4 w-4" />
+                    </button>
+                  ) : null}
+                  <button type="button" className={compactIconButtonClass} aria-label={`移除 ${item.name}`} onClick={() => removePreparingAttachment(draftKey, item.id)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {/* Borderless by design (`ring-0` / `focus:shadow-none`): the card itself is the field. */}
           <AutosizeTextarea
             ref={textareaRef}
@@ -209,7 +252,7 @@ export const ChatComposer = React.memo(function ChatComposer({
               className="grid h-[30px] w-[30px] flex-none place-items-center rounded-full border-0 bg-transparent p-0 text-ink-secondary transition hover:bg-accent-softer hover:text-accent-text focus:outline-none disabled:cursor-default disabled:opacity-40"
               type="button"
               aria-label="添加附件"
-              onClick={() => void addAttachments(() => host.pickImages())}
+              onClick={() => void selectAttachments()}
               disabled={composerInputDisabled}
             >
               <PlusIcon className="h-[14px] w-[14px] fill-current" />

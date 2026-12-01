@@ -3,7 +3,7 @@ import { useClientHost } from "../platform/ClientHost";
 import { ChatMessageImage } from "./ChatMessageImage";
 import { getChatAttachmentName } from "./chatMessageActions";
 import { buildChatImageHistoryKey, isChatImageAsset } from "./chatImageHistory";
-import { normalizeSessionMediaPaths } from "./chatMedia";
+import { indexedSessionMedia } from "./chatMedia";
 import { DocumentIcon } from "../shared/icons";
 import { cx } from "@yinfengwindy/shiori-sdk";
 
@@ -38,7 +38,7 @@ export function ChatMessageAttachments({
   onOpenImagePreview,
 }: ChatMessageAttachmentsProps) {
   const {assetUrl:toFileUrl, mediaInfo} = useClientHost();
-  const paths = normalizeSessionMediaPaths(media);
+  const paths = indexedSessionMedia(media);
   if (!paths.length) return null;
 
   function handleAttachmentDragStart(event: React.DragEvent<HTMLElement>, path: string): void {
@@ -50,7 +50,7 @@ export function ChatMessageAttachments({
 
   return (
     <div className="mt-2 grid gap-2" data-message-media="separate">
-      {paths.map((item, mediaIndex) => (
+      {paths.map(({ reference: item, index: mediaIndex }) => (
         (mediaInfo(item)?.kind === "image" || isChatImageAsset(item)) ? (
           <button
             key={`${messageKey}:${mediaIndex}:${item}`}

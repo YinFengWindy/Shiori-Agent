@@ -13,7 +13,7 @@ import {
   PetalIcon,
 } from "@yinfengwindy/shiori-sdk";
 import { RoleAvatar } from "./RoleAvatar";
-import { type RoleChatPreview } from "./roleChatPreview";
+import { previewFromRoleLastMessage, type RoleChatPreview } from "./roleChatPreview";
 
 type RoleSidebarProps = {
   roles: RoleRecord[];
@@ -95,7 +95,7 @@ export function RoleSidebar({
       style={{ width }}
     >
       <div className="role-list scrollbar-stable grid min-h-0 content-start gap-1.5 overflow-x-hidden overflow-y-auto pr-0" data-testid="role-list">
-        {roles.length ? <RoleList roles={roles} activeRoleId={activeRoleId} activeRolePreview={activeRolePreview} unreadCounts={unreadCounts} bridgeReady={bridgeReady} now={now} onOpenRole={onOpenRole} renderAvatar={role=><RoleAvatar role={roles.find(item=>item.id===role.id)!}/>}/> : bridgeReady ? (
+        {roles.length ? <RoleList formatPreview={previewFromRoleLastMessage} roles={roles} activeRoleId={activeRoleId} activeRolePreview={activeRolePreview} unreadCounts={unreadCounts} bridgeReady={bridgeReady} now={now} onOpenRole={onOpenRole} renderAvatar={role=><RoleAvatar role={roles.find(item=>item.id===role.id)!}/>}/> : bridgeReady ? (
           <RoleSidebarEmptyState onCreateRole={onCreateRole} />
         ) : null}
       </div>

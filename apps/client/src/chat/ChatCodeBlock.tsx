@@ -1,6 +1,7 @@
 import React from "react";
 import { Check, Copy } from "@phosphor-icons/react";
 import { compactPressableClass, cx } from "@yinfengwindy/shiori-sdk";
+import { useClientHost } from "../platform/ClientHost";
 import { useCopyText } from "../shared/useCopyText";
 import { useHighlightedChatCode } from "./chatCodeHighlight";
 
@@ -13,7 +14,8 @@ type ChatCodeBlockProps = {
 /** Renders one fenced code block with a language header, a copy button and lazy syntax highlighting. */
 export const ChatCodeBlock = React.memo(function ChatCodeBlock({ code, language }: ChatCodeBlockProps) {
   const highlighted = useHighlightedChatCode(code, language);
-  const { copied, copy } = useCopyText();
+  const host = useClientHost();
+  const { copied, copy } = useCopyText(host.reportError);
 
   return (
     <div className="chat-code-block my-2 max-w-full overflow-hidden rounded-md border border-line-soft bg-surface-soft" data-testid="chat-code-block">

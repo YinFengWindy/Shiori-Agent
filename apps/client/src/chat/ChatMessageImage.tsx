@@ -1,6 +1,6 @@
 import React from "react";
 import { useState } from "react";
-import {useClientHost} from "../platform/ClientHost";
+import { useChatMediaSource } from "./useChatMediaSource";
 import { fitChatMessageImage, type ChatMessageImageSize } from "./chatMessageImageLayout";
 
 type ChatMessageImageProps = {
@@ -11,16 +11,21 @@ type ChatMessageImageProps = {
 
 /** Renders a chat attachment at a bounded size derived from its intrinsic dimensions. */
 export function ChatMessageImage({ imagePath, bounds }: ChatMessageImageProps) {
- const {assetUrl:toFileUrl}=useClientHost();
+  const source = useChatMediaSource(imagePath);
   const [displaySize, setDisplaySize] = useState<ChatMessageImageSize | null>(null);
+
+  if (source.failed) return <span className="inline-flex items-center gap-2 p-3 text-caption text-ink-muted" role="status">图片暂不可用</span>;
 
   return (
     <img
       className="block object-contain"
-      src={toFileUrl(imagePath)}
+      key={source.attempt}
+      src={source.url}
+      onError={source.onError}
       alt="message attachment"
       style={displaySize ? { width: displaySize.width, height: displaySize.height } : { width: 1, height: 1, visibility: "hidden" }}
       onLoad={(event) => {
+        source.onLoad();
         const nextSize = fitChatMessageImage({
           width: event.currentTarget.naturalWidth,
           height: event.currentTarget.naturalHeight,

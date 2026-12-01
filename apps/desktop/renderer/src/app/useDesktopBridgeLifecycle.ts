@@ -1,15 +1,6 @@
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { refreshPluginEnabledState } from "../plugins/pluginEnabledStateStore";
-import {
-  applyChatStreamDelta,
-  applyChatToolCompleted,
-  applyChatToolStarted,
-  failChatStream,
-  finalizeChatCancellation,
-  finishChatStream,
-} from "../chat/chatStreamingState";
-import { isChatTerminalEvent, useLatestRef, type RoleRecord, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
-import { parseChatTurnMetrics } from "../chat/chatTurnMetrics";
+import { useLatestRef, type RoleRecord, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
 import { getRoleIdFromSession, isProactiveAssistantMessage, type NavigationEntry } from "./appState";
 import { shouldProcessDesktopBridgeEventSynchronously } from "./desktopBridgeEventPriority";
 import { mergeSessionSummaryAndMessage } from "./sessionMessagePagination";
@@ -17,10 +8,9 @@ import { parseSessionMessageUpdatePayload } from "./desktopSessionProtocol";
 import type { AppMainView } from "../shared/types";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
 
-/** Streaming chat events that, like the terminal ones, belong to one renderer turn. */
-const turnScopedChatEventMethods = new Set(["chat.delta", "chat.tool.started", "chat.tool.completed"]);
-
 type UseDesktopBridgeLifecycleArgs = {
+  receiveChatEvent: (event: import("../../../../client/src/session/types").ChatEvent) => boolean;
+  resetSharedChat: () => void;
   activeRoleId: string;
   activeIllustration: string;
   setActiveRoleId: React.Dispatch<React.SetStateAction<string>>;
@@ -38,16 +28,8 @@ type UseDesktopBridgeLifecycleArgs = {
   mainViewRef: React.MutableRefObject<AppMainView>;
   rolesRef: React.MutableRefObject<RoleRecord[]>;
   chooseIllustration: (role: RoleRecord | null, session: SessionPayload | null, fallbackIllustration: string) => string;
-  cacheRoleSession: (roleId: string, session: SessionPayload) => void;
   clearAllSendingSessions: () => void;
-  clearSessionSending: (sessionKey: string) => void;
-  completeChatTurn: (sessionKey: string, turnId: string) => void;
-  isCurrentChatTurn: (sessionKey: string, turnId: string) => boolean;
-  isLatestChatTurn: (sessionKey: string, turnId: string) => boolean;
-  isChatTurnCancelling: (sessionKey: string, turnId: string) => boolean;
   commitActiveSession: (nextSession: SessionPayload | null) => void;
-  updateCommittedActiveSession: (updater: (current: SessionPayload | null) => SessionPayload | null) => void;
-  appendSessionErrorMessage: (sessionKey: string, message: string, detail?: string) => void;
   loadRolesFromBridge: () => Promise<RoleRecord[] | null>;
   openRole: (roleId: string, roleOverride?: RoleRecord | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
   buildNavigationEntry: (view: { kind: "chat" }, roleId?: string) => NavigationEntry;
@@ -59,6 +41,8 @@ const rolePreviewRefreshDelayMs = 1000;
 
 /** Owns bridge events, persisted desktop shell state, and first-load refresh flow. */
 export function useDesktopBridgeLifecycle({
+  receiveChatEvent,
+  resetSharedChat,
   activeRoleId,
   activeIllustration,
   setActiveRoleId,
@@ -75,16 +59,8 @@ export function useDesktopBridgeLifecycle({
   mainViewRef,
   rolesRef,
   chooseIllustration,
-  cacheRoleSession,
   clearAllSendingSessions,
-  clearSessionSending,
-  completeChatTurn,
-  isCurrentChatTurn,
-  isLatestChatTurn,
-  isChatTurnCancelling,
   commitActiveSession,
-  updateCommittedActiveSession,
-  appendSessionErrorMessage,
   loadRolesFromBridge,
   openRole,
   buildNavigationEntry,
@@ -92,21 +68,14 @@ export function useDesktopBridgeLifecycle({
 }: UseDesktopBridgeLifecycleArgs) {
   const [ready, setReady] = useState(false);
   const callbacksRef = useLatestRef({
-    appendSessionErrorMessage,
+    receiveChatEvent, resetSharedChat,
     buildNavigationEntry,
-    cacheRoleSession,
     chooseIllustration,
     clearAllSendingSessions,
-    clearSessionSending,
-    completeChatTurn,
-    isCurrentChatTurn,
-    isLatestChatTurn,
-    isChatTurnCancelling,
     commitActiveSession,
     loadRolesFromBridge,
     openRole,
     pushNavigationEntry,
-    updateCommittedActiveSession,
   });
 
   const reportPluginStateError = useCallback((error: unknown) => {
@@ -217,6 +186,7 @@ export function useDesktopBridgeLifecycle({
         }
 
         if (event.method === "bridge.exit") {
+          callbacks.resetSharedChat();
           callbacks.clearAllSendingSessions();
           setHealth("offline");
           setBridgeError(String(event.payload.message ?? "bridge exited"));
@@ -251,142 +221,26 @@ export function useDesktopBridgeLifecycle({
           return;
         }
 
-        if (event.method === "session.updated" || event.method === "chat.message") {
-          const update = parseSessionMessageUpdatePayload(event.payload);
-          if (!update) return;
-          const currentSession = activeSessionRef.current;
-          const currentView = mainViewRef.current;
-          const isActiveSession = currentSession?.key === update.session.key;
-          const updateTurnId = String(event.payload.turn_id ?? "");
-          const staleTurn = updateTurnId && !callbacks.isLatestChatTurn(update.session.key, updateTurnId);
-          const session = mergeSessionSummaryAndMessage(
-            isActiveSession ? currentSession : null,
-            staleTurn && isActiveSession ? currentSession : update.session,
-            update.message,
-            update.messages,
-          );
-          const roleId = getRoleIdFromSession(session);
-          const isVisibleChat = isActiveSession && currentView.kind === "chat";
-          if (!isActiveSession && roleId) scheduleRolePreviewRefresh();
-          if (isActiveSession) {
-            if (roleId) {
-              callbacks.cacheRoleSession(roleId, session);
+        if (callbacks.receiveChatEvent(event)) {
+          if (event.method === "session.updated" || event.method === "chat.message") {
+            scheduleRolePreviewRefresh();
+            const update = parseSessionMessageUpdatePayload(event.payload);
+            if (update) {
+              // Shell decorations do not own the authoritative shared chat rows.
+              const session = mergeSessionSummaryAndMessage(null, update.session, update.message, update.messages);
+              const roleId = getRoleIdFromSession(session);
+              const isActive = activeSessionRef.current?.key === session.key;
+              if (isActive) {
+                const role = rolesRef.current.find(item => item.id === activeRoleIdRef.current) ?? null;
+                setActiveIllustration(current => callbacks.chooseIllustration(role, session, current));
+              }
+              if (event.id === "proactive" && roleId && (update.message || update.messages?.length)
+                && isProactiveAssistantMessage(session) && !(isActive && mainViewRef.current.kind === "chat")) {
+                setUnreadCounts(current => ({ ...current, [roleId]: (current[roleId] ?? 0) + 1 }));
+              }
             }
-            callbacks.commitActiveSession(session);
-            const currentRole = rolesRef.current.find((item) => item.id === activeRoleIdRef.current) ?? null;
-            setActiveIllustration((current) => callbacks.chooseIllustration(currentRole, session, current));
-          }
-          // Channel updates refresh the summary but carry no desktop message; only a
-          // newly delivered desktop message may count as unread.
-          const carriesDesktopMessage = Boolean(update.message) || Boolean(update.messages?.length);
-          if (event.id === "proactive" && roleId && carriesDesktopMessage
-            && isProactiveAssistantMessage(session) && !isVisibleChat) {
-            setUnreadCounts((current) => ({
-              ...current,
-              [roleId]: (current[roleId] ?? 0) + 1,
-            }));
           }
           return;
-        }
-
-        const eventSessionKey = String(event.payload.session_key ?? "");
-        const eventTurnId = String(event.payload.turn_id ?? "");
-        if ((turnScopedChatEventMethods.has(event.method) || isChatTerminalEvent(event.method))
-          && !callbacks.isCurrentChatTurn(eventSessionKey, eventTurnId)) return;
-        if (event.method === "chat.delta") {
-          const currentSession = activeSessionRef.current;
-          if (!currentSession || eventSessionKey !== currentSession.key) return;
-          const delta = String(event.payload.content_delta ?? "");
-          const thinkingDelta = String(event.payload.thinking_delta ?? "");
-          if (!delta && !thinkingDelta) return;
-          callbacks.updateCommittedActiveSession((current) => {
-            if (!current) return current;
-            return applyChatStreamDelta(current, delta, thinkingDelta, eventTurnId);
-          });
-          return;
-        }
-
-        if (event.method === "chat.tool.started") {
-          const currentSession = activeSessionRef.current;
-          if (!currentSession || eventSessionKey !== currentSession.key) return;
-          const argumentsValue = event.payload.arguments;
-          if (!argumentsValue || typeof argumentsValue !== "object" || Array.isArray(argumentsValue)) return;
-          callbacks.updateCommittedActiveSession((current) => {
-            if (!current || current.key !== eventSessionKey) return current;
-            return applyChatToolStarted(current, {
-              turnId: eventTurnId,
-              iteration: Number(event.payload.iteration ?? 1),
-              callId: String(event.payload.call_id ?? ""),
-              toolName: String(event.payload.tool_name ?? ""),
-              arguments: argumentsValue as Record<string, unknown>,
-            });
-          });
-          return;
-        }
-
-        if (event.method === "chat.tool.completed") {
-          const currentSession = activeSessionRef.current;
-          if (!currentSession || eventSessionKey !== currentSession.key) return;
-          const argumentsValue = event.payload.arguments;
-          const finalArgumentsValue = event.payload.final_arguments;
-          if (!argumentsValue || typeof argumentsValue !== "object" || Array.isArray(argumentsValue)) return;
-          if (!finalArgumentsValue || typeof finalArgumentsValue !== "object" || Array.isArray(finalArgumentsValue)) return;
-          callbacks.updateCommittedActiveSession((current) => {
-            if (!current || current.key !== eventSessionKey) return current;
-            return applyChatToolCompleted(current, {
-              turnId: eventTurnId,
-              iteration: Number(event.payload.iteration ?? 1),
-              callId: String(event.payload.call_id ?? ""),
-              toolName: String(event.payload.tool_name ?? ""),
-              arguments: argumentsValue as Record<string, unknown>,
-              finalArguments: finalArgumentsValue as Record<string, unknown>,
-              status: String(event.payload.status ?? "error"),
-              resultPreview: String(event.payload.result_preview ?? ""),
-            });
-          });
-          return;
-        }
-
-        if (event.method === "chat.done") {
-          callbacks.updateCommittedActiveSession((current) => {
-            if (!current || current.key !== eventSessionKey) return current;
-            return finishChatStream(current, parseChatTurnMetrics({
-              total_tokens: event.payload.total_tokens,
-              thinking_duration_ms: event.payload.thinking_duration_ms,
-            }), eventTurnId);
-          });
-          callbacks.completeChatTurn(eventSessionKey, eventTurnId);
-          return;
-        }
-
-        if (event.method === "chat.cancelled") {
-          // A cancel this window requested is reconciled by its chat.cancel response,
-          // which also carries the persisted interrupted reply.
-          if (callbacks.isChatTurnCancelling(eventSessionKey, eventTurnId)) return;
-          // Cancelled elsewhere (another surface or a bridge shutdown): end the trace quietly.
-          callbacks.updateCommittedActiveSession((current) => current?.key === eventSessionKey
-            ? finalizeChatCancellation(current, "interrupted", eventTurnId)
-            : current);
-          callbacks.completeChatTurn(eventSessionKey, eventTurnId);
-          return;
-        }
-
-        if (event.method === "chat.error") {
-          const cancelling = callbacks.isChatTurnCancelling(eventSessionKey, eventTurnId);
-          const currentSession = activeSessionRef.current;
-          if (!cancelling && currentSession && eventSessionKey === currentSession.key) {
-            callbacks.updateCommittedActiveSession((current) => {
-              if (!current || current.key !== eventSessionKey) return current;
-              return failChatStream(current, eventTurnId);
-            });
-            // Shown inline as an error bubble in the conversation, not as a toast.
-            callbacks.appendSessionErrorMessage(
-              currentSession.key,
-              String(event.payload.message ?? "对话失败"),
-              String(event.payload.detail ?? ""),
-            );
-          }
-          callbacks.completeChatTurn(eventSessionKey, eventTurnId);
         }
       };
 
