@@ -34,7 +34,7 @@
 1. 创建命名 Tunnel，例如 `shiori-windows`。
 2. 在这台 Windows 电脑上安装官方 cloudflared，按控制台给出的命令运行 connector。需要随 Windows 启动时，按官方 Windows service 流程安装。管理 token 只留在这台电脑上，不写入仓库，也不发给手机。
 3. 给 Tunnel 添加 **Published application** route，Hostname 为选定子域名 `shiori.example.com`，Service URL 为 Shiori 显示的 `http://127.0.0.1:18765`。
-4. 若设置 HTTP Host Header，填完整的公共 hostname `shiori.example.com`，使后端收到的 Host 与保存的实例地址一致。保留 Cloudflare 转发的 HTTPS scheme；不要把用户 HTTP 请求伪装成可信本机启动。
+4. **HTTP Host Header 留空**，由 cloudflared 保留请求原有的公共 Host。手动覆盖会额外添加 `X-Forwarded-Host`，触发手机入口的严格代理检查；不要为此放宽后端校验。保留 Cloudflare 转发的 HTTPS scheme。
 5. 核对该子域名的 DNS 记录指向此 Tunnel，代理状态为 **Proxied**。该入口只用于这个实例，不配置到官网的 Vercel 项目。
 6. 如果账户存在覆盖所有子域名的缓存规则，为手机入口排除缓存；配对、会话、实时连接和媒体响应均为私有数据。
 
