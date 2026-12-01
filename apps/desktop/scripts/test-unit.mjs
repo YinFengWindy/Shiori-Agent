@@ -73,6 +73,7 @@ async function pluginTestRoots() {
 }
 
 const testRoots = [
+  resolve(repoRoot, "apps", "client", "src"),
   resolve(desktopRoot, "src"),
   resolve(desktopRoot, "renderer", "src"),
   // 跨模块集成回归；e2e 脚本用 *.e2e.ts 命名，不会被这里收集

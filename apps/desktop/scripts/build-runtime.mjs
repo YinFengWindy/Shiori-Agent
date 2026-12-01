@@ -35,6 +35,10 @@ const HOST_PACKAGE_ROOTS = [
 
 const releaseManifest = resolveReleaseManifest();
 const { backendRoot, repositoryRoot } = releaseManifest;
+const clientWeb = join(repositoryRoot, "apps", "client", "dist");
+if (!existsSync(join(clientWeb, "index.html"))) {
+  throw new Error("Shared client build missing; run pnpm --filter shiori-client build before packaging.");
+}
 const browserRuntime = await prepareBrowserRuntime({ repositoryRoot });
 const computerRuntime = await prepareComputerRuntime({ repositoryRoot });
 const runtimeRoot = releaseManifest.runtimeOutput;
@@ -90,7 +94,7 @@ if (untrackedPackageRoots.length > 0) {
 
 const args = createRuntimePyinstallerArgs({
   runtimeRoot, workRoot, backendRoot, stagingRoot, stagedPluginsDir,
-  browserRuntime, computerRuntime, repositoryRoot, pluginModules, hostModules, sdkModules,
+  browserRuntime, computerRuntime, clientWeb, repositoryRoot, pluginModules, hostModules, sdkModules,
 });
 
 const invocation = await preparePyinstallerInvocation(args, workRoot);

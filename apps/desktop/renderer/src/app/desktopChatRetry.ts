@@ -1,6 +1,6 @@
 import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { DesktopSessionStateArgs } from "./desktopSessionTypes";
-import type { useDesktopChatTurns } from "./useDesktopChatTurns";
+import type { createChatSession } from "../../../../client/src/session/createChatSession";
 import type { createDesktopSessionSnapshot } from "./desktopSessionSnapshot";
 import { findChatRetryTarget } from "../chat/chatFailedTurn";
 import { getChatMessageReactKey } from "../chat/chatMessageIdentity";
@@ -8,7 +8,7 @@ import type { ChatSendFailure } from "../chat/chatSendFailure";
 import type { createDesktopSessionMessages } from "./desktopSessionMessages";
 import { canSendSessionState } from "./desktopSendingSessions";
 type Args = Pick<DesktopSessionStateArgs, "activeRoleIdRef" | "activeSessionRef" | "sendingSessionsRef" | "reportSendFailure">
-  & Pick<ReturnType<typeof useDesktopChatTurns>, "latestTurnIdsRef" | "markSessionSending" | "isCurrentChatTurn" | "completeChatTurn">
+  & { chat: Pick<ReturnType<typeof createChatSession>, "beginTurn" | "isCurrent" | "complete"> }
   & Pick<ReturnType<typeof createDesktopSessionSnapshot>, "updateCommittedActiveSession">
   & Pick<ReturnType<typeof createDesktopSessionMessages>, "appendSessionErrorMessage">;
 /** Retries the persisted user turn without duplicating its message. */
@@ -17,10 +17,7 @@ export function createDesktopChatRetry({
   activeSessionRef,
   sendingSessionsRef,
   reportSendFailure,
-  latestTurnIdsRef,
-  markSessionSending,
-  isCurrentChatTurn,
-  completeChatTurn,
+  chat,
   updateCommittedActiveSession,
   appendSessionErrorMessage
 }: Args) {
@@ -33,14 +30,13 @@ export function createDesktopChatRetry({
     if (!target || !canSendSessionState(sendingSessionsRef.current, sessionKey)) return false;
     const errorRow = session.messages.find((message, index) => getChatMessageReactKey(message, index) === errorKey);
     const turnId = window.crypto.randomUUID();
-    latestTurnIdsRef.current[sessionKey] = turnId;
-    markSessionSending(sessionKey, roleId);
+    chat.beginTurn(roleId, turnId);
     updateCommittedActiveSession((current) => current?.key === sessionKey
       ? { ...current, messages: current.messages.filter((message, index) => getChatMessageReactKey(message, index) !== errorKey) }
       : current);
     const restoreFailedTurn = (failure: ChatSendFailure) => {
-      if (!isCurrentChatTurn(sessionKey, turnId)) return;
-      completeChatTurn(sessionKey, turnId);
+      if (!chat.isCurrent(roleId, turnId)) return;
+      chat.complete(roleId, turnId);
       if (errorRow) {
         appendSessionErrorMessage(sessionKey, errorRow.content, String(errorRow.metadata?.error_detail ?? ""));
       }

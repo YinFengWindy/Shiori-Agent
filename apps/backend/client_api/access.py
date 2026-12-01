@@ -11,6 +11,7 @@ import io
 import logging
 import secrets
 import uuid
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ class RemoteAccessController:
         self._pairing: tuple[str, datetime] | None = None
         self._check: tuple[str, datetime] | None = None
         self._connections: dict[str, tuple[str, asyncio.Event]] = {}
+        self._leases: dict[str, float] = {}
         try:
             self._state = self.store.load()
         except (OSError, ValueError, KeyError, TypeError):
@@ -122,10 +124,9 @@ class RemoteAccessController:
             ],
         }
 
-    @staticmethod
-    def device_view(device: dict) -> dict:
+    def device_view(self, device: dict) -> dict:
         """Return the device registration fields safe for its owner to inspect."""
-        return {
+        result = {
             key: device.get(key)
             for key in (
                 "id",
@@ -136,6 +137,13 @@ class RemoteAccessController:
                 "expires_at",
             )
         }
+        result["online"] = any(
+            owner == device["id"]
+            and not stopped.is_set()
+            and self._leases.get(connection_id, 0) > time.monotonic()
+            for connection_id, (owner, stopped) in self._connections.items()
+        )
+        return result
 
     @staticmethod
     def _device_current(device: dict) -> bool:
@@ -175,11 +183,18 @@ class RemoteAccessController:
         connection_id = uuid.uuid4().hex
         stopped = asyncio.Event()
         self._connections[connection_id] = (device_id, stopped)
+        self.touch(connection_id)
         return connection_id, stopped
+
+    def touch(self, connection_id: str) -> None:
+        """Refresh only this live socket's short lease after an authenticated frame."""
+        if connection_id in self._connections:
+            self._leases[connection_id] = time.monotonic() + 90
 
     def detach(self, connection_id: str) -> None:
         """Release one connection's lease without cancelling its accepted chat."""
         self._connections.pop(connection_id, None)
+        self._leases.pop(connection_id, None)
 
     def _stop_connections(self, device_id: str | None = None) -> None:
         for owner, stopped in self._connections.values():

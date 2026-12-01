@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -12,10 +15,13 @@ from shiori_sdk.bridge import BridgeError, BridgeResponse
 
 from .media import RemoteMedia
 from .projection import RemoteProjection, fields
+from .uploads import RemoteUploads
 
 _INPUTS = {
     "roles.list": frozenset(),
     "session.openByRole": frozenset({"role_id"}),
+    "session.sync": frozenset({"role_id"}),
+    "chat.operation": frozenset({"role_id", "operation_id"}),
     "session.messagesPage": frozenset({"role_id", "before_seq", "limit"}),
     "chat.send": frozenset(
         {
@@ -23,6 +29,7 @@ _INPUTS = {
             "content",
             "turn_id",
             "client_message_id",
+            "operation_id",
             "media",
             "reply_to_message_id",
             "reply_to_content",
@@ -82,6 +89,7 @@ class RemoteGateway:
     def __init__(self, bridge: DesktopBridgeServer, workspace: Path) -> None:
         self.bridge = bridge
         self.media = RemoteMedia(workspace)
+        self.uploads = RemoteUploads(workspace)
         self._projection = RemoteProjection(self.media)
 
     def _request(self, request: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
@@ -112,12 +120,21 @@ class RemoteGateway:
                         raise ValueError(f"{key} 无效")
                     result[key] = value
         elif method == "chat.send":
-            if "media" in payload and payload["media"] != []:
-                raise ValueError("手机媒体上传尚未开放")
-            result["content"] = _text(payload, "content", limit=32768, required=True)
+            media = payload.get("media", [])
+            if (
+                not isinstance(media, list)
+                or len(media) > 8
+                or any(not isinstance(item, str) or len(item) != 32 for item in media)
+            ):
+                raise ValueError("附件引用无效")
+            result["media"] = media
+            result["content"] = _text(payload, "content", limit=32768)
+            if not result["content"].strip() and not media:
+                raise ValueError("消息不能为空")
             for key, limit in (
                 ("turn_id", 128),
                 ("client_message_id", 128),
+                ("operation_id", 128),
                 ("reply_to_message_id", 128),
                 ("reply_to_content", 8192),
                 ("reply_to_sender", 256),
@@ -127,16 +144,71 @@ class RemoteGateway:
         elif method == "chat.cancel":
             result["session_key"] = f"role:{role_id}"
             result["turn_id"] = _text(payload, "turn_id", limit=128, required=True)
+        elif method == "chat.operation":
+            result["operation_id"] = _text(
+                payload, "operation_id", limit=128, required=True
+            )
         return request_id, method, result
 
     async def invoke(
-        self, request: dict[str, Any], *, authorize: Callable[[], None]
+        self,
+        request: dict[str, Any],
+        *,
+        authorize: Callable[[], None],
+        device_id: str = "",
     ) -> dict[str, Any]:
         """Execute only admitted business commands; recheck auth after queueing."""
         authorize()
         try:
             request_id, method, payload = self._request(request)
-        except ValueError as exc:
+            fingerprint = None
+            caller_scope = f"device:{device_id}" if device_id else "local"
+            if method == "chat.send" and payload.get("operation_id"):
+                fingerprint = hashlib.sha256(
+                    json.dumps(
+                        {
+                            key: payload.get(key)
+                            for key in (
+                                "role_id",
+                                "content",
+                                "media",
+                                "reply_to_message_id",
+                                "reply_to_content",
+                                "reply_to_sender",
+                            )
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode()
+                ).hexdigest()
+                previous = await self.bridge.invoke(
+                    {
+                        "id": f"remote:{uuid4().hex}",
+                        "method": "chat.operation",
+                        "payload": {
+                            "role_id": payload["role_id"],
+                            "operation_id": payload["operation_id"],
+                        },
+                    },
+                    caller_scope=caller_scope,
+                    operation_fingerprint=fingerprint,
+                    before_execute=authorize,
+                )
+                authorize()
+                if previous.error is not None or previous.payload.get("found"):
+                    return self._response(request_id, method, payload, previous)
+            upload_ids = payload.get("media", []) if method == "chat.send" else []
+            if upload_ids:
+                payload["media"] = [
+                    str(
+                        self.uploads.resolve(
+                            item, device_id=device_id, role_id=payload["role_id"]
+                        )
+                    )
+                    for item in upload_ids
+                ]
+        except (ValueError, FileNotFoundError) as exc:
             return BridgeResponse(
                 id=(
                     str(request.get("id", ""))[:128]
@@ -147,11 +219,57 @@ class RemoteGateway:
                 method="invalid_request",
                 error=BridgeError("invalid_request", str(exc)),
             ).to_dict()
-        response = await self.bridge.invoke(
-            {"id": f"remote:{uuid4().hex}", "method": method, "payload": payload},
-            before_execute=authorize,
-        )
+
+        def before_execute() -> None:
+            authorize()
+            for item in upload_ids:
+                self.uploads.resolve(
+                    item, device_id=device_id, role_id=payload["role_id"]
+                )
+
+        async def execute():
+            try:
+                response = await self.bridge.invoke(
+                    {
+                        "id": f"remote:{uuid4().hex}",
+                        "method": method,
+                        "payload": payload,
+                    },
+                    before_execute=before_execute,
+                    caller_scope=caller_scope,
+                    operation_fingerprint=fingerprint,
+                )
+                if response.error is None:
+                    for item in upload_ids:
+                        self.uploads.retain(
+                            item, device_id=device_id, role_id=payload["role_id"]
+                        )
+                return response
+            finally:
+                for item in upload_ids:
+                    self.uploads.release(item)
+
+        for item in upload_ids:
+            self.uploads.pin(item, device_id=device_id, role_id=payload["role_id"])
+        if upload_ids:
+            operation = asyncio.create_task(execute())
+            operation.add_done_callback(
+                lambda done: None if done.cancelled() else done.exception()
+            )
+            response = await asyncio.shield(operation)
+        else:
+            response = await execute()
         authorize()
+        return self._response(request_id, method, payload, response)
+
+    def _response(
+        self,
+        request_id: str,
+        method: str,
+        payload: dict[str, Any],
+        response: BridgeResponse,
+    ) -> dict[str, Any]:
+        """Apply the same safe projection to original results and durable receipts."""
         projected: dict[str, Any] = {}
         if response.error is None:
             if method == "roles.list":

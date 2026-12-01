@@ -214,9 +214,9 @@ Windows 插件的 UI/background/surface 和本机执行入口继续由 Windows �
 | 任务 | Issue | 依赖 | 当前状态 |
 | --- | --- | --- | --- |
 | A1 多客户端本地后端 | [#1050](https://github.com/YinFengWindy/Shiori-Agent/issues/1050) | 无 | 已合并 PR #1060；本机多连接、真实 Electron 和进程关闭验收通过 |
-| A2 外网配对连接 | [#1051](https://github.com/YinFengWindy/Shiori-Agent/issues/1051) | A1 | 本分支实施；正式 Cloudflare Tunnel 配置与真实移动网络验收待完成 |
-| A3 共享聊天与媒体 | [#1052](https://github.com/YinFengWindy/Shiori-Agent/issues/1052) | A2 | 未实施 |
-| A4 一致性与恢复 | [#1053](https://github.com/YinFengWindy/Shiori-Agent/issues/1053) | A2 | 可与 A3 并行；联合 UI 验收依赖 A3 |
+| A2 外网配对连接 | [#1051](https://github.com/YinFengWindy/Shiori-Agent/issues/1051) | A1 | 已合并 #1061，正式 Tunnel 与浏览器配对/WSS 已验证；真实手机联合验收待 A3/A4 |
+| A3 共享聊天与媒体 | [#1052](https://github.com/YinFengWindy/Shiori-Agent/issues/1052) | A2 基础已满足 | 已确认共享前端并开始实施；子项 #1062–#1064 |
+| A4 一致性与恢复 | [#1053](https://github.com/YinFengWindy/Shiori-Agent/issues/1053) | A2 基础已满足 | 与 A3 并行实施；子项 #1065–#1066，联合 UI 验收依赖 A3 |
 | B1 Android 壳 | [#1054](https://github.com/YinFengWindy/Shiori-Agent/issues/1054) | A3、A4 | 未实施 |
 | B2 通知与后台恢复 | [#1055](https://github.com/YinFengWindy/Shiori-Agent/issues/1055) | B1 | 未实施 |
 | B3 首个 Android 插件 | [#1056](https://github.com/YinFengWindy/Shiori-Agent/issues/1056) | B1 | 待选定具体能力，不阻塞 B2/C |
@@ -239,6 +239,8 @@ flowchart LR
 ```
 
 A3/A4 可并行，但必须联合验收后才进入 B1。B3 的具体插件选择独立，不阻塞服务器阶段。每票允许多个窄 PR；不能因为代码合并就宣称手机、安装包或服务器验收完成。
+
+2026-12-01 已确认 [共享前端方案](2026-12-01-shared-client-ui.md) 并授权 A3/A4 实施。#1051 保留真实手机待验项，但不再以关闭它作为 A3/A4 实现前置，避免手机入口与验收互相阻塞。页面体验以真人验收为主，不为覆盖率或组件数量新增测试；自动回归聚焦持久化、授权隔离、去重与恢复。
 
 全部阶段已建 Issue，第一批推进 A1–A4；B1/B2 保留明确依赖，B3 与 C 阶段在到达前细化。没有依赖闭环完成时，不提前把实验网络入口或新部署模式设成用户默认。
 

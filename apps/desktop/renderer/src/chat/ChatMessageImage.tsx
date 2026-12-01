@@ -1,34 +1,9 @@
-import { useState } from "react";
-import { toFileUrl } from "../shared/format";
-import { fitChatMessageImage, type ChatMessageImageSize } from "./chatMessageImageLayout";
+import React, { type ComponentProps } from "react";
+import { ChatMessageImage as SharedComponent } from "../../../../client/src/chat/ChatMessageImage";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { desktopClientHost } from "../client/desktopClientHost";
 
-type ChatMessageImageProps = {
-  imagePath: string;
-  /** Largest display size; the desktop chat's when absent. */
-  bounds?: ChatMessageImageSize;
-};
-
-/** Renders a chat attachment at a bounded size derived from its intrinsic dimensions. */
-export function ChatMessageImage({ imagePath, bounds }: ChatMessageImageProps) {
-  const [displaySize, setDisplaySize] = useState<ChatMessageImageSize | null>(null);
-
-  return (
-    <img
-      className="block object-contain"
-      src={toFileUrl(imagePath)}
-      alt="message attachment"
-      style={displaySize ? { width: displaySize.width, height: displaySize.height } : { width: 1, height: 1, visibility: "hidden" }}
-      onLoad={(event) => {
-        const nextSize = fitChatMessageImage({
-          width: event.currentTarget.naturalWidth,
-          height: event.currentTarget.naturalHeight,
-        }, bounds);
-        setDisplaySize((currentSize) => (
-          currentSize?.width === nextSize.width && currentSize.height === nextSize.height
-            ? currentSize
-            : nextSize
-        ));
-      }}
-    />
-  );
-}
+/** Standalone desktop consumers retain their trusted device adapter. */
+export const ChatMessageImage = React.memo(function ChatMessageImage(props: ComponentProps<typeof SharedComponent>) {
+  return <ClientHostProvider host={desktopClientHost}><SharedComponent {...props} /></ClientHostProvider>;
+});

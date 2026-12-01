@@ -42,6 +42,8 @@ export default [
     "apps/desktop/tests/plugin-ui/distribution*.ts",
     "tests/fixtures/external-plugin/src/**/*.ts",
     "tests/fixtures/external-plugin/src/**/*.tsx",
+    "apps/client/src/**/*.ts",
+    "apps/client/src/**/*.tsx",
     "apps/desktop/src/**/*.ts",
     "apps/desktop/src/**/*.tsx",
     "apps/desktop/renderer/src/**/*.ts",

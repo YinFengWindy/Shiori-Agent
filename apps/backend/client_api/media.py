@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import mimetypes
 from collections import OrderedDict
 from pathlib import Path
 
@@ -36,7 +37,13 @@ class RemoteMedia:
         self._workspace = workspace.resolve()
         self._roots = tuple(
             self._workspace / name
-            for name in ("roles/assets", "imports", "media", "plugin-data")
+            for name in (
+                "roles/assets",
+                "imports",
+                "media",
+                "plugin-data",
+                "sessions/media",
+            )
         )
         self._max_grants = max_grants
         self._grants: OrderedDict[str, tuple[Path, Path]] = OrderedDict()
@@ -92,3 +99,17 @@ class RemoteMedia:
             raise FileNotFoundError("媒体不可用")
         self._grants.move_to_end(asset_id)
         return canonical
+
+    def describe(self, value: object, *, name: str | None = None) -> dict | None:
+        """Expose explicit media type without requiring clients to inspect a URL suffix."""
+        url = self.grant(value)
+        if url is None:
+            return None
+        path = self.resolve(url.rsplit("/", 1)[1])
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return {
+            "url": url,
+            "mime_type": mime,
+            "name": name or path.name,
+            "kind": "image" if mime.startswith("image/") else "audio",
+        }

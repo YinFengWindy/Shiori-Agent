@@ -101,3 +101,5 @@ build/
 
 /packages/sdk/dist/
 .vercel
+# Shared browser output is built for development and packaged releases.
+apps/client/dist/

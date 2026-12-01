@@ -19,6 +19,7 @@ function session(roleId = "mira"): SessionPayload {
 }
 
 function response(method: string, payload: BridgeResponse["payload"] = {}, error: BridgeResponse["error"] = null): BridgeResponse {
+  if (payload.page) payload = { ...payload, revision: 1, epoch: "test-process", active_turn: null };
   return { id: "request", type: "response", method, payload, error };
 }
 
@@ -60,6 +61,7 @@ async function mountSession() {
   }
   const view = await mountTestComponent(null);
   const invoke: DesktopApi["invoke"] = (request) => {
+    if (request.method === "remote.status") return Promise.resolve(response(request.method, { instance_id: "test-instance" }));
     if (request.method === "roles.list") return Promise.resolve(response(request.method, { roles: [] }));
     const result = deferred<BridgeResponse>();
     requests.push({ request, result });
@@ -131,15 +133,16 @@ describe("useDesktopSessionState", () => {
     } finally { await view.cleanup(); }
   });
 
-  it("rolls back the source role cache when both send and recovery fail after switching roles", async () => {
+  it("rolls back the source role cache after a definitive send rejection while another role is open", async () => {
     const view = await mountSession();
     try {
       const before = view.args.activeSessionRef.current;
       const sending = view.send();
       view.switchRole("other");
-      await act(async () => view.requests[0]!.result.resolve(response("chat.send", {}, { code: "failed", message: "send failed" })));
-      assert.equal(view.requests[1]!.request.method, "session.openByRole");
-      view.requests[1]!.result.resolve(response("session.openByRole", {}, { code: "failed", message: "recovery failed" }));
+      await act(async () => view.requests[0]!.result.resolve(response("chat.send", {}, { code: "invalid_request", message: "send failed" })));
+      assert.equal(view.requests[1]!.request.method, "chat.operation");
+      await act(async () => view.requests[1]!.result.resolve(response("chat.operation", { found: false })));
+      assert.equal(view.requests.length, 2);
       assert.equal(await sending, false);
       assert.equal(view.args.roleSessionCacheRef.current.mira, before);
       assert.equal(view.args.activeSessionRef.current?.key, "role:other");
@@ -210,7 +213,11 @@ describe("useDesktopSessionState", () => {
         const nextOperation = view.send();
         const nextRequest = view.requests.at(-1)!;
         const nextTurnId = String(nextRequest.request.payload.turn_id);
-        oldRequest.result.resolve(response(staleRequest, {}, { code: "failed", message: "old failure" }));
+        await act(async () => oldRequest.result.resolve(response(staleRequest, {}, { code: "invalid_request", message: "old failure" })));
+        if (staleRequest === "chat.send") {
+          assert.equal(view.requests.at(-1)!.request.method, "chat.operation");
+          view.requests.at(-1)!.result.resolve(response("chat.operation", { found: false }));
+        }
         assert.equal(await oldOperation, false);
         assert.equal(view.controller.isCurrentChatTurn("role:mira", nextTurnId), true);
         assert.equal(view.args.sendingSessionsRef.current["role:mira"], "mira");
@@ -235,6 +242,7 @@ describe("useDesktopSessionState", () => {
       assert.equal(await oldOperation, true);
       assert.equal(view.args.activeSessionRef.current, before);
       assert.equal(view.controller.isCurrentChatTurn("role:mira", String(nextRequest.request.payload.turn_id)), true);
+      assert.deepEqual(view.feedback.entries, []);
       nextRequest.result.resolve(response("chat.send", { session: session(), message: { id: "u2", role: "user", content: "hello" } }));
       await nextOperation;
     } finally { await view.cleanup(); }
@@ -271,29 +279,27 @@ describe("useDesktopSessionState", () => {
     } finally { await view.cleanup(); }
   });
 
-  it("drops a failed-send recovery snapshot superseded by a bridge reset and a new turn", async () => {
+  it("drops a recovery snapshot superseded by a bridge reset and a new turn", async () => {
     const view = await mountSession();
     try {
-      const oldOperation = view.send();
-      await act(async () => view.requests[0]!.result.resolve(response("chat.send", {}, { code: "failed", message: "old failure" })));
-      const recovery = view.requests[1]!;
-      assert.equal(recovery.request.method, "session.openByRole");
+      const oldOperation = view.controller.openRole("mira", null, { recordHistory: false });
+      const recovery = view.requests[0]!;
+      assert.equal(recovery.request.method, "session.sync");
       view.controller.clearAllSendingSessions();
-      const nextOperation = view.send();
-      const nextRequest = view.requests[2]!;
+      let nextOperation!: Promise<boolean>;
+      await act(async () => { nextOperation = view.send(); });
+      const nextRequest = view.requests[1]!;
       const before = view.args.activeSessionRef.current;
-      recovery.result.resolve(response("session.openByRole", {
+      recovery.result.resolve(response("session.sync", {
         session: session(), page: { messages: [], limit: 50, has_more: false, oldest_seq: null, newest_seq: null, total_count: 0, before_seq: null, next_before_seq: null },
       }));
       assert.equal(await oldOperation, false);
       assert.equal(view.args.activeSessionRef.current, before);
       assert.equal(view.controller.isCurrentChatTurn("role:mira", String(nextRequest.request.payload.turn_id)), true);
-      assert.deepEqual(view.feedback.entries, []);
       nextRequest.result.resolve(response("chat.send", { session: session(), message: { id: "u2", role: "user", content: "hello" } }));
       await nextOperation;
     } finally { await view.cleanup(); }
   });
-
   it("discards an older role-open response after a newer navigation completes", async () => {
     const view = await mountSession();
     try {

@@ -42,7 +42,7 @@ class Gateway:
         self.release.set()
         self.media = SimpleNamespace(resolve=lambda asset_id: None)
 
-    async def invoke(self, request, *, authorize):
+    async def invoke(self, request, *, authorize, device_id):
         self.waiting.set()
         await self.release.wait()
         authorize()
@@ -359,13 +359,32 @@ async def test_private_events_are_dropped_and_disconnect_releases_subscriptions(
         assert not controller._connections
 
 
-async def test_pairing_page_uses_no_store_and_external_same_origin_script(tmp_path):
+async def test_public_build_is_required_and_only_public_files_are_served(
+    tmp_path, monkeypatch
+):
+    web_root = tmp_path / "web-build"
+    monkeypatch.setattr("client_api.web_assets.client_web_root", lambda: web_root)
     async with running(tmp_path) as (_, client, _, _):
+        assert (await client.get("/pair")).status_code == 503
+        web_root.mkdir()
+        (web_root / "index.html").write_text(
+            '<script src="/assets/client.js"></script>', encoding="utf-8"
+        )
+        (web_root / "assets").mkdir()
+        (web_root / "assets" / "client.js").write_text(
+            'document.title = "Shiori"', encoding="utf-8"
+        )
+        (web_root / "assets" / "client.js.map").write_text(
+            "private source", encoding="utf-8"
+        )
         response = await client.get("/pair")
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
-        assert "'unsafe-inline'" not in response.headers["content-security-policy"]
+        assert "script-src 'self';" in response.headers["content-security-policy"]
         assert response.headers["referrer-policy"] == "no-referrer"
+        assert (await client.get("/assets/client.js")).status_code == 200
+        assert (await client.get("/assets/client.js.map")).status_code == 404
+        assert (await client.get("/assets/%2e%2e/private.txt")).status_code == 404
         assert (
             await client.post(
                 "/api/pair",
@@ -391,6 +410,62 @@ async def test_failed_pair_persistence_never_issues_a_cookie(tmp_path, monkeypat
         assert "set-cookie" not in response.headers
         assert controller.status()["devices"] == []
         assert controller._pairing is None
+
+
+async def test_real_upload_requires_origin_and_owned_cookie_and_revocation_withdraws_media(
+    local_bridge, tmp_path
+):
+    from client_api.gateway import RemoteGateway
+    from tests.backend.client_api.test_gateway import create_role
+    from tests.backend.client_api.test_uploads import image_bytes
+
+    await create_role(local_bridge)
+    workspace = local_bridge.runtime.session_manager.workspace
+    gateway = RemoteGateway(local_bridge, workspace)
+    controller = RemoteAccessController(local_bridge, workspace, gateway=gateway)
+    await controller.handle(
+        "remote.configure",
+        {"enabled": True, "public_origin": ORIGIN, "port": unused_port()},
+    )
+    try:
+        async with httpx.AsyncClient(
+            base_url=controller.status()["local_url"], headers=HEADERS, trust_env=False
+        ) as client:
+            assert (
+                await client.post(
+                    "/api/uploads?role_id=mira",
+                    content=image_bytes(),
+                    headers={"Content-Type": "image/png"},
+                )
+            ).status_code == 401
+            token, paired, _ = await pair(controller, client)
+            headers = {"Cookie": f"{COOKIE_NAME}={token}", "Content-Type": "image/png"}
+            response = await client.post(
+                "/api/uploads?role_id=mira&name=photo.png",
+                content=image_bytes(),
+                headers=headers,
+            )
+            assert response.status_code == 201
+            uploaded = response.json()
+            assert uploaded["media"]["kind"] == "image"
+            assert (
+                await client.get(uploaded["media"]["url"], headers=headers)
+            ).content == image_bytes()
+            other, _, _ = await pair(controller, client)
+            assert (
+                await client.delete(
+                    f'/api/uploads/{uploaded["upload_id"]}',
+                    headers={"Cookie": f"{COOKIE_NAME}={other}"},
+                )
+            ).status_code == 400
+            await controller.handle(
+                "remote.devices.revoke", {"device_id": paired.json()["device"]["id"]}
+            )
+            assert (
+                await client.get(uploaded["media"]["url"], headers=headers)
+            ).status_code == 401
+    finally:
+        await controller.aclose()
 
 
 async def test_binary_frames_disconnect_only_the_remote_client(tmp_path):

@@ -1,0 +1,32 @@
+{
+  "name": "shiori-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "motion": "^12.42.2",
+    "@phosphor-icons/react": "^2.1.10",
+    "@yinfengwindy/shiori-sdk": "workspace:*",
+    "@base-ui/react": "1.8.0",
+    "highlight.js": "^11.12.0",
+    "react-markdown": "^10.1.0",
+    "remark-breaks": "^4.0.0",
+    "remark-cjk-friendly": "^2.3.1",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "vite": "^6.0.7",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.8.0",
+    "tailwindcss": "^3.4.19",
+    "autoprefixer": "^10.5.1",
+    "postcss": "^8.5.15",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3"
+  }
+}

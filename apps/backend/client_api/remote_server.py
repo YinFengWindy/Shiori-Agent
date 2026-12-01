@@ -16,12 +16,13 @@ from urllib.parse import urlsplit
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
-from client_api.pairing_page import PAGE, SCRIPT, STYLE
+from client_api.web_assets import ClientWebAssets
+from desktop_bridge.operation_context import PROCESS_EPOCH
 
 logger = logging.getLogger(__name__)
 MAX_MESSAGE_BYTES = 64 * 1024
@@ -29,7 +30,7 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 }
 
 
@@ -76,20 +77,28 @@ async def _json_body(request: Request) -> dict:
     return result
 
 
-def create_remote_app(controller) -> Starlette:
+def create_remote_app(controller, *, web_root=None) -> Starlette:
     """Build the public routes; none exposes the private bridge/control namespace."""
+    assets = ClientWebAssets(web_root)
 
     async def http(request: Request) -> Response:
         try:
-            _check_proxy(request, controller.origin, mutation=request.method == "POST")
+            _check_proxy(
+                request,
+                controller.origin,
+                mutation=request.method not in {"GET", "HEAD"},
+            )
             controller.require_enabled()
             path = request.url.path
-            if path in {"/", "/pair"}:
-                result = HTMLResponse(PAGE)
-            elif path == "/pair.js":
-                result = Response(SCRIPT, media_type="text/javascript")
-            elif path == "/pair.css":
-                result = Response(STYLE, media_type="text/css")
+            if path in {"/", "/pair"} or path.startswith("/assets/"):
+                try:
+                    file, media_type = assets.resolve(path)
+                    result = FileResponse(file, media_type=media_type)
+                except RuntimeError:
+                    result = JSONResponse(
+                        {"error": "手机页面尚未构建，请先构建共享客户端"},
+                        status_code=503,
+                    )
             elif path == "/api/pair":
                 body = await _json_body(request)
                 if set(body) != {"ticket", "name"}:
@@ -119,7 +128,39 @@ def create_remote_app(controller) -> Starlette:
                             "protocol": 1,
                         }
                     )
-                else:
+                elif path == "/api/uploads":
+                    role_id = request.query_params.get("role_id", "")
+                    if (
+                        not role_id
+                        or controller.bridge.role_store.get_role(role_id) is None
+                    ):
+                        raise ValueError("角色不存在")
+                    token = request.cookies.get(COOKIE_NAME)
+                    upload_id, asset, name = await controller.gateway.uploads.receive(
+                        request.stream(),
+                        device_id=device["id"],
+                        role_id=role_id,
+                        content_type=request.headers.get("content-type", "")
+                        .split(";")[0]
+                        .strip(),
+                        name=request.query_params.get("name", ""),
+                        authorize=lambda: controller.authenticate(token),
+                    )
+                    result = JSONResponse(
+                        {
+                            "upload_id": upload_id,
+                            "media": controller.gateway.media.describe(
+                                str(asset), name=name
+                            ),
+                        },
+                        status_code=201,
+                    )
+                elif path.startswith("/api/uploads/"):
+                    controller.gateway.uploads.discard(
+                        request.path_params["upload_id"], device_id=device["id"]
+                    )
+                    result = Response(status_code=204)
+                elif path.startswith("/api/media/"):
                     asset = controller.gateway.media.resolve(
                         request.path_params["asset_id"]
                     )
@@ -147,11 +188,13 @@ def create_remote_app(controller) -> Starlette:
                             return
 
                     result = StreamingResponse(read_asset(), media_type=media_type)
+                else:
+                    result = Response(status_code=404)
         except AccessDenied:
             result = JSONResponse(
                 {"error": "未授权，请在电脑端重新配对"}, status_code=401
             )
-        except (ValueError, KeyError, UnicodeError):
+        except (ValueError, KeyError, UnicodeError, TimeoutError):
             result = JSONResponse(
                 {"error": "请求参数无效或配对已过期"}, status_code=400
             )
@@ -184,6 +227,7 @@ def create_remote_app(controller) -> Starlette:
             raise
         outgoing: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
         pending: set[asyncio.Task] = set()
+        watermark = 0
 
         def enqueue(payload: dict) -> None:
             if stopped.is_set():
@@ -199,17 +243,37 @@ def create_remote_app(controller) -> Starlette:
                 stopped.set()
 
         async def publish(event: dict) -> None:
+            nonlocal watermark
             # Never await a network writer while the shared business publisher runs.
             if not stopped.is_set():
                 projected = controller.gateway.project_event(event)
                 if projected is not None:
-                    enqueue(projected)
+                    watermark += 1
+                    enqueue(
+                        {
+                            **projected,
+                            "watermark": watermark,
+                            "epoch": PROCESS_EPOCH,
+                            "connection_id": connection_id,
+                        }
+                    )
 
         async def invoke(request: dict) -> None:
             try:
+                before = watermark
                 response = await controller.gateway.invoke(
-                    request, authorize=lambda: controller.authenticate(token)
+                    request,
+                    authorize=lambda: controller.authenticate(token),
+                    device_id=device["id"],
                 )
+                if request.get("method") == "session.sync" and not response.get(
+                    "error"
+                ):
+                    response["payload"].update(
+                        watermark=before,
+                        observed_watermark=watermark,
+                        connection_id=connection_id,
+                    )
                 enqueue(response)
             except AccessDenied:
                 stopped.set()
@@ -240,11 +304,13 @@ def create_remote_app(controller) -> Starlette:
 
         async def read() -> None:
             while True:
-                message = await connection.receive()
+                async with asyncio.timeout(90):
+                    message = await connection.receive()
                 if message["type"] == "websocket.disconnect":
                     return
                 raw = message.get("text")
                 controller.authenticate(token)
+                controller.touch(connection_id)
                 if (
                     not isinstance(raw, str)
                     or len(raw.encode()) > MAX_MESSAGE_BYTES
@@ -256,6 +322,15 @@ def create_remote_app(controller) -> Starlette:
                     request = json.loads(raw)
                     if not isinstance(request, dict):
                         raise ValueError("request must be an object")
+                    if request == {"type": "ping"}:
+                        enqueue(
+                            {
+                                "type": "pong",
+                                "epoch": PROCESS_EPOCH,
+                                "watermark": watermark,
+                            }
+                        )
+                        continue
                 except (ValueError, UnicodeError):
                     enqueue(
                         {
@@ -288,6 +363,10 @@ def create_remote_app(controller) -> Starlette:
                 "protocol": 1,
                 "instance_id": controller.status()["instance_id"],
                 "device": controller.device_view(device),
+                "epoch": PROCESS_EPOCH,
+                "connection_id": connection_id,
+                "watermark": watermark,
+                "heartbeat_interval_ms": 25000,
             }
         )
         tasks = [
@@ -315,12 +394,13 @@ def create_remote_app(controller) -> Starlette:
         routes=[
             Route("/", http),
             Route("/pair", http),
-            Route("/pair.js", http),
-            Route("/pair.css", http),
+            Route("/assets/{asset:path}", http),
             Route("/api/pair", http, methods=["POST"]),
             Route("/api/session", http),
             Route("/api/check/{nonce}", http),
             Route("/api/media/{asset_id}", http),
+            Route("/api/uploads", http, methods=["POST"]),
+            Route("/api/uploads/{upload_id}", http, methods=["DELETE"]),
             WebSocketRoute("/api/ws", websocket),
         ]
     )

@@ -18,9 +18,9 @@ export function createDesktopSessionSnapshot({
   pendingUserMessagesRef,
   cacheRoleSession
 }: Args) {
-  function commitActiveSession(nextSession: SessionPayload | null): void {
+  function commitActiveSession(nextSession: SessionPayload | null, { replace = false } = {}): void {
     const incomingSession = nextSession
-      ? mergeOpenedSessionSnapshot(activeSessionRef.current, nextSession)
+      ? replace ? nextSession : mergeOpenedSessionSnapshot(activeSessionRef.current, nextSession)
       : null;
     const pendingUserMessage = incomingSession
       ? pendingUserMessagesRef.current[incomingSession.key] ?? null

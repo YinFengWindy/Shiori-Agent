@@ -1,6 +1,6 @@
 # 从手机连接 Windows 上的 Shiori
 
-本手册对应 [A2 / #1051](https://github.com/YinFengWindy/Shiori-Agent/issues/1051)。后端、角色数据和电脑工具继续运行在 Windows；手机使用同一实例。完整手机聊天页面与附件上传由 A3 交付，Android App 由 B1 交付。
+本手册对应 A2–A4（#1051–#1053）。后端、角色数据和电脑工具继续运行在 Windows；手机使用同一实例。Windows 与手机浏览器使用 `apps/client` 的共享聊天，Android App 壳由 B1 交付。
 
 连接路径：手机 HTTPS/WSS → 自有子域名 → 正式 Cloudflare Tunnel → Windows 上的 cloudflared → Shiori 手机入口。Windows 桌面端仍通过独立的本机可信连接使用后端。
 
@@ -46,7 +46,7 @@
 
 1. Windows 中生成配对二维码。
 2. Android 手机扫描并在同源配对页确认设备名称。链接中的一次性凭据放在 fragment 中，页面读取后立即清除，不放在查询字符串里。
-3. 配对成功后，浏览器保存 `Secure`、`HttpOnly`、`SameSite=Strict` 的 host-only Cookie；手机没有 Cloudflare 管理 token。
+3. 配对成功后进入角色列表，选择角色即可打开同一主聊天。浏览器保存 `Secure`、`HttpOnly`、`SameSite=Strict` 的 host-only Cookie；手机没有 Cloudflare 管理 token。
 4. 桌面可以查看和撤销已配对设备。配对链接 5 分钟后过期，生成新链接会替换旧链接；设备凭据有效期为 90 天，过期后重新配对。
 
 关闭手机连接会停止外部授权并断开手机连接，保留设备登记供再次启用。更换实例域名需要重新配对。撤销设备后，即使旧 WebSocket 尚未关闭或请求已排队，也不能继续获取数据或开始新操作；已被业务服务接纳的聊天仍按 A1 生命周期继续执行。
@@ -57,16 +57,28 @@
 
 | 路径 | 授权 | 用途 |
 | --- | --- | --- |
-| `/`、`/pair` | 无业务读取权限 | 配对与连接状态页 |
+| `/`、`/pair`、`/assets/*` | 静态资源不带业务数据 | 同一共享客户端页面及资源；业务读取仍需配对 |
 | `POST /api/pair` | 一次性配对凭据 + 精确 Origin | 登记设备并设置 Cookie |
 | `GET /api/session` | 设备 Cookie | 当前实例与设备身份 |
 | `WS /api/ws` | 设备 Cookie + 精确 Origin | 允许的角色、主聊天、分页与取消操作，以及经过投影的聊天事件 |
 | `GET /api/media/{id}` | 设备 Cookie + 已授权的不透明资源 ID | 读取角色/聊天明确引用的媒体 |
+| `POST /api/uploads?role_id=…&name=…` | 设备 Cookie + 精确 Origin | 上传真实图片，返回设备及角色绑定的附件引用 |
+| `DELETE /api/uploads/{id}` | 设备 Cookie + 精确 Origin | 移除当前设备尚未提交的暂存附件 |
 | `GET /api/check/{nonce}` | 本机临时创建的探测 challenge | 连接检查，无角色或历史数据 |
 
 HTTP origin 必须与配置匹配；代理头只说明传输方式，不代表用户身份。输入不接受设备、平台、renderer 或本地路径自报权限。公网角色与消息输出不包含模型配置、插件私有状态或任意 metadata，插件控制事件也不发送给手机。
 
-A2 不接受直接上传附件或任意本机文件路径，媒体读取使用服务端明确授予的资源 ID。A3 会在这个授权边界上增加上传和完整媒体体验。
+A3 图片上传每张最多 16 MB，单次发送最多 8 张；先完成上传再发送，失败项保留供重试或移除。暂存引用绑定设备和角色，手机不提供本机路径。消息持久化后由既有会话媒体存储保管图片，24 小时暂存清理不会删除历史图片。
+
+公开媒体同时提供 URL、MIME 和显示名，图片不依赖 URL 后缀识别。Web build 位于源码树 `apps/client/dist`，Windows runtime 打包到 `client-web`；源码开发先运行 `pnpm --filter shiori-client build`。缺失构建明确返回 503，不退回旧的配对专用页面。Windows 本地页面仍随安装包加载，不依赖 Tunnel。
+
+## 发送确认与恢复
+
+同一次发送使用稳定的 `operation_id`，接纳记录与用户消息一起提交。`chat.operation` 查询该设备的已有结果；响应丢失不能成为重新执行电脑工具的理由。相同 ID 携带不同内容会被拒绝，进程中断后的未完成接纳显示为中断，不自动重放。
+
+`session.sync` 返回原子会话快照、revision、进程 epoch 和正在进行的回合。WebSocket ready 提供连接标识及心跳间隔，客户端每 25 秒发送 ping；90 秒没有收到认证帧的连接会过期。设备已配对与实时连接在线是不同状态。
+
+事件水位代表当前连接的交付顺序，不是数据库快照的覆盖点。客户端先订阅，再同步；持久变化或终态事件使当前快照失效并触发合并后的重新读取。重连废弃旧页缓存，防止撤销消息或旧 CG 被重新合入。token 流不永久保存，客户端不能据此承诺恢复断线前未持久化的完整前缀。
 
 ## 验收与排查
 

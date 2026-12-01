@@ -26,6 +26,11 @@ export function useDesktopChatTurns({
     setSendingSessions((current) => clearSendingSessionState(current, sessionKey));
   }
 
+  function adoptChatTurn(sessionKey: string, roleId: string, turnId: string): void {
+    latestTurnIdsRef.current[sessionKey] = turnId;
+    markSessionSending(sessionKey, roleId);
+  }
+
   function markSessionCancelling(sessionKey: string, roleId: string): void {
     cancellingSessionsRef.current = { ...cancellingSessionsRef.current, [sessionKey]: roleId };
     setCancellingSessions((current) => current[sessionKey] === roleId ? current : { ...current, [sessionKey]: roleId });
@@ -72,5 +77,5 @@ export function useDesktopChatTurns({
     setCancellingSessions((current) => clearAllSendingSessionsState(current));
   }
 
-  return { pendingUserMessagesRef, latestTurnIdsRef, markSessionSending, clearSessionSending, markSessionCancelling, clearSessionCancelling, isLatestChatTurn, isCurrentChatTurn, isChatTurnCancelling, completeChatTurn, clearAllSendingSessions };
+  return { pendingUserMessagesRef, latestTurnIdsRef, markSessionSending, adoptChatTurn, clearSessionSending, markSessionCancelling, clearSessionCancelling, isLatestChatTurn, isCurrentChatTurn, isChatTurnCancelling, completeChatTurn, clearAllSendingSessions };
 }
