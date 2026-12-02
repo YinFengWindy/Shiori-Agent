@@ -1,3 +1,4 @@
+import type { RoleCreationController } from "../../../../client/src/roles/useRoleCreation";
 import { useState } from "react";
 import { useBridgeOfflineFeedbackFilter } from "../app/bridgeOfflineFeedback";
 import { AdvDialogueBox } from "../shared/adv/AdvDialogueBox";
@@ -19,14 +20,17 @@ import { useOnboardingScene } from "./useOnboardingScene";
  * reach it, and her dialogue box along the bottom. Clicking the scene, Enter
  * or Space advances her lines; the card itself never advances them.
  */
-export function OnboardingStage({ controller, paused }: {
+export function OnboardingStage({ roleCreation, controller, paused }: {
+  roleCreation: RoleCreationController;
   controller: ReturnType<typeof useOnboardingController>;
   /** Covered by the settings detour: typing and keys stop, state is kept. */
   paused: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const { progress, data, error } = controller;
-  const step = progress?.step;
+  // A refreshed role list may advance progress before prepared-file cleanup
+  // completes. Keep its real recovery form until the creation owner retires it.
+  const step = roleCreation.status === "created" ? "role" : progress?.step;
   const scene = selectOnboardingScene({ error, hasData: Boolean(data), step });
   const roles = data?.roles ?? [];
   const [selectedRoleId, setSelectedRoleId] = useState(() => window.localStorage.getItem("miraDesktop.activeRoleId") ?? "");
@@ -54,7 +58,7 @@ export function OnboardingStage({ controller, paused }: {
         </div>
         <div className="onboarding-card-slot flex min-h-0 items-center">
           {director.formVisible ? (
-            <OnboardingStepCard scene={scene} controller={controller} role={role} roles={roles} locked={locked}
+            <OnboardingStepCard roleCreation={roleCreation} scene={scene} controller={controller} role={role} roles={roles} locked={locked}
               onSelectRole={setSelectedRoleId} onBusyChange={setBusy} onReact={director.react} />
           ) : null}
         </div>

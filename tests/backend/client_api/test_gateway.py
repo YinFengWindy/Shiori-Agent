@@ -10,6 +10,7 @@ from client_api.caller import ClientCaller
 
 
 async def create_role(bridge, role_id="mira", **extra):
+    runtime_config = extra.pop("runtime_config", None)
     response = await bridge.invoke(
         {
             "id": "create",
@@ -23,6 +24,8 @@ async def create_role(bridge, role_id="mira", **extra):
         }
     )
     assert response.error is None
+    if runtime_config is not None:
+        bridge.role_store.update_role(role_id, runtime_config=runtime_config)
 
 
 async def call(gateway, method, payload=None, **kwargs):

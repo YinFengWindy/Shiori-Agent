@@ -1,3 +1,10 @@
+import { useRoleEditor } from "../../../client/src/roles/useRoleEditor";
+import { useRoleCreation } from "../../../client/src/roles/useRoleCreation";
+import { useRoleAssets } from "../../../client/src/roles/useRoleAssets";
+import { useRoleCardExport } from "../../../client/src/roles/useRoleCardExport";
+import { createDesktopRolePluginAdapter } from "./client/roles/desktopRolePluginAdapter";
+import { useDesktopRoleActions } from "./client/roles/useDesktopRoleActions";
+import { useRolePluginRefresh } from "./app/useRolePluginRefresh";
 import {ClientHostProvider} from "../../../client/src/platform/ClientHost";
 import {desktopClientHost, desktopResources} from "./client/desktopClientHost";
 import { ClientApplicationProvider } from "../../../client/src/application/ClientApplication";
@@ -13,7 +20,6 @@ import {
   chatLatestImageSidebarDefaultWidth,
   chatLatestImageSidebarMaxWidth,
   chatLatestImageSidebarMinWidth,
-  createEmptyRoleForm,
   sidebarAnimationDurationMs,
   sidebarCollapseThreshold,
   sidebarDefaultWidth,
@@ -30,8 +36,6 @@ import { useDesktopUiEffects } from "./app/useDesktopUiEffects";
 import { useChatImageState } from "./app/useChatImageState";
 import { useChatInteractions } from "./app/useChatInteractions";
 import { useNavigationHistory } from "./app/useNavigationHistory";
-import { useRoleManagement } from "./app/useRoleManagement";
-import { useRoleCreationController } from "./app/useRoleCreationController";
 import { useRoleSearch } from "./app/roleSearch";
 import { navigateToRoleSearchResult } from "./app/roleSearchNavigation";
 import { buildDesktopViewModel } from "./app/desktopSelectors";
@@ -52,10 +56,8 @@ import { registerRendererGlobalDiagnostics } from "./diagnostics/rendererGlobalD
 import "./plugins/pluginUiModules";
 import { initializeRuntimePluginUi } from "./plugins/runtimePluginUiBootstrap";
 import { PluginTrustHost } from "./plugins/PluginTrustHost";
-import { createRoleFormFromRole } from "./roles/roleFormState";
 import { closeRoleDetailWithTransition, openRoleDetailWithTransition } from "./roles/roleViewTransition";
 import { type RoleWorkspaceSectionId } from "./roles/RoleWorkspaceSidebar";
-import { useRoleFormAdapters } from "./roles/useRoleFormAdapters";
 import { type SettingsSectionId } from "./settings/SettingsSidebar";
 import { useSettingsSubsectionMemory } from "./settings/useSettingsSubsectionMemory";
 import { useSettingsPageController } from "./settings/useSettingsPageController";
@@ -66,7 +68,6 @@ import { useLeftSidebarState } from "./shared/useLeftSidebarState";
 import { useRightSidebarState } from "./shared/useRightSidebarState";
 import type {
   AppMainView,
-  PendingRoleCardAction,
   RoleSearchResult,
   SessionImageHistoryMessage,
 } from "./shared/types";
@@ -90,15 +91,19 @@ function App(): React.ReactElement {
   const services = useMemo(() => ({ request, sessions: clientSession, resources: desktopResources }), [request, clientSession]);
   const clientSnapshot = useClientSessionSnapshot(clientSession);
   const { roles, unreadCounts } = clientSnapshot;
-  const setRoles = clientSession.setRoles;
   const activeSession = clientSnapshot.sessions[activeRoleId] ?? null;
   const sendingSessions = Object.fromEntries(Object.keys(clientSnapshot.turns).map(roleId => [`role:${roleId}`, roleId]));
   const cancellingSessions = Object.fromEntries(Object.entries(clientSnapshot.turns)
     .filter(([, turn]) => turn.cancelling).map(([roleId]) => [`role:${roleId}`, roleId]));
-  const [savingRole, setSavingRole] = useState(false);
-  const [savingRoleAssets, setSavingRoleAssets] = useState(false);
-  const [deletingRole, setDeletingRole] = useState(false);
-  const [pendingRoleCardAction, setPendingRoleCardAction] = useState<PendingRoleCardAction>(null);
+  const lifetime = `${clientSnapshot.scope}:${desktopResources.generation}`;
+  const plugins = useMemo(() => createDesktopRolePluginAdapter(services), [services]);
+  const roleEditor = useRoleEditor({ services, lifetime, plugins });
+  const roleCreation = useRoleCreation({ services, host: desktopClientHost, lifetime });
+  const roleAssets = useRoleAssets({ services, host: desktopClientHost, editor: roleEditor });
+  const roleCardExport = useRoleCardExport({ services, host: desktopClientHost, lifetime });
+  const roleForm = roleEditor.draft;
+  const updateRoleForm = roleEditor.updateForm;
+  const refreshDetailRoleForPlugins = useRolePluginRefresh({ editor: roleEditor, services, reportError: feedback.error });
   const [showSearchDialog, setShowSearchDialog] = useState(false);
   const [pendingDeleteRoleId, setPendingDeleteRoleId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -112,10 +117,6 @@ function App(): React.ReactElement {
     collapseThreshold: sidebarCollapseThreshold,
     animationDurationMs: sidebarAnimationDurationMs,
   });
-  const [activeIllustration, setActiveIllustration] = useState("");
-  const [selectedAvatarAsset, setSelectedAvatarAsset] = useState("");
-  const [selectedChatBackground, setSelectedChatBackground] = useState("");
-  const [roleForm, setRoleForm] = useState(createEmptyRoleForm);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("models");
   // The last active subtab per settings section id (issue #230 AC 4), lifted
   // here alongside `settingsSection` so it survives a section swap that
@@ -139,13 +140,11 @@ function App(): React.ReactElement {
   const [windowVisible, setWindowVisible] = useState(true);
   const conversationEndRef = useRef<HTMLDivElement | null>(null);
   const openRoleRequestIdRef = useRef(0);
-  const roleAssetSaveRequestIdRef = useRef(0);
   const activeRoleIdRef = useLatestRef(activeRoleId);
   const healthRef = useLatestRef(health);
   const activeSessionRef = useLatestRef(activeSession);
   const pendingMessageNavigationRef = useLatestRef(pendingMessageNavigation);
   const mainViewRef = useLatestRef<AppMainView>(mainView);
-  const roleFormRef = useLatestRef(roleForm);
   const imageHistorySessionKeyRef = useRef("");
   const activeSessionKeyForImages = activeSession?.key ?? "";
   const activeSessionUpdatedAtForImages = activeSession?.updated_at ?? "";
@@ -166,11 +165,6 @@ function App(): React.ReactElement {
         : mainView.kind === "role-detail"
         ? "role-detail"
         : "roles-list";
-  const { updateRoleForm, replaceRoleForm, editorLifetime } = useRoleFormAdapters({
-    roleFormRef,
-    setRoleForm,
-  });
-
   function queueMessageNavigation(roleId: string, messageKey: string): void {
     const nextMessageKey = messageKey.trim();
     if (!roleId || !nextMessageKey) {
@@ -219,15 +213,9 @@ function App(): React.ReactElement {
     });
   }, [activeRoleIdRef, pendingMessageNavigationRef, setHighlightedMessageKey, setPendingMessageNavigation]);
 
-  const { chooseIllustration, applyRoleSnapshot, rememberIllustration } = useRolePresentation({
+  const { applyRoleSnapshot } = useRolePresentation({
     activeRoleIdRef,
-    mainViewRef,
-    roleFormRef,
     setActiveRoleId,
-    setActiveIllustration,
-    setSelectedAvatarAsset,
-    setSelectedChatBackground,
-    updateRoleForm: replaceRoleForm,
   });
 
   const {
@@ -252,6 +240,7 @@ function App(): React.ReactElement {
     roles,
     setSettingsSection,
     revealSidebar: leftSidebar.reveal,
+    openRoleEditor: roleEditor.open,
     setMainView,
     applyRoleSnapshot,
   });
@@ -268,7 +257,6 @@ function App(): React.ReactElement {
   }
 
   const {
-    removeCachedRoleSession,
     loadRolesFromBridge,
     openRole,
     loadMessagesAround,
@@ -280,9 +268,6 @@ function App(): React.ReactElement {
     store: clientSession,
     setActiveRoleId,
     feedback,
-    setSelectedAvatarAsset,
-    setSelectedChatBackground,
-    setActiveIllustration,
     applyRoleSnapshot,
     buildNavigationEntry,
     pushNavigationEntry,
@@ -332,9 +317,7 @@ function App(): React.ReactElement {
     resetSharedChat,
     connectSharedChat,
     activeRoleId,
-    activeIllustration,
     setActiveRoleId,
-    setActiveIllustration,
     setHealth,
     setBridgeError,
     feedback,
@@ -342,9 +325,6 @@ function App(): React.ReactElement {
     setWindowMaximized,
     setWindowVisible,
     activeRoleIdRef,
-    activeSession,
-    roles,
-    chooseIllustration,
     loadRolesFromBridge,
     openRole,
     buildNavigationEntry,
@@ -364,9 +344,7 @@ function App(): React.ReactElement {
     detailRoleId,
     detailRole,
     bridgeReady,
-    roleFormDirty,
     previewAvatar,
-    previewIllustrations,
     currentMood,
     moodIllustrationUrl,
     moodUpdatedAt,
@@ -385,7 +363,6 @@ function App(): React.ReactElement {
     activeRoleId,
     mainView,
     roleForm,
-    activeIllustration,
     activeSession,
     imageHistoryMessages,
     selectedChatImageKey,
@@ -424,58 +401,23 @@ function App(): React.ReactElement {
     feedback,
   });
 
-  const roleCreation = useRoleCreationController({
-    activeRoleIdRef,
-    setPendingRoleCardAction,
-    feedback,
-    setRoles,
-    setActiveRoleId,
-    openRoleWorkspace,
-    buildNavigationEntry,
-    replaceNavigationEntry,
-    loadRolesFromBridge,
-    openRole,
-    applyRoleSnapshot,
+  const roleActions = useDesktopRoleActions({ services, editor: roleEditor, creation: roleCreation, lifetime,
+    openCreated: async role => {
+      openRoleWorkspace({ kind: "role-detail", roleId: role.id });
+      if (!await openRole(role.id, role, { recordHistory: false })) throw new Error("会话未就绪");
+    },
+    afterDelete: roleId => {
+      const current = mainViewRef.current, selected = activeRoleIdRef.current === roleId;
+      if (selected) { setActiveRoleId(""); activeRoleIdRef.current = ""; }
+      if (current.kind === "roles-list" || (current.kind === "chat" && selected)
+        || ((current.kind === "role-detail" || current.kind === "role-assets") && current.roleId === roleId)) {
+        openRoleWorkspace({ kind: "roles-list" }, { recordHistory: false });
+        replaceNavigationEntry(buildNavigationEntry({ kind: "roles-list" }));
+      }
+    },
   });
-
-  const {
-    saveRole,
-    saveRoleAssets,
-    confirmDeleteRole,
-    pickRoleAssets,
-    removeRoleAsset,
-    refreshDetailRoleForPlugins,
-    updateRoleAssetOrganization,
-  } = useRoleManagement({
-    activeRoleId,
-    detailRoleId,
-    detailRole,
-    activeIllustration,
-    selectedAvatarAsset,
-    selectedChatBackground,
-    roleFormRef,
-    setSavingRole,
-    setSavingRoleAssets,
-    setDeletingRole,
-    setPendingRoleCardAction,
-    feedback,
-    setRoles,
-    setActiveRoleId,
-    setSelectedAvatarAsset,
-    setSelectedChatBackground,
-    setActiveIllustration,
-    updateRoleForm,
-    openRoleWorkspace,
-    buildNavigationEntry,
-    replaceNavigationEntry,
-    loadRolesFromBridge,
-    openRole,
-    applyRoleSnapshot,
-    removeCachedRoleSession,
-    rememberIllustration,
-    roleAssetSaveRequestIdRef,
-  });
-
+  const pendingRoleCardAction = roleActions.deletingRoleId ? { roleId: roleActions.deletingRoleId, action: "delete" as const }
+    : roleCreation.creating ? { roleId: roleCreation.targetId, action: "create" as const } : null;
   const {
     openRoleDetail,
     openRoleAssets,
@@ -497,11 +439,9 @@ function App(): React.ReactElement {
   // Every navigation intent below that can leave the role editor goes through
   // `guardLeave`, so unsaved role edits are never dropped silently.
   const navigation = useClientNavigation({
-    lifetime: `${clientSnapshot.scope}:${desktopResources.generation}`,
-    editor: (mainView.kind === "role-detail" || mainView.kind === "role-assets") && detailRole ? {
-      key: `role:${detailRole.id}:edit`, lifetime: editorLifetime, label: detailRole.name, dirty: roleFormDirty,
-      discard: () => updateRoleForm(createRoleFormFromRole(detailRole)),
-    } : null,
+    lifetime,
+    editor: mainView.kind === "role-create" ? roleCreation.navigationEditor
+      : mainView.kind === "role-detail" || mainView.kind === "role-assets" ? roleEditor.navigationEditor : null,
   });
   function guardLeave(commit: () => void | Promise<void>, nextDraftKey: string | null = null): void {
     void navigation.request({ nextDraftKey, commit }).catch(error => feedback.error(String(error)));
@@ -510,7 +450,8 @@ function App(): React.ReactElement {
     const target = peekHistory(direction);
     const targetView = target?.view;
     const intent = target ? {
-      nextDraftKey: targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? `role:${targetView.roleId}:edit` : null,
+      nextDraftKey: targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? `role:${targetView.roleId}:edit`
+        : targetView?.kind === "role-create" ? roleCreation.navigationEditor.key : null,
       commit: () => navigateHistory(direction, openRole),
     } : null;
     const action = direction === "back" ? navigation.requestBack(intent) : intent ? navigation.request(intent) : Promise.resolve(false);
@@ -528,10 +469,6 @@ function App(): React.ReactElement {
     pendingMessageNavigation,
     setHighlightedMessageKey,
     highlightedMessageKey,
-    previewIllustrations,
-    activeIllustration,
-    persistedChatBackground: detailRole?.chat_background_abs ?? "",
-    setActiveIllustration,
   });
 
   // Navigating from the compact overlay drawer closes it, whatever the entry point was.
@@ -561,12 +498,6 @@ function App(): React.ReactElement {
     });
   }
 
-  async function resetRoleForm(): Promise<void> {
-    if (!detailRole) return;
-    replaceRoleForm(createRoleFormFromRole(detailRole));
-    feedback.success("已重置角色表单");
-  }
-
   const onboarding = useOnboardingController(openRole, bridgeLifecycle);
   const settingsController = useSettingsPageController({
     bridgeReady,
@@ -577,7 +508,7 @@ function App(): React.ReactElement {
   const startupSplash = useStartupSplash(health, mascotEnabled && !onboarding.visible);
   if (onboarding.visible) {
     return <ClientApplicationProvider services={services}><ClientNavigationProvider navigation={navigation}>
-      <OnboardingPage controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
+      <OnboardingPage roleCreation={roleCreation} controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
     </ClientNavigationProvider></ClientApplicationProvider>;
   }
 
@@ -611,6 +542,10 @@ function App(): React.ReactElement {
         onChangeSettingsSubsection={updateSettingsSubsection}
         onBackToChat={() => guardLeave(() => openChatView())}
         onOpenSettingsSection={(section) => guardLeave(() => openSettingsWorkspace(section))}
+        roleCardExport={roleCardExport}
+        roleError={roleEditor.error || roleAssets.error || roleCreation.error}
+        creationStatus={roleCreation.status}
+        onReconcileCreation={() => void roleActions.createRole(true)}
         roleWorkspaceViewActive={roleWorkspaceViewActive}
         roleWorkspaceSection={roleWorkspaceSection}
         onOpenRoleWorkspaceSection={(section) => guardLeave(() => {
@@ -619,7 +554,7 @@ function App(): React.ReactElement {
             return;
           }
           openRoleWorkspace({ kind: "roles-list" });
-        })}
+        }, section === "role-create" ? roleCreation.navigationEditor.key : null)}
         roles={roles}
         activeRoleId={activeRoleId}
         unreadCounts={unreadCounts}
@@ -669,39 +604,39 @@ function App(): React.ReactElement {
         onImportRoleCard={() => guardLeave(() => {
           openRoleWorkspace({ kind: "role-create" });
           void roleCreation.previewRoleCard();
-        })}
+        }, roleCreation.navigationEditor.key)}
         onRequestDeleteRole={setPendingDeleteRoleId}
-        creating={roleCreation.creating}
-        newRoleForm={roleCreation.newRoleForm}
-        onBackToRoleList={() => guardLeave(() => void closeRoleDetailWithTransition(detailRoleId, roleCreation.cancelCreateRole))}
-        onCreateNewRole={() => void roleCreation.createRole()}
-        onResetNewRoleForm={roleCreation.resetNewRoleForm}
-        onUpdateNewRoleForm={roleCreation.updateNewRoleForm}
-        roleCardImport={roleCreation.roleCardImport}
+        creating={roleCreation.creating || roleCreation.preparing || roleCreation.status !== "editing"}
+        newRoleForm={roleCreation.form}
+        onBackToRoleList={() => guardLeave(() => void closeRoleDetailWithTransition(detailRoleId, () => openRoleWorkspace({ kind: "roles-list" })))}
+        onCreateNewRole={() => void roleActions.createRole()}
+        onResetNewRoleForm={() => void roleCreation.reset().catch(error => feedback.error(String(error)))}
+        onPickNewRoleAvatar={() => void roleCreation.pickAvatar()}
+        onClearNewRoleAvatar={() => void roleCreation.clearAvatar().catch(error => feedback.error(String(error)))}
+        onUpdateNewRoleForm={roleCreation.updateForm}
+        roleCardImport={roleCreation.imported}
         onPreviewRoleCard={() => void roleCreation.previewRoleCard()}
-        onCancelRoleCardImport={() => void roleCreation.cancelRoleCardImport()}
+        onCancelRoleCardImport={() => void roleCreation.cancelRoleCardImport().catch(error => feedback.error(String(error)))}
         detailRoleId={detailRoleId}
         previewAvatar={previewAvatar}
         roleForm={roleForm}
-        roleFormDirty={roleFormDirty}
-        savingRole={savingRole}
+        roleFormDirty={roleEditor.dirty}
+        savingRole={roleEditor.saving}
         onOpenAssetsPage={() => guardLeave(() => openRoleAssets(detailRoleId), `role:${detailRoleId}:edit`)}
         onOpenPluginSettings={(pluginId) => guardLeave(() => openSettingsWorkspace("plugins", { subsectionId: pluginId ?? undefined }))}
         onRoleModelChanged={() => void loadRolesFromBridge()}
         onUpdateRoleForm={updateRoleForm}
-        onResetRoleForm={resetRoleForm}
-        onSaveRole={() => void saveRole()}
-        savingRoleAssets={savingRoleAssets}
-        selectedAvatarAsset={selectedAvatarAsset}
-        selectedChatBackground={selectedChatBackground}
+        onResetRoleForm={roleEditor.reset}
+        onSaveRole={() => void roleActions.saveRole()}
+        savingRoleAssets={roleAssets.saving}
+        selectedAvatarAsset={detailRole?.avatar ?? ""}
+        selectedChatBackground={detailRole?.chat_background ?? ""}
         onBackToRoleDetail={() => guardLeave(() => openRoleWorkspace({ kind: "role-detail", roleId: detailRoleId }), `role:${detailRoleId}:edit`)}
-        onPickRoleAssets={(categoryId) => void pickRoleAssets(categoryId)}
-        onUpdateRoleAssetOrganization={(categories, bindings, removedIllustrations) => updateRoleAssetOrganization(categories, bindings, removedIllustrations)}
-        onRemoveRoleAsset={(path) => void removeRoleAsset(path)}
+        onPickRoleAssets={(categoryId) => void roleAssets.pick(categoryId)}
+        onUpdateRoleAssetOrganization={(categories, bindings, removedIllustrations) => roleAssets.organize(categories, bindings, removedIllustrations)}
+        onRemoveRoleAsset={(path) => void roleAssets.remove(path)}
         onPluginRoleDataChanged={() => void refreshDetailRoleForPlugins()}
-        onSelectAvatarAsset={setSelectedAvatarAsset}
-        onSelectChatBackground={setSelectedChatBackground}
-        onSaveRoleAssets={(nextSelection) => void saveRoleAssets(nextSelection)}
+        onSaveRoleAssets={(nextSelection) => void roleAssets.select(nextSelection ?? {})}
         showSearchDialog={showSearchDialog}
         searchQuery={searchQuery}
         searchingSessions={searchingSessions}
@@ -713,12 +648,12 @@ function App(): React.ReactElement {
         onSelectSearchResult={(result) => guardLeave(() => selectSearchResult(result))}
         onUpdateSearchQuery={setSearchQuery}
         pendingDeleteRole={pendingDeleteRole}
-        deletingRole={deletingRole}
+        deletingRole={Boolean(roleActions.deletingRoleId)}
         onCloseDeleteDialog={() => {
-          if (deletingRole) return;
+          if (roleActions.deletingRoleId) return;
           setPendingDeleteRoleId("");
         }}
-        onConfirmDeleteRole={() => void confirmDeleteRole(pendingDeleteRoleId, () => setPendingDeleteRoleId(""))}
+        onConfirmDeleteRole={() => guardLeave(async () => { await roleActions.deleteRole(pendingDeleteRoleId); setPendingDeleteRoleId(""); })}
         canAddToAssetLibrary={Boolean(activeRoleId && resolvedChatImageRef)}
         canGoToNextLightboxImage={selectedChatImageIndex >= 0 && selectedChatImageIndex < chatImageHistory.length - 1}
         canGoToPreviousLightboxImage={selectedChatImageIndex > 0}

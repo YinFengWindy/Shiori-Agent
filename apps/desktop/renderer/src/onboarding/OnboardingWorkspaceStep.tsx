@@ -1,5 +1,6 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { ArrowRight, User } from "@phosphor-icons/react";
-import { Select, inputClass, type RoleRecord } from "@yinfengwindy/shiori-sdk";
+import { Select, inputClass } from "@yinfengwindy/shiori-sdk";
 import { OnboardingCard } from "./OnboardingCard";
 import { onboardingActionClass } from "./onboardingStyles";
 

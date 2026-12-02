@@ -1,4 +1,5 @@
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
+import type { RoleCreationController } from "../../../../client/src/roles/useRoleCreation";
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { OnboardingErrorCard } from "./OnboardingErrorCard";
 import { OnboardingModelStep } from "./OnboardingModelStep";
 import { OnboardingRoleStep } from "./OnboardingRoleStep";
@@ -7,7 +8,8 @@ import type { OnboardingReaction, OnboardingScene } from "./onboardingScript";
 import type { useOnboardingController } from "./useOnboardingController";
 
 /** Picks the floating card for the current scene: a step's form, or the error area. */
-export function OnboardingStepCard({ scene, controller, role, roles, locked, onSelectRole, onBusyChange, onReact }: {
+export function OnboardingStepCard({ roleCreation, scene, controller, role, roles, locked, onSelectRole, onBusyChange, onReact }: {
+  roleCreation: RoleCreationController;
   scene: OnboardingScene;
   controller: ReturnType<typeof useOnboardingController>;
   role: RoleRecord | undefined;
@@ -29,7 +31,10 @@ export function OnboardingStepCard({ scene, controller, role, roles, locked, onS
   return (
     <fieldset disabled={frozen} className="contents">
       {scene === "model" ? <OnboardingModelStep onSaved={controller.refresh} onBusyChange={onBusyChange} onReact={onReact} /> : null}
-      {scene === "role" ? <OnboardingRoleStep onSaved={controller.refresh} onBusyChange={onBusyChange} onReact={onReact} /> : null}
+      {scene === "role" ? <OnboardingRoleStep creation={roleCreation} onSaved={async roleId => {
+        const refreshed = await controller.refresh();
+        return Boolean(refreshed?.roles.some(item => item.id === roleId));
+      }} onBusyChange={onBusyChange} onReact={onReact} /> : null}
       {scene === "workspace" && role ? (
         <OnboardingWorkspaceStep roles={roles} role={role} entering={controller.entering} onSelect={onSelectRole} onEnter={controller.enterWorkspace} />
       ) : null}

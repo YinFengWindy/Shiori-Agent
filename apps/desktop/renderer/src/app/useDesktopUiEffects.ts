@@ -5,21 +5,13 @@ type UseDesktopUiEffectsArgs = {
   pendingMessageNavigation: { roleId: string; messageKey: string } | null;
   setHighlightedMessageKey: React.Dispatch<React.SetStateAction<string>>;
   highlightedMessageKey: string;
-  previewIllustrations: string[];
-  activeIllustration: string;
-  persistedChatBackground: string;
-  setActiveIllustration: React.Dispatch<React.SetStateAction<string>>;
 };
 
-/** Runs UI-only desktop effects such as message highlight retries and illustration fallback. */
+/** Runs UI-only desktop effects such as message highlight expiry. */
 export function useDesktopUiEffects({
   pendingMessageNavigation,
   setHighlightedMessageKey,
   highlightedMessageKey,
-  previewIllustrations,
-  activeIllustration,
-  persistedChatBackground,
-  setActiveIllustration,
 }: UseDesktopUiEffectsArgs) {
   useEffect(() => {
     if (!highlightedMessageKey) return;
@@ -35,26 +27,5 @@ export function useDesktopUiEffects({
     highlightedMessageKey,
     pendingMessageNavigation,
     setHighlightedMessageKey,
-  ]);
-
-  useEffect(() => {
-    if (previewIllustrations.length === 0) {
-      if (activeIllustration) {
-        setActiveIllustration("");
-      }
-      return;
-    }
-    if (!previewIllustrations.includes(activeIllustration)) {
-      if (persistedChatBackground && previewIllustrations.includes(persistedChatBackground)) {
-        setActiveIllustration(persistedChatBackground);
-        return;
-      }
-      setActiveIllustration("");
-    }
-  }, [
-    activeIllustration,
-    persistedChatBackground,
-    previewIllustrations,
-    setActiveIllustration,
   ]);
 }

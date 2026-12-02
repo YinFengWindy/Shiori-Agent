@@ -76,3 +76,50 @@ class ClientLocalResource(ClientDTO):
     version: str
     device: str
     inode: str
+    read_limit_bytes: int
+
+
+class ChatFileContext(ClientDTO):
+    """An attachment for an existing role conversation."""
+
+    purpose: Literal["chat"]
+    roleId: str
+
+
+class RoleFileContext(ClientDTO):
+    """An asset for an existing role."""
+
+    purpose: Literal["role_asset"]
+    roleId: str
+
+
+class RoleDraftFileContext(ClientDTO):
+    """An asset bound to the stable identity of a not-yet-created role."""
+
+    purpose: Literal["role_asset"]
+    roleDraftId: str
+
+
+class RoleCardFileContext(ClientDTO):
+    """A card preparation independent of the eventual role."""
+
+    purpose: Literal["role_card"]
+
+
+ClientFileContext = (
+    ChatFileContext | RoleFileContext | RoleDraftFileContext | RoleCardFileContext
+)
+
+
+class LocalFileImportRequest(ClientDTO):
+    """Private native selection forwarded to the common preparation owner."""
+
+    source: str
+    name: str
+    context: ClientFileContext
+
+
+class ClientResourceSaveResult(ClientDTO):
+    """Actual device outcome; browser dispatch never claims disk success."""
+
+    status: Literal["saved", "download-requested", "cancelled"]

@@ -9,6 +9,8 @@
 .client-workspace { display: grid; grid-template-columns: 18rem minmax(0, 1fr); flex: 1; min-height: 0; }
 .client-roles { overflow: auto; border-right-width: 1px; }
 .client-chat { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.client-workspace .client-chat.client-role-workspace { display: flex; flex-direction: column; }
+.client-role-workspace > section { flex: 1; min-height: 0; }
 .client-chat .chat-header { min-height: 3.5rem; }
 .client-chat .composer-wrap { bottom: 1rem; }
 .client-app button { touch-action: manipulation; }

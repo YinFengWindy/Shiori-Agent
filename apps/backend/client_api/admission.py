@@ -8,6 +8,14 @@ from shiori_sdk.bridge import BridgeError
 
 from .caller import ClientCaller
 from .contracts.requests import REQUEST_MODELS, validate_payload
+from .contracts.resources import LocalFileImportRequest
+from .contracts.roles import LocalRoleUpdateRequest
+from pydantic import ValidationError
+
+PRIVATE_MODELS = {
+    "files.importLocal": LocalFileImportRequest,
+    "roles.updateLocal": LocalRoleUpdateRequest,
+}
 
 
 class AdmissionDenied(ValueError):
@@ -42,6 +50,16 @@ def admit_request(request: dict[str, Any], caller: ClientCaller) -> dict[str, An
         raise AdmissionDenied("invalid_request", "请求方法无效")
     if not isinstance(method, str) or method not in REQUEST_MODELS:
         if caller.authority == "local_owner":
+            if method in PRIVATE_MODELS:
+                try:
+                    payload = (
+                        PRIVATE_MODELS[method]
+                        .model_validate(request.get("payload", {}))
+                        .model_dump(exclude_unset=True)
+                    )
+                except ValidationError:
+                    raise AdmissionDenied("invalid_request", "请求参数无效") from None
+                return {**request, "payload": payload}
             return request
         raise AdmissionDenied("forbidden", "此操作未向已配对客户端开放")
     request_id = request.get("id")

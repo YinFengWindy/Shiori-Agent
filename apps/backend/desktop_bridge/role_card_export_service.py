@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import asyncio
 import uuid
 from typing import Any
@@ -21,6 +20,7 @@ class DesktopRoleCardExportService:
         self._store = role_store
         self.resources: ClientResources | None = None
         self._scopes: dict[str, str] = {}
+        self._scope_versions: dict[str, int] = {}
         self._paths: dict[str, Path] = {}
         self._base = (
             role_store.roles_dir.parent / "private_runtime" / "client-card-resources"
@@ -67,17 +67,20 @@ class DesktopRoleCardExportService:
         self._canonical_root = self._root.resolve()
         if self._canonical_root.parent != self._canonical_base:
             raise ValueError("导出目录无效")
-        self._exports: dict[str, tuple[bytes, dict[str, Any]]] = {}
+        self._exports: dict[str, dict[str, Any]] = {}
 
     async def preview(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Read the selected role once and retain exactly the previewed bytes."""
         scope = caller_scope.get()
+        version = self._scope_versions.setdefault(scope, 0)
         role = self._store.get_role(str(payload.get("role_id") or ""))
         if role is None:
             raise ValueError("角色不存在")
         data, preview = await asyncio.to_thread(
             export_role_card, role, self._store, str(payload.get("format"))
         )
+        if self._scope_versions.get(scope) != version:
+            raise ValueError("导出申请者授权已失效")
         export_id = uuid.uuid4().hex
         # Closed renderers cannot retain unbounded image snapshots.
         owned = [key for key in self._exports if self._scopes[key] == scope]
@@ -96,27 +99,13 @@ class DesktopRoleCardExportService:
                 path.unlink(missing_ok=True)
                 raise
         self._paths[export_id] = path
-        self._exports[export_id] = (data, preview)
+        self._exports[export_id] = preview
         self._scopes[export_id] = scope
         result = {**preview, "export_id": export_id}
         if self.resources is not None:
             ref = self.resources.sign({"kind": "export", "token": export_id})
             result["resource"] = self.resources.describe(ref, scope).model_dump()
         return result
-
-    async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Read an existing snapshot for the main process's native save operation."""
-        export_id = str(payload.get("export_id") or "")
-        self._check_scope(export_id, caller_scope.get())
-        snapshot = self._exports.get(export_id)
-        if snapshot is None:
-            raise ValueError("导出预览已失效，请重新预览")
-        data, preview = snapshot
-        return {
-            "name": preview["name"],
-            "format": preview["format"],
-            "data_base64": base64.b64encode(data).decode("ascii"),
-        }
 
     async def release(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Drop a closed or superseded preview without touching source roles."""
@@ -135,6 +124,13 @@ class DesktopRoleCardExportService:
             or self._root.resolve() != self._canonical_root
         ):
             raise ValueError("导出目录已变化")
+
+    def invalidate_scope(self, scope: str) -> None:
+        """Invalidate in-flight preview reads and release this applicant's snapshots."""
+        self._scope_versions[scope] = self._scope_versions.get(scope, 0) + 1
+        for export_id, owner in list(self._scopes.items()):
+            if owner == scope:
+                self._drop(export_id)
 
     async def aclose(self) -> None:
         """Release this generation's snapshots without touching another owner."""
@@ -155,5 +151,5 @@ class DesktopRoleCardExportService:
         self._check_directory()
         if export_id not in self._exports:
             raise FileNotFoundError("导出预览已失效")
-        preview = self._exports[export_id][1]
+        preview = self._exports[export_id]
         return self._paths[export_id], preview["name"] + "." + preview["format"]

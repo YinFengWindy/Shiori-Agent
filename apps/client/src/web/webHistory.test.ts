@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClientLeaveGuard, type ActiveClientEditor } from "../navigation/clientLeaveGuard";
 import { createClientOverlayStack } from "../navigation/clientOverlayStack";
-import { createWebHistory, type WebViewState } from "./webHistory";
+import { createWebHistory, webRoleListView, type WebViewState } from "./webHistory";
 
 function harness() {
-  let position = 0, view: WebViewState = { roleId: "", imageKey: "" }, editor: ActiveClientEditor | null = null;
+  let position = 0, view: WebViewState = webRoleListView(), editor: ActiveClientEditor | null = null;
   let lifetime = "instance:device:one", commits = 0;
   const entries: unknown[] = [null], pending: unknown[] = [], traversals: number[] = [];
   const overlays = createClientOverlayStack();
@@ -99,8 +99,8 @@ test("authorization invalidates a waiting pop and disposing never replays its sa
 test("jumping into a previous authorization clears route and history together; root exit is not trapped", async () => {
   const h = harness(); await h.owner.openRole("joye");
   h.owner.pop({ owner: "shiori-client", lifetime: "expired", index: 2, roleId: "secret-old-role", imageKey: "", overlayToken: "" });
-  assert.deepEqual(h.view, { roleId: "", imageKey: "" });
-  assert.deepEqual(h.history.state, { owner: "shiori-client", lifetime: "instance:device:one", index: 0, roleId: "", imageKey: "", overlayToken: "" });
+  assert.deepEqual(h.view, webRoleListView());
+  assert.deepEqual(h.history.state, { owner: "shiori-client", lifetime: "instance:device:one", index: 0, ...webRoleListView(), overlayToken: "" });
   const commits = h.commits;
   h.owner.pop(null);
   assert.equal(h.commits, commits); assert.deepEqual(h.traversals, []); h.owner.dispose();
@@ -124,7 +124,7 @@ test("resetting obsolete history does not register still-unmounting overlays as 
   const menu = h.overlays.register({ dismiss() {} });
   h.owner.pop({ owner: "shiori-client", lifetime: "expired", index: 0, roleId: "old", imageKey: "", overlayToken: "" });
   menu.unregister(); image.unregister(); await h.pump();
-  assert.deepEqual(h.view, { roleId: "", imageKey: "" });
+  assert.deepEqual(h.view, webRoleListView());
   assert.equal(h.overlays.getSnapshot().length, 0); assert.deepEqual(h.traversals, []); h.owner.dispose();
 });
 
@@ -134,4 +134,22 @@ test("old overlay cleanup cannot navigate after authorization changes but before
   const overlay = h.overlays.register({ dismiss() {} });
   h.advanceAuthorization(); overlay.unregister(); await h.pump();
   assert.deepEqual(h.traversals, []); assert.equal(h.position, 2); h.owner.dispose();
+});
+
+test("detail and assets share the dirty editor across browser history, while another role waits for the complete leave intent", async () => {
+  const h = harness();
+  await h.owner.openView({ kind: "role-detail", roleId: "joye", imageKey: "", draftId: "" });
+  let discarded = 0;
+  h.setEditor({ key: "role:joye:edit", lifetime: 1, label: "Joye", dirty: true, discard() { discarded++; } });
+  await h.owner.openView({ kind: "role-assets", roleId: "joye", imageKey: "", draftId: "" });
+  assert.equal(h.guard.getSnapshot(), null); assert.equal(discarded, 0);
+  h.history.back(); await h.pump();
+  assert.equal(h.view.kind, "role-detail"); assert.equal(h.guard.getSnapshot(), null); assert.equal(discarded, 0);
+  const other = h.owner.openView({ kind: "role-detail", roleId: "other", imageKey: "", draftId: "" });
+  assert.equal(h.view.roleId, "joye"); assert.ok(h.guard.getSnapshot());
+  h.guard.cancelLeave(); assert.equal(await other, false);
+  assert.equal(h.view.roleId, "joye"); assert.equal(discarded, 0);
+  const confirmed = h.owner.openView({ kind: "role-detail", roleId: "other", imageKey: "", draftId: "" });
+  await h.guard.confirmLeave(); assert.equal(await confirmed, true);
+  assert.equal(h.view.roleId, "other"); assert.equal(discarded, 1); h.owner.dispose();
 });

@@ -1,3 +1,4 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { useRef, useState } from "react";
 import type React from "react";
 import {
@@ -5,7 +6,6 @@ import {
   navigationEntriesEqual,
   type NavigationEntry,
 } from "./appState";
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView } from "../shared/types";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
 import type { SettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
@@ -33,7 +33,8 @@ type UseNavigationHistoryArgs = {
   /** Opens the left sidebar for a workspace whose navigation lives there (see `useLeftSidebarState`). */
   revealSidebar: () => void;
   setMainView: React.Dispatch<React.SetStateAction<AppMainView>>;
-  applyRoleSnapshot: (role: RoleRecord, sessionOverride?: SessionPayload | null) => void;
+  openRoleEditor: (roleId: string) => void;
+  applyRoleSnapshot: (role: RoleRecord) => void;
 };
 
 /** Manages desktop view history and route-style transitions between major surfaces. */
@@ -48,6 +49,7 @@ export function useNavigationHistory({
   revealSidebar,
   setMainView,
   applyRoleSnapshot,
+  openRoleEditor,
 }: UseNavigationHistoryArgs) {
   const navigationHistoryRef = useRef<NavigationEntry[]>([]);
   const navigationHistoryIndexRef = useRef(-1);
@@ -128,6 +130,7 @@ export function useNavigationHistory({
   }
 
   function openRoleWorkspaceView(nextView: RoleWorkspaceView): void {
+    if (nextView.kind === "role-detail" || nextView.kind === "role-assets") openRoleEditor(nextView.roleId);
     revealSidebar();
     setMainView(nextView);
   }

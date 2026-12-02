@@ -245,18 +245,14 @@ export type DesktopApi = {
   clientFiles: {
     select(purpose: import("./clientResources.generated.js").ClientFilePolicy["purpose"]): Promise<import("../assets/clientFileSelections.js").ClientFileSelection[]>;
     import(files: File[], purpose: import("./clientResources.generated.js").ClientFilePolicy["purpose"]): Promise<import("../assets/clientFileSelections.js").ClientFileSelection[]>;
-    prepare(id: string, context: { purpose: import("./clientResources.generated.js").ClientFilePolicy["purpose"]; roleId: string | null }): Promise<import("./clientResources.generated.js").ClientPreparedAttachment>;
+    prepare(id: string, context: import("./clientResources.generated.js").ClientFileContext): Promise<import("./clientResources.generated.js").ClientPreparedAttachment>;
     release(id: string): Promise<void>;
     pluginImage(ref: string): Promise<string>;
     addToRole(ref: string, roleId: string): Promise<BridgeResponse>;
-    save(ref: string): Promise<boolean>;
+    save(ref: string): Promise<import("./clientResources.generated.js").ClientResourceSaveResult>;
     open(ref: string): Promise<void>;
   };
   pickImages(options?: { multiple?: boolean }): Promise<string[]>;
-  /** Selects one role-card file into a temporary, non-role staging directory. */
-  pickRoleCard(): Promise<string | null>;
-  /** Save a previewed role-card snapshot through the native destination picker. */
-  saveRoleCardExport(exportId: string): Promise<import("./roleCardExportContract.js").RoleCardExportSaveResult>;
   pickChatAttachments(options?: { multiple?: boolean }): Promise<string[]>;
   /** Imports actual local image Files through preload; grants previews only after native validation and staging. */
   importChatImages(files: File[]): Promise<string[]>;

@@ -2,17 +2,17 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ModelRegistrationFormData } from "../../../src/bridge/shared.js";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
-import { runtimeConfigForSelection, selectionFromRole } from "./chatModelSelection.js";
+import type { ClientResponseMap } from "../../../../client/src/api/responses.generated";
+import { clientRoleFixture } from "../shared/testing/clientRoles";
+import { selectionFromRole } from "./chatModelSelection.js";
 
-const registrations: ModelRegistrationFormData[] = [
-  { id: "chat", provider: "openai", baseUrl: "", apiKey: "", model: "gpt-chat", effort: "none" },
-  { id: "vision", provider: "openai", baseUrl: "", apiKey: "", model: "gpt-vision", effort: "high" },
+const registrations: ClientResponseMap["roles.modelOptions"]["registrations"] = [
+  { id: "chat", model: "gpt-chat", effort: "none" },
+  { id: "vision", model: "gpt-vision", effort: "high" },
 ];
 
-function role(runtimeConfig: Record<string, unknown>): RoleRecord {
-  return { id: "mira", name: "Mira", runtime_config: runtimeConfig } as RoleRecord;
+function role(runtimeConfig: Record<string, unknown>) {
+  return clientRoleFixture({ runtime_config: runtimeConfig });
 }
 
 describe("chat model selection", () => {
@@ -36,13 +36,4 @@ describe("chat model selection", () => {
     assert.equal(override.visualEffort, "low");
   });
 
-  it("writes effort changes alongside the role model selections", () => {
-    const selection = selectionFromRole(role({ dialogue_model_registration_id: "chat" }), registrations);
-    assert.deepEqual(runtimeConfigForSelection(selection, "dialogueEffort", "low"), {
-      dialogue_model_registration_id: "chat",
-      visual_model_registration_id: "",
-      dialogue_model_effort: "low",
-      visual_model_effort: "none",
-    });
-  });
 });

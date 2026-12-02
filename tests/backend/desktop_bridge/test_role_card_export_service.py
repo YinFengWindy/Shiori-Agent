@@ -1,6 +1,6 @@
 """The immutable card snapshot and its scoped release are the resource owner."""
 
-import base64
+import json
 from pathlib import Path
 import pytest
 from desktop_bridge.operation_context import caller_scope
@@ -14,17 +14,22 @@ async def test_card_export_scope_and_resource_match_preview_and_release(local_br
     token = caller_scope.set("device:one")
     try:
         preview = await exporter.preview({"role_id": "mira", "format": "json"})
-        raw = await exporter.read({"export_id": preview["export_id"]})
         ref = preview["resource"]["id"]
         local = local_bridge.files.resources.local(ref, "device:one")
-        assert Path(local.path).read_bytes() == base64.b64decode(raw["data_base64"])
+        exported = Path(local.path).read_bytes()
+        assert (
+            json.loads(exported)["data"]["extensions"]["shiori"]["description"]
+            == preview["description"]
+        )
+        service.role_store.update_role("mira", description="changed after preview")
+        refreshed = local_bridge.files.resources.local(ref, "device:one")
+        assert Path(refreshed.path).read_bytes() == exported
+        assert refreshed.version == local.version
         assert local.name.endswith(".json")
     finally:
         caller_scope.reset(token)
     token = caller_scope.set("device:two")
     try:
-        with pytest.raises(ValueError):
-            await exporter.read({"export_id": preview["export_id"]})
         with pytest.raises(ValueError):
             await exporter.release({"export_id": preview["export_id"]})
         with pytest.raises(ValueError):
@@ -65,3 +70,37 @@ async def test_export_generation_close_and_restart_cleanup_preserve_other_live_o
     assert not orphan.exists() and second_path.exists()
     await second.aclose()
     await restarted.aclose()
+
+
+async def test_export_finishing_after_scope_withdrawal_does_not_retain_snapshot(
+    local_bridge, monkeypatch
+):
+    import asyncio
+    import threading
+    from desktop_bridge import role_card_export_service as module
+
+    await create_role(local_bridge)
+    exporter = local_bridge.service._current.service.role_card_export_service
+    entered, release = threading.Event(), threading.Event()
+    original = module.export_role_card
+
+    def delayed(*args):
+        entered.set()
+        assert release.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(module, "export_role_card", delayed)
+    token = caller_scope.set("device:retired")
+    try:
+        work = asyncio.create_task(
+            exporter.preview({"role_id": "mira", "format": "json"})
+        )
+        assert await asyncio.to_thread(entered.wait, 2)
+        exporter.invalidate_scope("device:retired")
+        release.set()
+        with pytest.raises(ValueError, match="授权已失效"):
+            await work
+        assert not exporter._exports and not exporter._paths
+    finally:
+        release.set()
+        caller_scope.reset(token)

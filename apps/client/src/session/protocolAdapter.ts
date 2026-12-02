@@ -16,6 +16,14 @@ export function registerResponseMedia(payload: ClientResponseMap[keyof ClientRes
     if (role.chat_background_resource) register(role.chat_background_resource);
     for (const item of role.illustration_resources ?? []) register(item.resource);
   }
+  if ("role" in payload && typeof payload.role === "object" && payload.role) {
+    const role=payload.role;
+    if(role.avatar_resource)register(role.avatar_resource);
+    if(role.chat_background_resource)register(role.chat_background_resource);
+    for(const item of role.illustration_resources??[])register(item.resource);
+  }
+  if ("import_id" in payload) for(const asset of payload.assets) if(asset.preview_resource)register(asset.preview_resource);
+  if ("export_id" in payload) register(payload.resource);
   if ("resources" in payload) payload.resources.forEach(register);
   if ("attachments" in payload) payload.attachments.forEach(item => register(item.resource));
   if ("page" in payload) payload.page.messages.forEach(message => registerMessageMedia(message, register));

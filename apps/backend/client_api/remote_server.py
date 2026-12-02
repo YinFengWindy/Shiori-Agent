@@ -21,7 +21,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
-from client_api.caller import ClientCaller
+from client_api.caller import ClientCaller, device_scope
 from client_api.frames import ClientEventTooLarge, encode_frame
 from client_api.observation import ClientObservation
 from client_api.web_assets import ClientWebAssets
@@ -138,8 +138,9 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                         raise ValueError("文件用途无效")
                     attachment = await controller.gateway.files.receive(
                         request.stream(),
-                        scope="device:" + device["id"],
+                        scope=device_scope(device["id"]),
                         role_id=request.query_params.get("role_id", ""),
+                        role_draft_id=request.query_params.get("role_draft_id"),
                         purpose=purpose,
                         name=request.query_params.get("name", ""),
                         content_type=request.headers.get("content-type", "")
@@ -154,12 +155,12 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                 elif path.startswith("/api/uploads/"):
                     controller.gateway.uploads.discard(
                         request.path_params["upload_id"],
-                        device_id="device:" + device["id"],
+                        device_id=device_scope(device["id"]),
                     )
                     result = Response(status_code=204)
                 elif path.startswith("/api/resources/"):
                     resource_ref = request.path_params["resource_id"]
-                    scope = "device:" + device["id"]
+                    scope = device_scope(device["id"])
                     resources = controller.gateway.files.resources
                     descriptor = resources.local(resource_ref, scope)
                     token = request.cookies.get(COOKIE_NAME)

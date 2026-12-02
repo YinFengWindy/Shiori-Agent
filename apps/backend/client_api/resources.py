@@ -17,6 +17,7 @@ from session.manager.models import message_thread_id
 from session.media_assets import original_media_path
 from .contracts.resources import ClientResource, ClientLocalResource
 from .uploads import RemoteUploads
+from .file_policy import MAX_FILE_BYTES, MAX_CARD_BYTES
 
 
 class ClientResources:
@@ -133,7 +134,7 @@ class ClientResources:
             return self.card_resource(owner, scope)
         raise ValueError("资源种类无效")
 
-    def canonical(self, path: Path) -> Path:
+    def canonical(self, path: Path, *, read_limit_bytes: int = MAX_FILE_BYTES) -> Path:
         """Require both a managed root and its current target to remain owned."""
         roots = [
             self.workspace / value
@@ -154,7 +155,7 @@ class ClientResources:
             for root in roots
         ):
             raise FileNotFoundError("资源位置无效")
-        if not resolved.is_file() or resolved.stat().st_size > 32 * 1024 * 1024:
+        if not resolved.is_file() or resolved.stat().st_size > read_limit_bytes:
             raise FileNotFoundError("资源不可用")
         return resolved
 
@@ -165,7 +166,9 @@ class ClientResources:
         self.address(ref)
         try:
             path, name = self.source(ref, scope)
-            resolved = self.canonical(path)
+            resolved = self.canonical(
+                path, read_limit_bytes=self.read_limit(ref, scope)
+            )
             stat = resolved.stat()
             original = original_media_path(self.workspace, str(resolved))
             source_id = hmac.new(
@@ -207,10 +210,22 @@ class ClientResources:
                 url=None,
             )
 
+    def read_limit(self, ref: str, scope: str) -> int:
+        """Limits come from the verified owner, never a native caller hint."""
+        owner = self.address(ref)
+        if owner.get("kind") == "export":
+            return MAX_CARD_BYTES
+        if owner.get("kind") == "upload" and self.uploads is not None:
+            record = self.uploads.describe(owner["upload_id"], device_id=scope)
+            if record.get("purpose") == "role_card":
+                return MAX_CARD_BYTES
+        return MAX_FILE_BYTES
+
     def local(self, ref: str, scope: str) -> ClientLocalResource:
         """Native delivery rechecks these exact file identity values after opening."""
         path, name = self.source(ref, scope)
-        canonical = self.canonical(path)
+        limit = self.read_limit(ref, scope)
+        canonical = self.canonical(path, read_limit_bytes=limit)
         stat = canonical.stat()
         return ClientLocalResource(
             path=str(path),
@@ -221,4 +236,5 @@ class ClientResources:
             version=f"{stat.st_mtime_ns}:{stat.st_size}",
             device=str(stat.st_dev),
             inode=str(stat.st_ino),
+            read_limit_bytes=limit,
         )

@@ -17,7 +17,7 @@ async def connection(endpoint, **kwargs):
         await socket.send(json.dumps({"type": "auth", "token": endpoint["token"]}))
         ready = json.loads(await socket.recv())
         assert ready["type"] == "ready" and ready["protocol"] == 1
-        assert ready["client_api_version"] == 3 and ready["watermark"] == 0
+        assert ready["client_api_version"] == 4 and ready["watermark"] == 0
         assert ready["connection_id"] and ready["epoch"]
         yield socket
 

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { act } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
+import { mountRoleComponent as mountTestComponent } from "../../../../client/src/roles/roleComponentTestHarness";
+import type {ClientRole as RoleRecord} from "../../../../client/src/api/responses.generated";
+import {completeTestRole} from "../../../../client/src/roles/roleTestHarness";
 import { RoleWorkspaceSidebar, type RoleWorkspaceSectionId } from "./RoleWorkspaceSidebar";
 
 function role(id: string, name: string, description = ""): RoleRecord {
-  return { id, name, description, avatar_abs: null } as RoleRecord;
+  return completeTestRole({ id, name, description, avatar_abs: null });
 }
 
 const roles = [role("mira", "Mira", "档案管理员"), role("rin", "凛")];

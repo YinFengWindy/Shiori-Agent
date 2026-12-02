@@ -5,6 +5,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 
+def device_scope(device_id: str) -> str:
+    """Use the same device-grant identity for receipts and owned resources."""
+    if not device_id or not device_id.strip():
+        raise ValueError("设备身份不能为空")
+    return f"device:{device_id}"
+
+
 @dataclass(frozen=True)
 class ClientCaller:
     """Authenticated origin and the live authorization check for queued work."""
@@ -35,8 +42,6 @@ class ClientCaller:
         connection_id: str | None = None,
     ) -> "ClientCaller":
         """Keep durable receipt ownership tied to a verified device grant."""
-        if not device_id or not device_id.strip():
-            raise ValueError("设备身份不能为空")
         return cls(
-            "paired_owner", f"device:{device_id}", recheck, device_id, connection_id
+            "paired_owner", device_scope(device_id), recheck, device_id, connection_id
         )

@@ -8,9 +8,9 @@ import {
 } from "../chat/chatImageHistory";
 import { resolveChatHeaderTitle, resolveVisibleChatSessionKey } from "../chat/chatHeaderState";
 import { resolveCurrentMood, resolveCurrentMoodUpdatedAt, resolveCurrentThought, resolveMoodIllustration } from "../roles/roleMoodSelectors";
-import { isRoleFormDirty } from "../roles/roleFormState";
-import { toFileUrl } from "../shared/format";
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import { desktopClientHost } from "../client/desktopClientHost";
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView, RoleFormState } from "../shared/types";
 
 type BuildDesktopViewModelArgs = {
@@ -18,7 +18,6 @@ type BuildDesktopViewModelArgs = {
   activeRoleId: string;
   mainView: AppMainView;
   roleForm: RoleFormState;
-  activeIllustration: string;
   activeSession: SessionPayload | null;
   imageHistoryMessages?: Parameters<typeof collectChatImageHistoryFromMessages>[0];
   selectedChatImageKey: string;
@@ -33,7 +32,6 @@ export function buildDesktopViewModel({
   activeRoleId,
   mainView,
   roleForm,
-  activeIllustration,
   activeSession,
   imageHistoryMessages,
   selectedChatImageKey,
@@ -42,17 +40,11 @@ export function buildDesktopViewModel({
   cancellingSessions,
 }: BuildDesktopViewModelArgs) {
   const activeRole = roles.find((role) => role.id === activeRoleId) ?? null;
-  const detailRoleId = mainView.kind === "role-detail" ? mainView.roleId : activeRoleId;
+  const detailRoleId = (mainView.kind === "role-detail" || mainView.kind === "role-assets") ? mainView.roleId : activeRoleId;
   const detailRole = roles.find((role) => role.id === detailRoleId) ?? null;
   const bridgeReady = health === "online";
-  const roleFormDirty = isRoleFormDirty(roleForm, detailRole);
 
-  const previewAvatar = roleForm.avatarSource || detailRole?.avatar_abs || null;
-  const previewIllustrations = roleForm.illustrationSources.length
-    ? roleForm.illustrationSources
-    : (detailRole?.illustrations_abs ?? []).filter(
-      (path) => !roleForm.removedIllustrations.includes(path),
-    );
+  const previewAvatar = roleForm.avatarSource || detailRole?.avatar_resource?.id || null;
   const currentMood = resolveCurrentMood({
     activeSession,
     detailRole,
@@ -65,11 +57,11 @@ export function buildDesktopViewModel({
     roleForm,
     useRoleForm: mainView.kind === "role-detail",
   });
-  const moodIllustrationUrl = moodIllustration ? toFileUrl(moodIllustration) : "";
+  const moodIllustrationUrl = moodIllustration ? desktopClientHost.assetUrl(moodIllustration) : "";
   const moodUpdatedAt = resolveCurrentMoodUpdatedAt(activeSession, detailRole?.id);
-  const roleChatBackground = detailRole?.chat_background_abs ?? "";
-  const visibleIllustration = activeIllustration || roleChatBackground;
-  const visibleIllustrationUrl = visibleIllustration ? toFileUrl(visibleIllustration) : "";
+  // The role resource is the sole persisted background owner on every client.
+  const visibleIllustration = activeRole?.chat_background_resource?.id ?? "";
+  const visibleIllustrationUrl = visibleIllustration ? desktopClientHost.assetUrl(visibleIllustration) : "";
   const chatBackgroundUrl = visibleIllustrationUrl;
   const activeSessionKey = activeSession?.key ?? "";
   const visibleChatSessionKey = resolveVisibleChatSessionKey(activeRoleId, activeSessionKey);
@@ -94,14 +86,11 @@ export function buildDesktopViewModel({
     detailRoleId,
     detailRole,
     bridgeReady,
-    roleFormDirty,
     previewAvatar,
-    previewIllustrations,
     currentMood,
     moodIllustration,
     moodIllustrationUrl,
     moodUpdatedAt,
-    roleChatBackground,
     visibleIllustrationUrl,
     chatBackgroundUrl,
     activeSessionKey,

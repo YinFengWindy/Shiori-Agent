@@ -15,7 +15,8 @@ const request = createDesktopClientApi().request;
 
 /** Native file handles and resource delivery, with shared preparation owned by the client. */
 export const desktopClientHost: ClientHost = {
-  // Legacy role editors and channel views still use granted paths until A5.5/A5.8.
+  // A5.8 channel views and existing plugin SDK consumers still use granted paths.
+  // Shared chat and role features register formal resource descriptors above this boundary.
   assetUrl: reference => desktopResources.url(reference) || toFileUrl(reference),
   mediaInfo: desktopResources.get,
   subscribeResources: desktopResources.subscribe,

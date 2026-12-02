@@ -157,7 +157,7 @@ const api: DesktopApi = {
       });
       return ipcRenderer.invoke("desktop:client-files-import", { paths, purpose });
     },
-    prepare: (id, context) => ipcRenderer.invoke("desktop:client-files-prepare", { id, ...context }),
+    prepare: (id, context) => ipcRenderer.invoke("desktop:client-files-prepare", { id, context }),
     release: id => ipcRenderer.invoke("desktop:client-files-release", id),
     pluginImage: ref => ipcRenderer.invoke("desktop:client-plugin-image", ref),
     addToRole: (ref, roleId) => ipcRenderer.invoke("desktop:client-resource-add-to-role", { ref, roleId }),
@@ -167,13 +167,6 @@ const api: DesktopApi = {
   pickImages(options) {
     return (ipcRenderer.invoke("desktop:pick-images", options) as Promise<LocalAssetTransport<string[]>>)
       .then((transport) => localAssets.consume(transport));
-  },
-  pickRoleCard() {
-    return (ipcRenderer.invoke("desktop:pick-role-card") as Promise<LocalAssetTransport<string[]>>)
-      .then((transport) => localAssets.consume(transport)[0] ?? null);
-  },
-  saveRoleCardExport(exportId) {
-    return ipcRenderer.invoke("desktop:save-role-card", exportId);
   },
   pickChatAttachments(options) {
     return (ipcRenderer.invoke("desktop:pick-chat-attachments", options) as Promise<LocalAssetTransport<string[]>>)

@@ -1,6 +1,6 @@
 import { Check } from "@phosphor-icons/react";
 import React from "react";
-import type { ModelRegistrationFormData } from "../../../src/bridge/shared";
+import type { ClientResponseMap } from "../../../../client/src/api/responses.generated";
 import { modelEffortOptions } from "../shared/modelEffortLabels";
 import { cx, menuSeparatorClass } from "@yinfengwindy/shiori-sdk";
 import { MenuItem, MenuPanel, menuLabelClass, moveMenuFocus } from "../shared/ui/Menu";
@@ -8,7 +8,7 @@ import type { ModelEffort, RoleModelSelection } from "./chatModelSelection";
 import type { RoleModelSelectionChange } from "./useRoleModelSelection";
 
 type ChatModelMenuPanelProps = {
-  registrations: ModelRegistrationFormData[];
+  registrations: ClientResponseMap["roles.modelOptions"]["registrations"];
   selection: RoleModelSelection;
   /** A model was picked: the caller closes the menu. Effort changes keep it open. */
   onSelectModel: (kind: "dialogue" | "visual", registrationId: string) => void;

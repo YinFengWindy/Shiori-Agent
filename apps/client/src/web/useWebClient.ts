@@ -41,7 +41,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
       clearChatDraftScope(authorization.scope);
       clearChatAttachmentScope(authorization.scope);
     }
-    store.revoke(); authorization.clear(); connection.close();
+    store.revoke(); authorization.clear(); files.dispose(); connection.close();
     resetRoute.current();
     setLifetime(crypto.randomUUID()); setIdentity({ instanceId: "", deviceId: "" });
   }
@@ -50,6 +50,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     const off = connection.subscribe(store.receive);
     return () => { off(); store.disconnect(); connection.close(); };
   }, [connection, store]);
+  useEffect(() => () => files.dispose(), [files]);
   async function connect() {
     const generation = authorization.advance();
     store.disconnect(); connection.close(); setStatus("connecting"); setAuthError("");

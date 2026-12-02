@@ -1,5 +1,6 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type React from "react";
-import { errorMessage, type RoleRecord } from "@yinfengwindy/shiori-sdk";
+import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { DesktopSessionStateArgs } from "./desktopSessionTypes";
 
 type Args = DesktopSessionStateArgs & {
@@ -10,7 +11,6 @@ type Args = DesktopSessionStateArgs & {
 /** Opens roles while the shared store reconciles their sessions independently of navigation. */
 export function createDesktopRoleNavigation({
   store, activeRoleIdRef, openRoleRequestIdRef, setActiveRoleId,
-  setActiveIllustration, setSelectedAvatarAsset, setSelectedChatBackground,
   feedback, mainViewRef, latestCallbacks, invalidateSessionPagination,
 }: Args) {
   async function openRole(
@@ -27,7 +27,7 @@ export function createDesktopRoleNavigation({
     const role = roleOverride ?? store.getSnapshot().roles.find(item => item.id === roleId);
     const preserveCurrentSession = options?.preserveCurrentSession && !cachedSession;
     if (!preserveCurrentSession) {
-      if (role) latestCallbacks.current.applyRoleSnapshot(role, cachedSession);
+      if (role) latestCallbacks.current.applyRoleSnapshot(role);
       else { setActiveRoleId(roleId); activeRoleIdRef.current = roleId; }
     }
     try {
@@ -41,10 +41,7 @@ export function createDesktopRoleNavigation({
       const resolvedRole = (store.getSnapshot().scope === scope ? roleOverride : null)
         ?? latestRoles?.find(item => item.id === roleId)
         ?? store.getSnapshot().roles.find(item => item.id === roleId);
-      if (resolvedRole) latestCallbacks.current.applyRoleSnapshot(resolvedRole, store.readSession(roleId));
-      else {
-        setActiveIllustration(""); setSelectedAvatarAsset(""); setSelectedChatBackground("");
-      }
+      if (resolvedRole) latestCallbacks.current.applyRoleSnapshot(resolvedRole);
       if (options?.recordHistory !== false) {
         latestCallbacks.current.pushNavigationEntry(latestCallbacks.current.buildNavigationEntry({ kind: "chat" }, roleId));
       } else if (mainViewRef.current.kind === "chat") {
@@ -54,12 +51,11 @@ export function createDesktopRoleNavigation({
     } catch (error) {
       if (requestId !== openRoleRequestIdRef.current) return false;
       if (previousRole && store.getSnapshot().scope === scope) {
-        latestCallbacks.current.applyRoleSnapshot(previousRole, store.readSession(previousRoleId));
+        latestCallbacks.current.applyRoleSnapshot(previousRole);
       }
       else {
         const restoreRoleId = store.getSnapshot().scope === scope ? previousRoleId : "";
         setActiveRoleId(restoreRoleId); activeRoleIdRef.current = restoreRoleId;
-        setActiveIllustration(""); setSelectedAvatarAsset(""); setSelectedChatBackground("");
       }
       feedback.error(`打开会话失败：${errorMessage(error, { includeDetail: true })}`);
       return false;

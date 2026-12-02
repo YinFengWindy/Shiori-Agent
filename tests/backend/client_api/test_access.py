@@ -23,6 +23,9 @@ class Service:
     def __init__(self):
         self.listeners = set()
 
+    def invalidate_client_scope(self, scope):
+        pass
+
     def add_event_listener(self, listener, *, plugin_events=True):
         self.listeners.add(listener)
 
@@ -503,3 +506,92 @@ async def test_connection_check_requires_active_instance_challenge(tmp_path):
             datetime.now(UTC) - timedelta(seconds=1),
         )
         assert (await client.get("/api/check/test-active-challenge")).status_code == 401
+
+
+async def test_revoke_releases_preview_pins_but_allows_accepted_card_commit(
+    local_bridge, monkeypatch
+):
+    from client_api.caller import ClientCaller
+    from tests.backend.client_api.test_uploads import chunks
+
+    controller = RemoteAccessController(local_bridge, local_bridge.role_store.workspace)
+    await controller.handle(
+        "remote.configure",
+        {"enabled": True, "public_origin": ORIGIN, "port": unused_port()},
+    )
+    try:
+        ticket = controller.create_pairing()["pairing_url"].split("#")[1]
+        device, credential = await controller.pair(ticket, "phone")
+        caller = ClientCaller.paired_owner(
+            device["id"], lambda: controller.authenticate(credential)
+        )
+        scope = "device:" + device["id"]
+        files = local_bridge.files
+        card = await files.receive(
+            chunks(b'{"name":"Card","description":"persona"}'),
+            scope=scope,
+            role_id="",
+            purpose="role_card",
+            name="card.json",
+            content_type="",
+            authorize=caller.recheck,
+        )
+
+        async def invoke(method, payload):
+            return await controller.gateway.invoke(
+                {"id": "card", "method": method, "payload": payload}, caller=caller
+            )
+
+        idle = await invoke(
+            "roles.cardImport.preview", {"attachment_id": card.attachment_id}
+        )
+        active_card = await files.receive(
+            chunks(b'{"name":"Active","description":"persona"}'),
+            scope=scope,
+            role_id="",
+            purpose="role_card",
+            name="active.json",
+            content_type="",
+            authorize=caller.recheck,
+        )
+        active = await invoke(
+            "roles.cardImport.preview", {"attachment_id": active_card.attachment_id}
+        )
+        assert idle["error"] is None and active["error"] is None
+        service = local_bridge.service._current.service
+        original = service.role_service.create_role_async
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def pending(**kwargs):
+            entered.set()
+            await release.wait()
+            return await original(**kwargs)
+
+        monkeypatch.setattr(service.role_service, "create_role_async", pending)
+        accepted = asyncio.create_task(
+            invoke(
+                "roles.cardImport.commit",
+                {
+                    "import_id": active["payload"]["import_id"],
+                    "role_id": "accepted-card",
+                },
+            )
+        )
+        await asyncio.wait_for(entered.wait(), 2)
+        controller.revoke(device["id"])
+        assert card.attachment_id not in files.uploads._inflight
+        assert files.uploads._inflight[active_card.attachment_id] == 1
+        assert (
+            idle["payload"]["import_id"]
+            not in service.role_card_import_service._imports
+        )
+        release.set()
+        with pytest.raises(AccessDenied):
+            await accepted
+        assert local_bridge.role_store.get_role("accepted-card") is not None
+        assert (
+            not files.uploads._inflight
+            and not service.role_card_import_service._imports
+        )
+    finally:
+        await controller.aclose()

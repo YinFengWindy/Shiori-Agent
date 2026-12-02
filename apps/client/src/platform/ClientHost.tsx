@@ -1,11 +1,11 @@
 import React, { createContext, useContext, type ReactNode } from "react";
 
-import type { ClientResource, ClientFilePolicy, ClientPreparedAttachment } from "../api/responses.generated";
+import type { ClientResource, ClientFilePolicy, ClientPreparedAttachment, ClientFileContext, ClientResourceSaveResult } from "../api/responses.generated";
 
 /** A device-owned selection handle. File bytes and native paths stay in its adapter. */
 export type ClientFileSelection = { id: string; name: string; size: number; mime_type: string; previewUrl: string | null };
 /** Purpose and role captured when a file enters its owning draft. */
-export type ClientFileContext = { purpose: ClientFilePolicy["purpose"]; roleId: string | null };
+export type { ClientFileContext, ClientResourceSaveResult } from "../api/responses.generated";
 
 /** Device operations supplied by the shell; never an arbitrary IPC interface. */
 export type ClientHost = {
@@ -21,8 +21,8 @@ export type ClientHost = {
   registerAttachment(attachment: ClientPreparedAttachment): void;
   discardAttachments(ids: string[]): Promise<void>;
   describeAttachments(ids: string[]): Promise<void>;
-  /** Native: saved; browser: download requested. False means the device cancelled. */
-  saveResource(reference: string): Promise<boolean>;
+  /** Device save outcome; browser download dispatch does not prove a disk write. */
+  saveResource(reference: string): Promise<ClientResourceSaveResult>;
   openResource(reference: string): Promise<void>;
   openExternal(url: string): Promise<unknown>;
   reportError(message: string): void;

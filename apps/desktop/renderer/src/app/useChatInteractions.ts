@@ -1,8 +1,9 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type React from "react";
 import { findChatMessageElement } from "../chat/chatMessageDom";
 import { prefersReducedMotion } from "../shared/reducedMotion";
 import { copyTextToClipboard } from "../shared/clipboard";
-import { type RoleRecord, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
+import { type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView } from "../shared/types";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
 
@@ -11,7 +12,7 @@ type UseChatInteractionsArgs = {
   roles: RoleRecord[];
   activeSessionRef: React.MutableRefObject<SessionPayload | null>;
   mainViewRef: React.MutableRefObject<AppMainView>;
-  applyRoleSnapshot: (role: RoleRecord, sessionOverride?: SessionPayload | null) => void;
+  applyRoleSnapshot: (role: RoleRecord) => void;
   openRoleWorkspace: (
     nextView: Extract<AppMainView, { kind: "role-detail" | "role-assets" }>,
     options?: { recordHistory?: boolean },

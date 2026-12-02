@@ -11,11 +11,10 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
-from .file_policy import validate_file, MAX_FILE_BYTES
+from .file_policy import validate_file, file_policy
 from .contracts.resources import FilePurpose
 from shiori_sdk.files.text import atomic_save_text
 
-MAX_UPLOAD_BYTES = MAX_FILE_BYTES
 UPLOAD_TTL_SECONDS = 24 * 60 * 60
 _FORMATS = {
     "PNG": (".png", "image/png"),
@@ -25,6 +24,10 @@ _FORMATS = {
     "BMP": (".bmp", "image/bmp"),
 }
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32}$")
+
+
+class UploadMissingError(ValueError):
+    """The well-formed upload identity has no remaining ownership record."""
 
 
 class RemoteUploads:
@@ -69,13 +72,20 @@ class RemoteUploads:
             raise ValueError("附件位置无效")
         return path
 
-    def _load(self, upload_id: str, device_id: str, role_id: str | None = None) -> dict:
+    def _load(
+        self,
+        upload_id: str,
+        device_id: str,
+        role_id: str | None = None,
+        *,
+        allow_expired: bool = False,
+    ) -> dict:
         try:
             record = json.loads(
                 self._record_path(upload_id).read_text(encoding="utf-8")
             )
         except FileNotFoundError as exc:
-            raise ValueError("附件引用不存在或已过期") from exc
+            raise UploadMissingError("附件引用不存在或已过期") from exc
         if (
             not isinstance(record, dict)
             or not device_id
@@ -90,7 +100,8 @@ class RemoteUploads:
             }
             or (role_id is not None and record.get("role_id") != role_id)
             or (
-                not record.get("submitted")
+                not allow_expired
+                and not record.get("submitted")
                 and upload_id not in self._inflight
                 and record["created_at"] + UPLOAD_TTL_SECONDS <= time.time()
             )
@@ -134,6 +145,7 @@ class RemoteUploads:
         name: str,
         authorize: Callable[[], object],
         purpose: FilePurpose = "chat",
+        role_draft_id: str | None = None,
     ) -> tuple[str, Path, str]:
         """Stream one real image into a bounded staging area and issue an owned ref."""
         authorize()
@@ -159,14 +171,15 @@ class RemoteUploads:
                     async for chunk in chunks:
                         authorize()
                         size += len(chunk)
-                        if size > MAX_UPLOAD_BYTES:
-                            raise ValueError("文件不能超过 32 MB")
+                        if size > file_policy(purpose).max_file_bytes:
+                            raise ValueError("文件超过该用途的大小上限")
                         output.write(chunk)
                 suffix, mime = validate_file(temporary, name, purpose, content_type)
                 record = {
                     "device_id": device_id,
                     "purpose": purpose,
                     "role_id": role_id,
+                    "role_draft_id": role_draft_id,
                     "created_at": time.time(),
                     "submitted": False,
                     "suffix": suffix,
@@ -235,9 +248,18 @@ class RemoteUploads:
         else:
             del self._inflight[upload_id]
 
+    def describe_for_cleanup(self, upload_id: str, *, device_id: str) -> dict | None:
+        """Missing is safe to clear; an existing record still requires its owner."""
+        try:
+            return dict(self._load(upload_id, device_id, allow_expired=True))
+        except UploadMissingError:
+            return None
+
     def discard(self, upload_id: str, *, device_id: str) -> None:
         """Delete only a still-unsubmitted owned attachment, never a history asset."""
-        record = self._load(upload_id, device_id)
+        record = self.describe_for_cleanup(upload_id, device_id=device_id)
+        if record is None:
+            return
         if record["submitted"] or upload_id in self._inflight:
             raise ValueError("附件已提交，不能移除历史资源")
         self._asset(upload_id, record).unlink(missing_ok=True)

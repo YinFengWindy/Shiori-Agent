@@ -1,24 +1,20 @@
+"""One role request owner for all clients and the narrow native plugin adapter."""
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-import inspect
 from typing import Any
 
 from core.roles import RoleAggregateService
-
+from core.roles.profile_models import RoleProfile
+from core.roles.mood_patch import normalize_mood_patch
+from .operation_context import caller_scope
 from .role_presenter import DesktopRolePresenter
 from .role_card_export_service import DesktopRoleCardExportService
 
-# Same bounds as the memory timeline's page options.
-
 
 class DesktopRoleRequestHandler:
-    """Handles role bridge requests.
-
-    No longer "role-owned pet" or role differences: both moved to the plugins
-    that own them (#181-D and #236 respectively), each leaving this router to
-    answer `None` so the plugin RPC dispatcher downstream picks the method up.
-    """
+    """Apply public role edits and publish only persisted changes."""
 
     def __init__(
         self,
@@ -28,214 +24,216 @@ class DesktopRoleRequestHandler:
         card_import_service: Any | None = None,
         card_export_service: DesktopRoleCardExportService | None = None,
         publish_event: Callable[[dict[str, Any]], Awaitable[None]],
+        model_options: Callable[[], Any] = lambda: (),
     ) -> None:
         self._role_service = role_service
         self._role_presenter = role_presenter
         self._card_import_service = card_import_service
         self._card_export_service = card_export_service
         self._publish_event = publish_event
+        self._model_options = model_options
+
+    async def _changed(self, role_id: str) -> None:
+        await self._publish_event(
+            {
+                "id": "",
+                "type": "event",
+                "method": "roles.updated",
+                "payload": {"role_id": role_id},
+            }
+        )
 
     async def handle(
         self, method: str, payload: dict[str, Any]
     ) -> dict[str, Any] | None:
+        """Notify persisted changes even if later cleanup or session work fails."""
+        mutation = method in {
+            "roles.create",
+            "roles.update",
+            "roles.updateLocal",
+            "roles.delete",
+            "roles.assets.add",
+            "roles.assets.update",
+            "roles.cardImport.commit",
+        }
+        target = (
+            payload.get("update", payload) if method == "roles.updateLocal" else payload
+        )
+        role_id = str(target.get("role_id", ""))
+        store = self._role_service.repository.store
+        before_role = store.get_role(role_id) if mutation else None
+        before = before_role.to_dict() if before_role is not None else None
+        notified = False
+
+        async def changed(changed_id: str) -> None:
+            nonlocal notified
+            notified = True
+            await self._changed(changed_id)
+
+        try:
+            return await self._handle(method, payload, changed)
+        except BaseException as error:
+            if mutation and not notified:
+                try:
+                    after_role = store.get_role(role_id)
+                    after = after_role.to_dict() if after_role is not None else None
+                    if before != after:
+                        await changed(role_id)
+                except BaseException as notification_error:
+                    error.add_note(f"已提交角色的更新通知失败: {notification_error}")
+            raise
+
+    async def _handle(
+        self,
+        method: str,
+        payload: dict[str, Any],
+        changed: Callable[[str], Awaitable[None]],
+    ) -> dict[str, Any] | None:
+        """Requests arrive validated and with owned preparations held by the dispatcher."""
+        service = self._role_service
         if method == "roles.list":
             return {
                 "roles": [
                     self._role_presenter.serialize(role)
-                    for role in self._role_service.repository.list_roles()
+                    for role in service.repository.list_roles()
+                ]
+            }
+        if method == "roles.modelOptions":
+            return {
+                "registrations": [
+                    {"id": item.id, "model": item.model, "effort": item.effort}
+                    for item in self._model_options()
                 ]
             }
         if method == "roles.create":
-            aggregate = await self._role_service.create_role_async(
-                role_id=str(payload.get("role_id") or "").strip() or None,
-                name=str(payload.get("name") or ""),
-                description=str(payload.get("description") or ""),
-                system_prompt=str(payload.get("system_prompt") or ""),
-                background=str(payload.get("background") or ""),
-                profile=self._dict_payload(payload, "profile"),
-                runtime_config=self._dict_payload(payload, "runtime_config"),
-                avatar_source=str(payload.get("avatar_source") or "").strip() or None,
-                illustration_sources=self._string_list_payload(
-                    payload, "illustration_sources"
-                ),
+            profile = RoleProfile.from_legacy(
+                system_prompt=payload["system_prompt"],
+                background=payload.get("background", ""),
+            ).to_dict()
+            profile["character"].update(payload.get("profile", {}).get("character", {}))
+            runtime_patch = dict(payload.get("runtime_patch", {}))
+            bindings = runtime_patch.get("mood_illustration_bindings", {})
+            if any(value is not None for value in bindings.values()):
+                raise ValueError("新角色尚无可绑定的素材")
+            if "mood_illustration_bindings" in runtime_patch:
+                runtime_patch["mood_illustration_bindings"] = {}
+            normalize_mood_patch(runtime_patch, {}, runtime_patch, set())
+            aggregate = await service.create_role_async(
+                role_id=payload["role_id"],
+                name=payload["name"],
+                system_prompt=payload["system_prompt"],
+                description=payload.get("description", ""),
+                background=payload.get("background", ""),
+                profile=profile,
+                runtime_config=runtime_patch,
+                avatar_source=payload.get("avatar_source"),
             )
+            await changed(aggregate.role.id)
             return {"role": self._role_presenter.serialize(aggregate.role)}
-        if method in {
-            "roles.cardImport.preview",
-            "roles.cardImport.commit",
-            "roles.cardImport.cancel",
-        }:
-            service = self._card_import_service
-            if service is None:
+        if method.startswith("roles.cardImport."):
+            if self._card_import_service is None:
                 raise RuntimeError("role card import service unavailable")
-            operation = {
-                "roles.cardImport.preview": "preview",
-                "roles.cardImport.commit": "commit",
-                "roles.cardImport.cancel": "cancel",
-            }[method]
-            handler = getattr(service, operation, None)
-            if not callable(handler):
-                raise RuntimeError(
-                    f"role card import service lacks {operation} operation"
+            handlers = {
+                "roles.cardImport.preview": self._card_import_service.preview,
+                "roles.cardImport.commit": self._card_import_service.commit,
+                "roles.cardImport.cancel": self._card_import_service.cancel,
+            }
+            if method not in handlers:
+                return None
+            result = await handlers[method](payload)
+            if method == "roles.cardImport.commit":
+                role_id = result["role"]["id"]
+                await changed(role_id)
+                result["role"] = self._role_presenter.serialize(
+                    service.repository.get_required(role_id)
                 )
-            argument = dict(payload)
-            result = handler(argument)
-            if inspect.isawaitable(result):
-                result = await result
-            if hasattr(result, "to_dict") and callable(result.to_dict):
-                result = result.to_dict()
-            if not isinstance(result, dict):
-                raise RuntimeError(
-                    f"role card import {operation} returned invalid payload"
-                )
-            if operation == "commit":
-                role = result.get("role")
-                role_id = (
-                    str(role.get("id") or "").strip() if isinstance(role, dict) else ""
-                )
-                if not role_id:
-                    raise RuntimeError("role card import commit returned no role")
-                result = {
-                    **result,
-                    "role": self._role_presenter.serialize(
-                        self._role_service.repository.get_required(role_id)
-                    ),
-                }
             return result
-        if method in {
-            "roles.cardExport.preview",
-            "roles.cardExport.read",
-            "roles.cardExport.release",
-        }:
+        if method.startswith("roles.cardExport."):
             if self._card_export_service is None:
                 raise RuntimeError("role card export service unavailable")
             handlers = {
                 "roles.cardExport.preview": self._card_export_service.preview,
-                "roles.cardExport.read": self._card_export_service.read,
                 "roles.cardExport.release": self._card_export_service.release,
             }
+            if method not in handlers:
+                return None
             return await handlers[method](payload)
-        if method == "roles.update":
-            if "proactive" in payload:
-                raise ValueError("主动设置请通过主动推送插件保存")
-            role_id = str(payload.get("role_id") or "")
-            previous = self._role_service.repository.get_required(role_id)
-            update_kwargs: dict[str, Any] = {
-                "name": payload.get("name"),
-                "description": payload.get("description"),
-                "system_prompt": payload.get("system_prompt"),
-                "background": payload.get("background"),
-                "runtime_config": self._dict_payload(payload, "runtime_config"),
-            }
-            if "profile" in payload:
-                update_kwargs["profile"] = self._merge_profile_payload(
-                    previous.profile.to_dict(),
-                    self._dict_payload(payload, "profile"),
-                )
-            aggregate = await self._role_service.update_role_async(
-                role_id,
-                **update_kwargs,
-                avatar_source=str(payload.get("avatar_source") or "").strip() or None,
-                avatar_asset=str(payload.get("avatar_asset") or "").strip() or None,
-                chat_background=str(payload.get("chat_background") or "").strip()
-                or None,
-                clear_chat_background=bool(payload.get("clear_chat_background")),
-                clear_avatar=bool(payload.get("clear_avatar")),
-                illustration_sources=self._string_list_payload(
-                    payload, "illustration_sources"
-                ),
-                illustration_category_id=(
-                    str(payload.get("illustration_category_id") or "").strip() or None
-                ),
-                removed_illustrations=self._string_list_payload(
-                    payload, "removed_illustrations"
-                ),
-                clear_illustrations=bool(payload.get("clear_illustrations")),
-                asset_categories=self._dict_list_payload(payload, "asset_categories"),
-                asset_category_bindings=self._string_dict_payload(
-                    payload, "asset_category_bindings"
-                ),
-                plugin_drafts=self._dict_payload(payload, "plugin_drafts"),
-            )
-            await self._publish_event(
-                {
-                    "id": "",
-                    "type": "event",
-                    "method": "roles.updated",
-                    "payload": {"role_id": role_id},
+        if method in {"roles.update", "roles.updateLocal"}:
+            extensions: dict[str, Any] = {}
+            if method == "roles.updateLocal":
+                if caller_scope.get() != "local":
+                    raise ValueError("插件角色扩展仅本机可用")
+                extensions = {
+                    "plugin_drafts": payload.get("plugin_drafts"),
+                    "runtime_unset": payload.get("runtime_unset"),
                 }
+                runtime_patch = {
+                    **payload.get("runtime_set", {}),
+                    **payload["update"].get("runtime_patch", {}),
+                }
+                payload = payload["update"]
+            else:
+                runtime_patch = payload.get("runtime_patch")
+            fields = dict(payload.get("fields", {}))
+            profile_patch = fields.pop("profile", None)
+            aggregate = await service.update_role_async(
+                payload["role_id"],
+                **fields,
+                profile_patch=profile_patch,
+                runtime_patch=runtime_patch,
+                avatar_source=payload.get("avatar_source"),
+                **extensions,
             )
+            await changed(aggregate.role.id)
+            return {"role": self._role_presenter.serialize(aggregate.role)}
+        if method == "roles.assets.add":
+            aggregate = await service.update_role_async(
+                payload["role_id"],
+                illustration_sources=payload["illustration_sources"],
+                illustration_category_id=payload.get("category_id"),
+            )
+            await changed(aggregate.role.id)
+            return {"role": self._role_presenter.serialize(aggregate.role)}
+        if method == "roles.assets.update":
+            required = list(payload.get("removed_asset_keys", [])) + list(
+                payload.get("asset_category_bindings", {})
+            )
+            changes: dict[str, Any] = {
+                "asset_categories": payload.get("asset_categories"),
+                "asset_category_bindings_patch": payload.get("asset_category_bindings"),
+                "removed_illustrations": payload.get("removed_asset_keys"),
+                "runtime_patch": payload.get("runtime_patch"),
+            }
+            for key, internal, clearing in (
+                ("avatar_asset_key", "avatar_asset", "clear_avatar"),
+                (
+                    "chat_background_asset_key",
+                    "chat_background",
+                    "clear_chat_background",
+                ),
+            ):
+                if key in payload:
+                    if payload[key] is None:
+                        changes[clearing] = True
+                    else:
+                        required.append(payload[key])
+                        changes[internal] = payload[key]
+            aggregate = await service.update_role_async(
+                payload["role_id"], required_asset_keys=required, **changes
+            )
+            await changed(aggregate.role.id)
             return {"role": self._role_presenter.serialize(aggregate.role)}
         if method == "roles.delete":
-            role_id = str(payload.get("role_id") or "").strip()
-            self._role_service.repository.get_required(role_id)
-            # The role's accounts go first, through their loaded plugins; a
-            # failed cleanup keeps the role so the deletion can be retried.
+            role_id = payload["role_id"]
+            service.repository.get_required(role_id)
             deleted_accounts = (
-                await self._role_service.repository.store.accounts.delete_role_accounts(
-                    role_id
-                )
+                await service.repository.store.accounts.delete_role_accounts(role_id)
             )
-            deleted, session_deleted = self._role_service.delete_role(role_id)
+            deleted, session_deleted = service.delete_role(role_id)
+            await changed(role_id)
             return {
                 "deleted": deleted,
                 "session_deleted": session_deleted,
                 "deleted_accounts": deleted_accounts,
             }
-        # `roles.pets.import` / `.remove` / `.select` used to live here. They are
-        # now `desktop_pet.pets.*`, registered by the plugin that owns
-        # them (#181-D), so the core bridge no longer knows what a pet package
-        # is — and the desktop's package manager, which is now plugin UI, can
-        # only reach its own namespace anyway.
         return None
-
-    @staticmethod
-    def _dict_payload(payload: dict[str, Any], key: str) -> dict[str, Any] | None:
-        value = payload.get(key)
-        return dict(value) if isinstance(value, dict) else None
-
-    @staticmethod
-    def _merge_profile_payload(
-        current: dict[str, Any], patch: dict[str, Any] | None
-    ) -> dict[str, Any]:
-        """Applies one bridge profile patch without discarding unrelated role fields."""
-        if patch is None:
-            return dict(current)
-        merged = dict(current)
-        for key, value in patch.items():
-            existing = merged.get(key)
-            if isinstance(existing, dict) and isinstance(value, dict):
-                merged[key] = {**existing, **value}
-            else:
-                merged[key] = value
-        return merged
-
-    @staticmethod
-    def _list_payload(payload: dict[str, Any], key: str) -> list[Any] | None:
-        value = payload.get(key)
-        return list(value) if isinstance(value, list) else None
-
-    @staticmethod
-    def _string_list_payload(payload: dict[str, Any], key: str) -> list[str] | None:
-        value = payload.get(key)
-        if not isinstance(value, list):
-            return None
-        return [str(item) for item in value if str(item).strip()]
-
-    @staticmethod
-    def _dict_list_payload(
-        payload: dict[str, Any], key: str
-    ) -> list[dict[str, Any]] | None:
-        value = payload.get(key)
-        if not isinstance(value, list):
-            return None
-        return [dict(item) for item in value if isinstance(item, dict)]
-
-    @staticmethod
-    def _string_dict_payload(
-        payload: dict[str, Any], key: str
-    ) -> dict[str, str] | None:
-        value = payload.get(key)
-        if not isinstance(value, dict):
-            return None
-        return {str(path): str(category_id) for path, category_id in value.items()}

@@ -459,7 +459,9 @@ async def test_process_close_cancels_work_and_releases_all_connections(
 
     monkeypatch.setattr(local_bridge.service, "handle", handle)
     async with clients(local_bridge) as (first, second):
-        await first.send("roles.create")
+        await first.send(
+            "roles.create", {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
+        )
         await asyncio.wait_for(started.wait(), 3)
         await asyncio.wait_for(local_bridge.aclose(), 3)
         assert cancelled.is_set()
@@ -585,7 +587,9 @@ async def test_local_controls_bypass_busy_mutation_but_internal_invoke_cannot_ca
     local_bridge.set_local_control(control)
     monkeypatch.setattr(local_bridge.service, "handle", handle)
     async with clients(local_bridge) as (first, second):
-        await first.send("roles.create", {"name": "Mira", "system_prompt": "test"})
+        await first.send(
+            "roles.create", {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
+        )
         await entered.wait()
         forbidden = await local_bridge.invoke(
             {"id": "public", "method": "remote.devices.revoke", "payload": {}}

@@ -32,7 +32,12 @@ export function useWebNavigation(options: {
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [options.hasUnsavedChanges]);
+  const openView = async (view: WebViewState) => {
+    try { return await owner.current?.openView(view) ?? false; }
+    catch (error) { latest.current.report(error); return false; }
+  };
   return {
+    openView,
     openRole: (id: string) => { void owner.current?.openRole(id).catch(error => latest.current.report(error)); },
     backToRoles: () => owner.current?.backToRoles(),
     openImage: (key: string) => owner.current?.openImage(key),

@@ -4,9 +4,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 import os
+import re
+from pydantic import TypeAdapter
 from typing import Any
 from .admission import PreparedPayload
-from .contracts.resources import ClientPreparedAttachment, FilePurpose
+from .contracts.resources import (
+    ClientPreparedAttachment,
+    FilePurpose,
+    ClientFileContext,
+    LocalFileImportRequest,
+)
 from .file_policy import file_policy
 from .resources import ClientResources
 from .uploads import RemoteUploads, UPLOAD_TTL_SECONDS
@@ -52,15 +59,28 @@ class ClientFiles:
         name: str,
         content_type: str,
         authorize,
+        role_draft_id: str | None = None,
     ) -> ClientPreparedAttachment:
         """Both input transports use the same validation and ownership record."""
-        if purpose != "role_card" and self.resources.roles.get_role(role_id) is None:
+        context = {"purpose": purpose}
+        if role_id:
+            context["roleId"] = role_id
+        if role_draft_id is not None:
+            context["roleDraftId"] = role_draft_id
+        TypeAdapter(ClientFileContext).validate_python(context)
+        if role_draft_id is not None:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", role_draft_id):
+                raise ValueError("角色草稿标识无效")
+            if self.resources.roles.get_role(role_draft_id) is not None:
+                raise ValueError("角色草稿已创建")
+        elif purpose != "role_card" and self.resources.roles.get_role(role_id) is None:
             raise ValueError("角色不存在")
         identifier, _, _ = await self.uploads.receive(
             chunks,
             device_id=scope,
             role_id=role_id,
             purpose=purpose,
+            role_draft_id=role_draft_id,
             name=name,
             content_type=content_type,
             authorize=authorize,
@@ -99,6 +119,8 @@ class ClientFiles:
         if method == "files.importLocal":
             if scope != "local":
                 raise ValueError("仅本机文件选择可用")
+            payload = LocalFileImportRequest.model_validate(payload).model_dump()
+            context = payload["context"]
             source = Path(payload["source"])
             root = self.workspace / "private_runtime" / "imports" / "client-files"
             canonical = source.resolve(strict=True)
@@ -126,8 +148,9 @@ class ClientFiles:
             result = await self.receive(
                 chunks(),
                 scope=scope,
-                purpose=payload["purpose"],
-                role_id=payload.get("role_id", ""),
+                purpose=context["purpose"],
+                role_id=context.get("roleId", ""),
+                role_draft_id=context.get("roleDraftId"),
                 name=payload.get("name") or source.name,
                 content_type="",
                 authorize=lambda: None,
@@ -135,8 +158,120 @@ class ClientFiles:
             return result.model_dump()
         return None
 
+    def role_input(
+        self,
+        attachment_id: str,
+        *,
+        purpose: FilePurpose,
+        role_id: str = "",
+        draft_id: str | None = None,
+    ) -> Path:
+        """Resolve the exact prepared purpose, applicant and existing/draft target."""
+        scope = caller_scope.get()
+        record = self.uploads.describe(attachment_id, device_id=scope)
+        if (
+            record.get("purpose", "chat") != purpose
+            or record.get("role_id", "") != role_id
+            or record.get("role_draft_id") != draft_id
+        ):
+            raise ValueError("附件用途或角色目标不匹配")
+        return self.uploads.resolve(attachment_id, device_id=scope, role_id=role_id)
+
+    def check_role_card_cleanup(self, attachment_id: str) -> None:
+        """Allow missing/expired cleanup without admitting a foreign or wrong-purpose input."""
+        record = self.uploads.describe_for_cleanup(
+            attachment_id, device_id=caller_scope.get()
+        )
+        if record is not None and (
+            record.get("purpose", "chat") != "role_card"
+            or record.get("role_id", "")
+            or record.get("role_draft_id") is not None
+        ):
+            raise ValueError("附件用途或角色目标不匹配")
+
+    def _prepare_role(self, method: str, payload: dict[str, Any]) -> PreparedPayload:
+        scope = caller_scope.get()
+        target = (
+            payload.get("update", payload) if method == "roles.updateLocal" else payload
+        )
+        role_id = target.get("role_id", "")
+        draft = method in {"roles.create", "roles.cardImport.commit"}
+        pinned: list[str] = []
+        result = dict(payload)
+        target = dict(target)
+
+        def pin(identifier: str, purpose: FilePurpose, *, card: bool = False) -> str:
+            existing_id = "" if draft or card else role_id
+            path = self.role_input(
+                identifier,
+                purpose=purpose,
+                role_id=existing_id,
+                draft_id=role_id if draft and not card else None,
+            )
+            self.uploads.pin(identifier, device_id=scope, role_id=existing_id)
+            pinned.append(identifier)
+            return str(path)
+
+        def release() -> None:
+            for identifier in pinned:
+                self.uploads.release(identifier)
+
+        try:
+            if method == "roles.cardImport.preview":
+                pin(payload["attachment_id"], "role_card", card=True)
+            elif method == "roles.cardImport.commit":
+                overrides = dict(payload.get("overrides") or {})
+                if "avatar_attachment_id" in overrides:
+                    identifier = overrides.pop("avatar_attachment_id")
+                    overrides["avatar_source"] = (
+                        pin(identifier, "role_asset") if identifier is not None else ""
+                    )
+                result["overrides"] = overrides
+            elif method == "roles.assets.add":
+                source = payload["source"]
+                if source["kind"] == "prepared":
+                    result["illustration_sources"] = [
+                        pin(item, "role_asset") for item in source["attachment_ids"]
+                    ]
+                else:
+                    ref = source["resource_id"]
+                    address = self.resources.address(ref)
+                    if address.get("kind") != "message":
+                        raise ValueError("只能使用消息图片")
+                    resource = self.resources.describe(ref, scope)
+                    if resource.kind != "image" or resource.availability != "available":
+                        raise ValueError("消息图片不可用")
+                    result["illustration_sources"] = [
+                        str(
+                            self.resources.canonical(
+                                self.resources.source(ref, scope)[0]
+                            )
+                        )
+                    ]
+            elif "avatar_attachment_id" in target:
+                target["avatar_source"] = pin(
+                    target.pop("avatar_attachment_id"), "role_asset"
+                )
+                if method == "roles.updateLocal":
+                    result["update"] = target
+                else:
+                    result = target
+        except BaseException:
+            release()
+            raise
+        return PreparedPayload(result, lambda: None, release)
+
     def prepare(self, method: str, payload: dict[str, Any]) -> PreparedPayload:
         """Receipt precheck precedes this conversion; fingerprints retain input IDs."""
+        if method in {
+            "roles.create",
+            "roles.update",
+            "roles.updateLocal",
+            "roles.assets.add",
+            "roles.cardImport.preview",
+            "roles.cardImport.commit",
+        }:
+            return self._prepare_role(method, payload)
         scope, role_id = caller_scope.get(), str(payload.get("role_id", "")).strip()
         items = payload.get("media", []) if method == "chat.send" else []
         paths, pinned = [], []

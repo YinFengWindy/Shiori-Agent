@@ -1,3 +1,4 @@
+import type { RoleCreationController } from "../../../../client/src/roles/useRoleCreation";
 import { useState } from "react";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { TitleBar } from "../shell/TitleBar";
@@ -19,7 +20,8 @@ const alwaysVisible = () => true;
  * dismissal. Wiring only: the scene is `OnboardingStage`; the settings detour
  * reuses the real 设置 › 模型 page, laid over the paused scene.
  */
-export function OnboardingPage({ controller, settingsController, windowMaximized }: {
+export function OnboardingPage({ roleCreation, controller, settingsController, windowMaximized }: {
+  roleCreation: RoleCreationController;
   controller: ReturnType<typeof useOnboardingController>;
   windowMaximized: boolean;
   settingsController: SettingsPageController;
@@ -42,7 +44,7 @@ export function OnboardingPage({ controller, settingsController, windowMaximized
         </div>
         <h1 className="sr-only">开始使用 Shiori</h1>
         {/* The scene stays mounted under the settings detour so 吟风 resumes at the same line. */}
-        <OnboardingStage controller={controller} paused={controller.settingsOpen} />
+        <OnboardingStage roleCreation={roleCreation} controller={controller} paused={controller.settingsOpen} />
         {controller.settingsOpen ? (
           <div className="absolute inset-x-0 bottom-0 top-[var(--titlebar-height)] z-[5] flex min-h-0 flex-col p-3 sm:p-5">
             <div className="surface-glass-strong motion-dialog-enter flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">

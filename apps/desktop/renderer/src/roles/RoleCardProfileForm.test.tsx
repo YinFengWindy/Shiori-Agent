@@ -41,7 +41,7 @@ describe("RoleCardProfileForm", () => {
   it("keeps unsaved values and draft summaries while editing each field independently", async () => {
     const profile: RoleProfileDraft = {
       character: { profile: "档案管理员", personality: "细心", behavior_rules: "诚实", response_constraints: "简洁", nickname: "小栞" },
-      import_provenance: { format: "chara_card_v2", creator: "作者" },
+      import_provenance: { ...{card_version:null,source:[],created_at:null,updated_at:null,imported_at:"",tags:[]}, format: "chara_card_v2", creator: "作者" },
     };
     let updated = profile;
     const view = await mountTestComponent(<DraftForm initial={profile} onUpdate={(next) => { updated = next; }} />);

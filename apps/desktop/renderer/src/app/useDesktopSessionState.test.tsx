@@ -58,7 +58,6 @@ async function mountSession() {
     controller = useDesktopSessionState({
       store, activeRoleIdRef, setActiveRoleId, feedback: feedback.reporter,
       mainViewRef: useLatestRef({ kind: "chat" as const }), openRoleRequestIdRef: useRef(0),
-      setActiveIllustration: () => {}, setSelectedAvatarAsset: () => {}, setSelectedChatBackground: () => {},
       applyRoleSnapshot: role => { setActiveRoleId(role.id); activeRoleIdRef.current = role.id; },
       buildNavigationEntry: (view, roleId = "") => ({ view, activeRoleId: roleId, settingsSection: "models", settingsSubsection: "" }),
       pushNavigationEntry: entry => history.push(entry.activeRoleId), replaceNavigationEntry: () => {},

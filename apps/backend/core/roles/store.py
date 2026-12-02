@@ -24,6 +24,7 @@ from .models import (
 from shiori_sdk.values import normalize_rel_path, now_iso
 from .extensions import RoleExtensions
 from .profile_models import RoleProfile
+from .mood_patch import normalize_mood_patch
 
 
 class RoleStore:
@@ -212,6 +213,11 @@ class RoleStore:
         background: str | None = None,
         profile: RoleProfile | dict[str, Any] | None = None,
         runtime_config: dict[str, Any] | None = None,
+        profile_patch: dict[str, Any] | None = None,
+        runtime_patch: dict[str, Any] | None = None,
+        runtime_unset: list[str] | None = None,
+        asset_category_bindings_patch: dict[str, str | None] | None = None,
+        required_asset_keys: list[str] | None = None,
         memory_init_state: dict[str, Any] | None = None,
         avatar_source: str | Path | None = None,
         avatar_asset: str | None = None,
@@ -240,6 +246,67 @@ class RoleStore:
             for index, role in enumerate(roles):
                 if role.id != role_id:
                     continue
+                previous_assets = self._asset_references(role)
+                previous_runtime = deepcopy(role.runtime_config)
+                previous_illustrations = set(role.illustrations)
+                created_assets: list[str] = []
+                if required_asset_keys is not None:
+                    if any(key not in previous_assets for key in required_asset_keys):
+                        raise ValueError("角色素材不存在")
+                if profile_patch is not None:
+                    profile = role.profile.to_dict()
+                    profile["character"] = {
+                        **profile["character"],
+                        **profile_patch.get("character", {}),
+                    }
+                if runtime_patch is not None or runtime_unset:
+                    runtime_config = deepcopy(role.runtime_config)
+                    for key in runtime_unset or []:
+                        runtime_config.pop(key, None)
+                    for key, value in (runtime_patch or {}).items():
+                        if key == "mood_illustration_bindings":
+                            bindings = dict(runtime_config.get(key) or {})
+                            for mood, asset in value.items():
+                                mood = str(mood).strip()
+                                if not mood:
+                                    raise ValueError("心情名称不能为空")
+                                if asset is None:
+                                    bindings.pop(mood, None)
+                                else:
+                                    if asset not in role.illustrations:
+                                        raise ValueError("心情素材不存在")
+                                    bindings[mood] = asset
+                            runtime_config[key] = bindings
+                        else:
+                            runtime_config[key] = value
+                if asset_category_bindings_patch is not None or (
+                    asset_category_bindings is None
+                    and asset_categories is not None
+                    and (removed_illustrations or clear_illustrations)
+                ):
+                    # Retired illustrations must not carry an old category into
+                    # validation of this patch. Files still retire after commit.
+                    asset_category_bindings = (
+                        {}
+                        if clear_illustrations
+                        else dict(role.asset_category_bindings)
+                    )
+                    for key in removed_illustrations or []:
+                        asset_category_bindings.pop(normalize_rel_path(key) or "", None)
+                    default_category = (
+                        asset_categories[0]
+                        if asset_categories
+                        else role.asset_categories[0]
+                    )
+                    default_id = (
+                        default_category["id"]
+                        if isinstance(default_category, dict)
+                        else default_category.id
+                    )
+                    for key, value in (asset_category_bindings_patch or {}).items():
+                        asset_category_bindings[key] = (
+                            value if value is not None else default_id
+                        )
                 self._update_fields(
                     role,
                     name=name,
@@ -260,21 +327,54 @@ class RoleStore:
                     asset_category_bindings=asset_category_bindings,
                 )
                 extension_data = self.extensions.prepare_save(role_id, plugin_drafts)
-                self._update_asset_files(
-                    role,
-                    avatar_source=avatar_source,
-                    avatar_asset=avatar_asset,
-                    chat_background=chat_background,
-                    clear_chat_background=clear_chat_background,
-                    clear_avatar=clear_avatar,
-                    illustration_sources=illustration_sources,
-                    illustration_category_id=illustration_category_id,
-                    removed_illustrations=removed_illustrations,
-                    clear_illustrations=clear_illustrations,
-                )
-                role.updated_at = now_iso()
-                roles[index] = role
-                self._repository.save_roles(roles, plugin_data=extension_data)
+                try:
+                    self._update_asset_files(
+                        role,
+                        created_assets=created_assets,
+                        avatar_source=avatar_source,
+                        avatar_asset=avatar_asset,
+                        chat_background=chat_background,
+                        clear_chat_background=clear_chat_background,
+                        clear_avatar=clear_avatar,
+                        illustration_sources=illustration_sources,
+                        illustration_category_id=illustration_category_id,
+                        removed_illustrations=removed_illustrations,
+                        clear_illustrations=clear_illustrations,
+                    )
+                    bindings = role.runtime_config.get("mood_illustration_bindings")
+                    removed_bindings: set[str] = set()
+                    removed_assets = previous_illustrations - set(role.illustrations)
+                    if isinstance(bindings, dict) and removed_assets:
+                        removed_bindings = {
+                            key
+                            for key, value in bindings.items()
+                            if value in removed_assets
+                        }
+                        role.runtime_config["mood_illustration_bindings"] = {
+                            key: value
+                            for key, value in bindings.items()
+                            if key not in removed_bindings
+                        }
+                    normalize_mood_patch(
+                        role.runtime_config,
+                        previous_runtime,
+                        runtime_patch,
+                        removed_bindings,
+                    )
+                    role.updated_at = now_iso()
+                    roles[index] = role
+                    self._repository.save_roles(roles, plugin_data=extension_data)
+                except BaseException as error:
+                    for key in created_assets:
+                        try:
+                            self._assets.remove(key)
+                        except OSError as cleanup_error:
+                            error.add_note(f"角色素材回滚失败: {cleanup_error}")
+                    raise
+                # Only retire files after the manifest has committed, and only
+                # when no surviving avatar/background/illustration refers to them.
+                for key in previous_assets - self._asset_references(role):
+                    self._assets.remove(key)
                 return role
         raise RoleNotFoundError(role_id)
 
@@ -403,10 +503,19 @@ class RoleStore:
         role.asset_categories = next_categories
         role.asset_category_bindings = next_bindings
 
+    @staticmethod
+    def _asset_references(role: RoleRecord) -> set[str]:
+        return {
+            key
+            for key in [role.avatar, role.chat_background, *role.illustrations]
+            if key
+        }
+
     def _update_asset_files(
         self,
         role: RoleRecord,
         *,
+        created_assets: list[str],
         avatar_source: str | Path | None,
         avatar_asset: str | None,
         chat_background: str | None,
@@ -418,11 +527,10 @@ class RoleStore:
         clear_illustrations: bool,
     ) -> None:
         if clear_avatar:
-            self._assets.remove(role.avatar)
             role.avatar = None
         if avatar_source is not None:
-            self._assets.remove(role.avatar)
             role.avatar = self.import_asset(role.id, avatar_source, prefix="avatar")
+            created_assets.append(role.avatar)
         if avatar_asset is not None:
             clean_avatar_asset = normalize_rel_path(avatar_asset)
             if clean_avatar_asset and not self._assets.is_role_asset_path(
@@ -440,9 +548,7 @@ class RoleStore:
                 raise ValueError(f"角色素材不存在: {clean_chat_background}")
             role.chat_background = clean_chat_background
         if clear_illustrations:
-            for rel_path in role.illustrations:
-                self._assets.remove(rel_path)
-            role.illustrations = []
+            self._remove_illustrations(role, list(role.illustrations))
             role.asset_category_bindings = {}
         self._remove_illustrations(role, removed_illustrations)
         if illustration_sources:
@@ -451,10 +557,11 @@ class RoleStore:
                 category_id = role.asset_categories[0].id
             if category_id not in {category.id for category in role.asset_categories}:
                 raise ValueError(f"角色素材分类不存在: {category_id}")
-            imported = [
-                self.import_asset(role.id, source, prefix="illustration")
-                for source in illustration_sources
-            ]
+            imported = []
+            for source in illustration_sources:
+                key = self.import_asset(role.id, source, prefix="illustration")
+                created_assets.append(key)
+                imported.append(key)
             role.illustrations.extend(imported)
             role.asset_category_bindings.update(
                 {path: category_id for path in imported}
@@ -482,7 +589,6 @@ class RoleStore:
                 role.avatar = None
             if role.chat_background == normalized:
                 role.chat_background = None
-            self._assets.remove(normalized)
             role.asset_category_bindings.pop(normalized, None)
         role.illustrations = kept
 

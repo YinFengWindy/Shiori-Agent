@@ -99,11 +99,11 @@ test("preload forwards original-path and directory picks without granting media 
   ]);
 });
 
-test("preload exposes only the role export snapshot ID to the native save channel", async () => {
+test("preload exposes only the resource ID to the native save channel", async () => {
   const calls: unknown[] = [];
-  const api = await loadPreload(async (channel, options) => { calls.push({ channel, options }); return { saved: false }; });
-  assert.deepEqual(await api.saveRoleCardExport("snapshot"), { saved: false });
-  assert.deepEqual(calls, [{ channel: "desktop:save-role-card", options: "snapshot" }]);
+  const api = await loadPreload(async (channel, options) => { calls.push({ channel, options }); return { status: "cancelled" }; });
+  assert.deepEqual(await api.clientFiles.save("snapshot"), { status: "cancelled" });
+  assert.deepEqual(calls, [{ channel: "desktop:client-resource-save", options: "snapshot" }]);
 });
 
 test("preload reads and acknowledges retained notification targets and removes click listeners", async () => {

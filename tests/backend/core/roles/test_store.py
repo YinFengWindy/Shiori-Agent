@@ -267,3 +267,133 @@ async def test_deleting_a_role_forgets_the_user_identity_on_its_accounts(tmp_pat
     await store.accounts.delete_role_accounts("mira")
 
     assert store.identities.list() == []
+
+
+def test_clearing_shared_avatar_keeps_illustration_file(tmp_path):
+    store = RoleStore(tmp_path)
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image")
+    role = store.create_role(
+        name="Role", system_prompt="role", role_id="role", illustration_sources=[source]
+    )
+    key = role.illustrations[0]
+    store.update_role(role.id, avatar_asset=key)
+    store.update_role(role.id, clear_avatar=True)
+    assert (store.roles_dir / key).read_bytes() == b"image"
+
+
+def test_asset_removal_prunes_mood_binding(tmp_path):
+    store = RoleStore(tmp_path)
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image")
+    role = store.create_role(
+        name="Role", system_prompt="role", role_id="role", illustration_sources=[source]
+    )
+    key = role.illustrations[0]
+    store.update_role(
+        role.id,
+        runtime_config={
+            "mood_catalog": ["happy"],
+            "default_mood": "happy",
+            "mood_illustration_bindings": {"happy": key},
+        },
+    )
+    role = store.update_role(role.id, removed_illustrations=[key])
+    assert "happy" not in role.runtime_config["mood_illustration_bindings"]
+
+
+def test_failed_asset_update_retains_old_files_and_removes_new_copy(
+    tmp_path, monkeypatch
+):
+    store = RoleStore(tmp_path)
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image")
+    role = store.create_role(
+        name="Role",
+        system_prompt="role",
+        role_id="role",
+        avatar_source=source,
+        illustration_sources=[source],
+    )
+    default_category = role.asset_categories[0].to_dict()
+    role = store.update_role(
+        role.id,
+        asset_categories=[default_category, {"id": "extra", "name": "Extra"}],
+        asset_category_bindings_patch={role.illustrations[0]: "extra"},
+    )
+    original = set((store.assets_dir / role.id).iterdir())
+
+    def fail(*args, **kwargs):
+        raise PermissionError("manifest unavailable")
+
+    monkeypatch.setattr(store._repository, "save_roles", fail)
+    with pytest.raises(PermissionError, match="manifest unavailable"):
+        store.update_role(
+            role.id,
+            avatar_source=source,
+            asset_categories=[default_category],
+            removed_illustrations=role.illustrations,
+        )
+    assert set((store.assets_dir / role.id).iterdir()) == original
+    assert all(path.read_bytes() == b"image" for path in original)
+    unchanged = store.get_role(role.id)
+    assert unchanged is not None and unchanged.to_dict() == role.to_dict()
+
+
+def test_role_patches_keep_disjoint_fields_provenance_and_plugin_runtime(tmp_path):
+    store = RoleStore(tmp_path)
+    store.create_role(
+        role_id="role",
+        name="Role",
+        system_prompt="role",
+        profile={
+            "character": {"profile": "initial", "behavior_rules": "rule"},
+            "import_provenance": {"format": "ccv3", "creator": "author"},
+        },
+        runtime_config={
+            "plugin_owned": {"nested": True},
+            "dialogue_model_registration_id": "first",
+        },
+    )
+    store.update_role(
+        "role",
+        profile_patch={"character": {"nickname": "nick"}},
+        runtime_patch={"natural_chat_enabled": False},
+    )
+    store.update_role(
+        "role",
+        profile_patch={"character": {"personality": "new"}},
+        runtime_patch={"dialogue_model_registration_id": "second"},
+    )
+    role = store.get_role("role")
+    assert (
+        role.profile.character.nickname == "nick"
+        and role.profile.character.personality == "new"
+    )
+    assert role.profile.import_provenance.creator == "author"
+    assert role.runtime_config["plugin_owned"] == {"nested": True}
+    assert role.runtime_config["natural_chat_enabled"] is False
+    assert role.runtime_config["dialogue_model_registration_id"] == "second"
+
+
+def test_mood_binding_patch_preserves_independent_unillustrated_moods(tmp_path):
+    store = RoleStore(tmp_path)
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image")
+    role = store.create_role(
+        role_id="role",
+        name="Role",
+        system_prompt="role",
+        illustration_sources=[source],
+        runtime_config={"mood_catalog": ["无图"], "default_mood": "无图"},
+    )
+    key = role.illustrations[0]
+    bound = store.update_role(
+        "role", runtime_patch={"mood_illustration_bindings": {"开心": key}}
+    )
+    assert bound.runtime_config["mood_catalog"] == ["无图", "开心"]
+    assert bound.runtime_config["default_mood"] == "无图"
+    unbound = store.update_role("role", removed_illustrations=[key])
+    assert unbound.runtime_config["mood_catalog"] == ["无图"]
+    assert unbound.runtime_config["mood_illustration_bindings"] == {}
+    assert unbound.runtime_config["default_mood"] == "无图"
