@@ -3,6 +3,8 @@ import { before, test } from "node:test";
 import { act } from "react";
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk";
 import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { desktopClientHost } from "../client/desktopClientHost";
 import type { PhoneConversation } from "./phoneClient";
 
 // Base UI's dialog reads browser globals when it loads: import after a window exists.
@@ -43,7 +45,9 @@ test("the chat page shows the conversation from the role's side and takes its ne
   const emit = (event: BridgeEvent) => listeners.forEach((listener) => listener(event));
   let unsubscribed = false;
   const view = await mountTestComponent(
-    <PhoneChatPage role={role} conversation={conversation} now={new Date("2026-09-29T12:00:00+08:00")} onBack={() => {}} />,
+    <ClientHostProvider host={desktopClientHost}>
+      <PhoneChatPage role={role} conversation={conversation} now={new Date("2026-09-29T12:00:00+08:00")} onBack={() => {}} />
+    </ClientHostProvider>,
     { windowGlobals: { miraDesktop: {
       localAssetUrl: (path: string) => path,
       onEvent: (listener: (event: BridgeEvent) => void) => {

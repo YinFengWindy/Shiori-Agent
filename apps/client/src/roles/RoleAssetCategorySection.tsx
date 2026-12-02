@@ -1,3 +1,4 @@
+import React from "react";
 import { CaretRight, PaperPlaneTilt, Trash, UploadSimple } from "@phosphor-icons/react";
 import { useRoleAssetUrl } from "./useRoleAssetUrl";
 import { compactPressableClass, cx, type RoleAssetCategory } from "@yinfengwindy/shiori-sdk";

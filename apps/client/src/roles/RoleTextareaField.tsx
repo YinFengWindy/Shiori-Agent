@@ -1,3 +1,4 @@
+import React from "react";
 import { AutosizeTextarea, cx } from "@yinfengwindy/shiori-sdk";
 import type { CSSProperties } from "react";
 import { roleTextareaClass, roleFieldLabelClass } from "./roleEditorStyles";

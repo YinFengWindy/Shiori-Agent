@@ -1,4 +1,4 @@
-import type React from "react";
+import React from "react";
 import type { NewRoleFormState, RoleProfileDraft } from "./types";
 import { RoleCardProfileForm } from "./RoleCardProfileForm";
 

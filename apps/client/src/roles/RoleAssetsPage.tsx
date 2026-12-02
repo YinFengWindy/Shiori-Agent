@@ -1,5 +1,5 @@
 import type { ClientRole as RoleRecord } from "../api/responses.generated";
-import { useState } from "react";
+import React, { useState } from "react";
 import { useRoleAssetUrl } from "./useRoleAssetUrl";
 import { BackIcon } from "../shared/icons";
 import { cx, iconButtonClass, type RoleAssetCategory } from "@yinfengwindy/shiori-sdk";

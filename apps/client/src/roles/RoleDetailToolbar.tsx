@@ -1,3 +1,4 @@
+import React from "react";
 import { BackIcon } from "../shared/icons";
 import { cx, iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import { RoleDetailActions } from "./RoleDetailActions";

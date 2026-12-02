@@ -1,3 +1,4 @@
+import React from "react";
 import type {ReactNode} from "react";
 import {mountTestComponent as mount} from "@yinfengwindy/shiori-sdk/testing";
 import {ClientHostProvider,type ClientHost} from "../platform/ClientHost";

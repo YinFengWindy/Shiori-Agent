@@ -1,7 +1,7 @@
 import {useRoleAssetUrl} from "./useRoleAssetUrl";
 import { useEffect, useState } from "react";
 import { FileText, UploadSimple } from "@phosphor-icons/react";
-import type React from "react";
+import React from "react";
 import type { RoleCardImportState } from "./roleCardImportState";
 import type { NewRoleFormState } from "./types";
 import { compactButtonSizeClass, cx, ghostButtonSurfaceClass } from "@yinfengwindy/shiori-sdk";

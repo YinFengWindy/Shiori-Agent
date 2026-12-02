@@ -1,3 +1,4 @@
+import React from "react";
 import {Camera} from "@phosphor-icons/react";
 import {cx} from "@yinfengwindy/shiori-sdk";
 import {roleAvatarClass} from "./roleEditorStyles";

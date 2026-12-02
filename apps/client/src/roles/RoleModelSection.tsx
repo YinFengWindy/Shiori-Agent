@@ -1,3 +1,4 @@
+import React from "react";
 import type { ClientResponseMap } from "../api/responses.generated";
 import { useClientApplication } from "../application/ClientApplication";
 import { ClientNotice } from "../feedback/ClientNotice";

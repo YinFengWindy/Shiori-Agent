@@ -1,3 +1,4 @@
+import React from "react";
 import type { ClientRole as RoleRecord } from "../api/responses.generated";
 import { Plus, UploadSimple } from "@phosphor-icons/react";
 import { emptyStateLines } from "../shared/mascot/mascotLines";

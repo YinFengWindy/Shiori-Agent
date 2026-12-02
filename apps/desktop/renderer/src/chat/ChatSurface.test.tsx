@@ -73,8 +73,14 @@ function ConversationFixture({ role, roleId, session, children }: { role: Client
     return { request, sessions, resources: desktopResources };
   });
   useLayoutEffect(() => {
-    services.sessions.setRoles(role ? [role] : []);
-    services.sessions.updateSession(roleId, () => session);
+    let current = true;
+    // Real startup establishes identity before publishing its loaded role/session.
+    void services.sessions.identify().then(identified => {
+      if (!current || !identified) return;
+      services.sessions.setRoles(role ? [role] : []);
+      services.sessions.updateSession(roleId, () => session);
+    });
+    return () => { current = false; };
   }, [services, role, roleId, session]);
   return <ClientApplicationProvider services={services}><ClientHostProvider host={desktopClientHost}>
     <TestClientNavigation>{children}</TestClientNavigation>
@@ -148,7 +154,8 @@ describe("ChatSurface", () => {
     const otherRole = createRole({ id: "surface-other" });
     const desktop = {
       invoke: async ({ method }: { method: string }) => ({ id: "test", type: "response", method, error: null,
-        payload: method === "files.policy" ? { purpose: "chat", extensions: ["png"], mime_types: ["image/png"], max_file_bytes: 1024, max_count: 8, max_image_pixels: 40000000 } : { roles: [role, otherRole] } }),
+        payload: method === "files.policy" ? { purpose: "chat", extensions: ["png"], mime_types: ["image/png"], max_file_bytes: 1024, max_count: 8, max_image_pixels: 40000000 }
+          : method === "roles.modelOptions" ? { registrations: [] } : { roles: [role, otherRole] } }),
       readSettings: async () => ({ formData: { models: { registrations: [] } } }),
       localAssetUrl: (path: string) => `shiori-asset://local/${path}`,
       onEvent: () => () => undefined,
@@ -190,7 +197,7 @@ describe("ChatSurface", () => {
     const session = { ...createSession(), key: "role:suggestion-draft" };
     const element = () => chatSurfaceElement(role, role.id, { activeSession: session });
     const view = await mountTestComponent(element(), { windowGlobals: { miraDesktop: {
-      invoke: async () => ({ payload: { roles: [role] }, error: null }),
+      invoke: async ({ method }: { method: string }) => ({ payload: method === "roles.modelOptions" ? { registrations: [] } : { roles: [role] }, error: null }),
       readSettings: async () => ({ formData: { models: { registrations: [] } } }),
       localAssetUrl: (path: string) => `shiori-asset://local/${path}`, onEvent: () => () => undefined,
     } } });
@@ -431,16 +438,17 @@ describe("ChatSurface", () => {
   it("marks a new image with a dot instead of opening the role panel", async () => {
     let toggles = 0;
     const onToggle = () => { toggles += 1; };
-    const fakeDesktop = { invoke: async () => ({ payload: { roles: [] }, error: null }), readSettings: async () => ({ formData: { models: { registrations: [] } } }), localAssetUrl: (path: string) => `shiori-asset://local/${path}`, onEvent: () => () => undefined };
+    const role = createRole();
+    const fakeDesktop = { invoke: async ({ method }: { method: string }) => ({ payload: method === "roles.modelOptions" ? { registrations: [] } : { roles: [role] }, error: null }), readSettings: async () => ({ formData: { models: { registrations: [] } } }), localAssetUrl: (path: string) => `shiori-asset://local/${path}`, onEvent: () => () => undefined };
     const view = await mountTestComponent(
-      chatSurfaceElement(createRole(), "mira", { chatLatestImageSidebarCount: 0, onToggleChatLatestImageSidebar: onToggle }),
+      chatSurfaceElement(role, "mira", { chatLatestImageSidebarCount: 0, onToggleChatLatestImageSidebar: onToggle }),
       { windowGlobals: { miraDesktop: fakeDesktop } },
     );
     try {
       const toggle = () => view.container.querySelector('[data-testid="chat-panel-toggle"]');
       assert.equal(toggle()?.getAttribute("aria-label"), "展开角色面板");
       assert.equal(view.container.querySelector('[data-testid="chat-panel-toggle-badge"]'), null);
-      await view.render(chatSurfaceElement(createRole(), "mira", { chatLatestImageSidebarCount: 1, onToggleChatLatestImageSidebar: onToggle }));
+      await view.render(chatSurfaceElement(role, "mira", { chatLatestImageSidebarCount: 1, onToggleChatLatestImageSidebar: onToggle }));
       await act(async () => undefined);
       assert.equal(toggles, 0);
       assert.ok(view.container.querySelector('[data-testid="chat-panel-toggle-badge"]'));

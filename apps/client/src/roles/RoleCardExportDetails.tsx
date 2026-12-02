@@ -1,3 +1,4 @@
+import React from "react";
 import { CheckCircle, CaretRight } from "@phosphor-icons/react";
 import { cx } from "@yinfengwindy/shiori-sdk";
 import type { RoleCardExportFormat, RoleCardExportPreview } from "./types";

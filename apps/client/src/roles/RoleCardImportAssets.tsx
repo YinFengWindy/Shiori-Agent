@@ -1,3 +1,4 @@
+import React from "react";
 import { useRoleAssetUrl } from "./useRoleAssetUrl";
 import type { RoleCardImportAsset } from "./types";
 import { duplicateEmotionAssets } from "./roleCardImportSelectors";

@@ -3,6 +3,8 @@ import { before, test } from "node:test";
 import { act } from "react";
 import { changeInputValue } from "@yinfengwindy/shiori-sdk/testing";
 import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { desktopClientHost } from "../client/desktopClientHost";
 import type { PhoneConversation } from "./phoneClient";
 import type { PhoneApp } from "./phonePresentation";
 
@@ -56,7 +58,9 @@ test("group chat info: blocks, note saved and its draft kept, recent activity re
     "phone.listening.state": listeningState(false, null),
   };
   const view = await mountTestComponent(
-    <PhoneConversationScreens role={role} app={app} conversation={conversation} now={new Date("2026-09-29T12:00:00+08:00")} onBack={() => {}} />,
+    <ClientHostProvider host={desktopClientHost}>
+      <PhoneConversationScreens role={role} app={app} conversation={conversation} now={new Date("2026-09-29T12:00:00+08:00")} onBack={() => {}} />
+    </ClientHostProvider>,
     { windowGlobals: { miraDesktop: {
       localAssetUrl: (path: string) => path,
       onEvent: () => () => {},

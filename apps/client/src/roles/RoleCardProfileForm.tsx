@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import type { RoleProfileDraft } from "./types";
 import { CollapsibleField } from "../shared/ui/CollapsibleField";
 import { RoleTextareaField } from "./RoleTextareaField";

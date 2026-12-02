@@ -6,9 +6,10 @@ import pytest
 
 from agent.config_models import Config
 from bootstrap.app import AppRuntime, RuntimeFeatures
-from core.roles import RoleAggregateService, RoleStore
+from client_api.caller import ClientCaller
+from core.roles import RoleStore
 from desktop_bridge.role_presenter import DesktopRolePresenter
-from desktop_bridge.role_requests import DesktopRoleRequestHandler
+from desktop_bridge.server import DesktopBridgeServer
 from shiori_sdk.testing.packages import plugin_directory, stage_plugin_package
 
 
@@ -48,22 +49,33 @@ async def test_settings_rpc_writes_original_role_data_and_releases_projection(
         assert saved.proactive["profile"] == "quiet"
         assert saved.proactive["agent"] == {"max_steps": 12}
 
-        async def publish(_event):
-            pass
-
-        handler = DesktopRoleRequestHandler(
-            role_service=RoleAggregateService.from_runtime(
-                workspace=workspace,
-                role_store=runtime_roles,
-                session_manager=app.core.session_manager,
-            ),
-            role_presenter=presenter,
-            publish_event=publish,
-        )
-        with pytest.raises(ValueError, match="主动设置"):
-            await handler.handle(
-                "roles.update", {"role_id": "mira", "proactive": {"enabled": False}}
-            )
+        # The shared request boundary owns validation before either client can
+        # schedule a role mutation; the internal handler receives admitted data.
+        bridge = DesktopBridgeServer(app.core)
+        try:
+            for caller in (
+                ClientCaller.local_owner(),
+                ClientCaller.paired_owner("phone", lambda: None),
+            ):
+                response = await bridge.invoke(
+                    {
+                        "id": "reject-plugin-settings",
+                        "method": "roles.update",
+                        "payload": {
+                            "role_id": "mira",
+                            "fields": {"description": "must not be applied"},
+                            "proactive": {"enabled": False},
+                        },
+                    },
+                    caller=caller,
+                )
+                assert response.error is not None
+                assert response.error.code == "invalid_request"
+                assert response.error.details["request_outcome"] == "rejected"
+                unchanged = RoleStore(workspace).get_role("mira")
+                assert unchanged is not None and unchanged.to_dict() == saved.to_dict()
+        finally:
+            await bridge.aclose()
         reloaded = RoleStore(workspace).get_role("mira")
         assert reloaded is not None and reloaded.proactive == saved.proactive
     finally:

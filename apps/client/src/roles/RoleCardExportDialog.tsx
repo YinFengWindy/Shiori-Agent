@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useState } from "react";
+import React, { useState } from "react";
 import { DownloadSimple, X } from "@phosphor-icons/react";
 import { compactButtonSizeClass, cx, ghostButtonSurfaceClass, primaryButtonSurfaceClass } from "@yinfengwindy/shiori-sdk";
 import type { useRoleCardExport } from "./useRoleCardExport";

@@ -1,5 +1,5 @@
 import type { ClientRole as RoleRecord } from "../api/responses.generated";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FolderSimplePlus } from "@phosphor-icons/react";
 import type { RoleAssetCategory } from "@yinfengwindy/shiori-sdk";
 import { RoleConfirmDialog as ConfirmDialog } from "./RoleConfirmDialog";

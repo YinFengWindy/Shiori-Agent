@@ -1,3 +1,4 @@
+import React from "react";
 import { underlineTabClass } from "../shared/styles";
 
 /** The role editor's available task sections. */

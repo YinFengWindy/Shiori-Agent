@@ -1,3 +1,4 @@
+import React from "react";
 import type { ClientRole as RoleRecord } from "../api/responses.generated";
 import { ImageSquare, Smiley } from "@phosphor-icons/react";
 import { useRoleAssetUrl } from "./useRoleAssetUrl";

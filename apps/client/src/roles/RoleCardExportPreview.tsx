@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import { FileCode, ImageSquare } from "@phosphor-icons/react";
 import { cx } from "@yinfengwindy/shiori-sdk";
 import type { RoleCardExportFormat, RoleCardExportPreview as ExportPreview } from "./types";

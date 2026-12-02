@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act } from "react";
+import React, { act } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { useRoleModelSelection } from "./useRoleModelSelection";
 import { roleHarness, testRole } from "./roleTestHarness";

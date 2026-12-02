@@ -1,3 +1,4 @@
+import React from "react";
 import { Check, ImageSquare, Trash, X } from "@phosphor-icons/react";
 import { useRoleAssetUrl } from "./useRoleAssetUrl";
 import {

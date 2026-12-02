@@ -1,5 +1,5 @@
 import type { ClientRole as RoleRecord } from "../api/responses.generated";
-import { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { useRoleAssetUrl } from "./useRoleAssetUrl";
 import { cx } from "@yinfengwindy/shiori-sdk";
 import type { RoleFormState } from "./types";

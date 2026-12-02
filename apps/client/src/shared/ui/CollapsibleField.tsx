@@ -1,5 +1,5 @@
 import { CaretDown } from "@phosphor-icons/react";
-import { useId, type ReactNode } from "react";
+import React, { useId, type ReactNode } from "react";
 import { cx, sidebarNavItemClass } from "@yinfengwindy/shiori-sdk";
 
 type CollapsibleFieldProps = {
