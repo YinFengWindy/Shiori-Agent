@@ -8,6 +8,12 @@ import { maxLocalAssetBytes } from "./localAssetContract.js";
 /** Resolves the resource's current business owner before each native read. */
 export type ResolveClientResource = (ref: string) => Promise<ClientLocalResource>;
 
+function nativeDevice(device: string): string {
+  // CPython exposes Windows' full 64-bit VolumeSerialNumber; libuv stat.dev
+  // exposes its LowPart. POSIX device identities retain every bit.
+  return process.platform === "win32" ? (BigInt(device) & 0xffffffffn).toString() : device;
+}
+
 /** Reads the opened ordinary file, checking both the owner and file identity around the read. */
 export async function readClientResource(ref: string, resolve: ResolveClientResource) {
   const resource = await resolve(ref);
@@ -15,7 +21,7 @@ export async function readClientResource(ref: string, resolve: ResolveClientReso
   const canonical = await realpath(resource.path);
   const before = await lstat(canonical, { bigint: true });
   if (canonical !== resource.canonical_path || !before.isFile() || before.size !== BigInt(resource.size_bytes)
-    || before.dev.toString() !== resource.device || before.ino.toString() !== resource.inode) throw new Error("资源已改变，请刷新后重试");
+    || before.dev.toString() !== nativeDevice(resource.device) || before.ino.toString() !== resource.inode) throw new Error("资源已改变，请刷新后重试");
   const input = await open(canonical, "r");
   try {
     const opened = await input.stat({ bigint: true });
@@ -29,7 +35,7 @@ export async function readClientResource(ref: string, resolve: ResolveClientReso
     }
     const after = await input.stat({ bigint: true }), current = await resolve(ref);
     if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || current.version !== resource.version
-      || current.canonical_path !== canonical || current.device !== opened.dev.toString() || current.inode !== opened.ino.toString()
+      || current.canonical_path !== canonical || nativeDevice(current.device) !== opened.dev.toString() || current.inode !== opened.ino.toString()
       || await realpath(resource.path) !== canonical) throw new Error("资源已改变，请刷新后重试");
     return { resource, data };
   } finally { await input.close(); }

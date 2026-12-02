@@ -9,20 +9,70 @@ import { ChatComposer } from "./ChatComposer";
 import { getChatDraft, getChatDraftKey, updateChatDraft } from "./chatDraftStore";
 import { getFeedbackSnapshot, resetFeedback } from "../shared/feedback/feedbackStore";
 import type { ChatSendRequest } from "../shared/types";
+import type { DesktopInvoke } from "../shared/bridgeInvoke";
+import type { ClientFileSelection } from "../../../../client/src/platform/ClientHost";
+import type { ClientFilePolicy, ClientPreparedAttachment } from "../../../../client/src/api/responses.generated";
+
+function imageFixture(name: string): { selection: ClientFileSelection; prepared: ClientPreparedAttachment } {
+  const id = crypto.randomUUID();
+  return {
+    selection: { id: `selection-${id}`, name, size: 3, mime_type: "image/png", previewUrl: null },
+    prepared: {
+      attachment_id: `attachment-${id}`, purpose: "chat", expires_at: "2099-01-01T00:00:00Z",
+      resource: { id: `resource-${id}`, version: "v1", name, mime_type: "image/png", kind: "image", size_bytes: 3,
+        availability: "available", source_id: null, url: `shiori-asset://resource/resource-${id}` },
+    },
+  };
+}
 
 function composerElement(role: string, props: Partial<React.ComponentProps<typeof ChatComposer>> = {}) {
   return <ChatComposer activeRoleId={role} sessionKey={`role:${role}`} bridgeReady sending={false} cancelling={false}
     onSendMessage={async () => true} onCancelChat={() => undefined} onJumpToMessage={() => undefined} {...props} />;
 }
 
-function fakeDesktop() {
+function fakeDesktop(initialPrepared: ClientPreparedAttachment[] = []) {
+  const selections = new Map<string, ClientPreparedAttachment>();
+  const attachments = new Map(initialPrepared.map(prepared => [prepared.attachment_id, prepared]));
+  function selectImages(...names: string[]) {
+    const images = names.map(imageFixture);
+    for (const image of images) selections.set(image.selection.id, image.prepared);
+    return images;
+  }
+  const policy: ClientFilePolicy = { purpose: "chat", extensions: ["png"], mime_types: ["image/png"],
+    max_file_bytes: 32 * 1024 * 1024, max_count: 8, max_image_pixels: 40_000_000 };
+  const invoke: DesktopInvoke = async ({ method, payload }) => {
+    let result: Record<string, unknown>;
+    if (method === "files.policy") result = policy;
+    else if (method === "files.describe") {
+      assert.ok(Array.isArray(payload.attachment_ids));
+      result = { attachments: payload.attachment_ids.map(id => {
+        const attachment = attachments.get(id);
+        assert.ok(attachment, `unknown prepared attachment: ${id}`);
+        return attachment;
+      }) };
+    } else if (method === "files.discard") result = { discarded: payload.attachment_ids };
+    else throw new Error(`unexpected composer request: ${method}`);
+    return { id: "composer-test", type: "response", method, payload: result, error: null };
+  };
+  const clientFiles: Pick<typeof window.miraDesktop.clientFiles, "select" | "import" | "prepare" | "release"> = {
+    select: async () => [],
+    import: async files => selectImages(...files.map(file => file.name)).map(image => image.selection),
+    prepare: async id => {
+      const prepared = selections.get(id);
+      assert.ok(prepared, `unknown or released selection: ${id}`);
+      selections.delete(id);
+      attachments.set(prepared.attachment_id, prepared);
+      return prepared;
+    },
+    release: async id => { selections.delete(id); },
+  };
   return {
-    invoke: async () => ({ payload: { roles: [] }, error: null }),
+    invoke,
     readSettings: async () => ({ formData: { models: { registrations: [] } } }),
     onEvent: () => () => undefined,
     localAssetUrl: (path: string) => `shiori-asset://local/${path}`,
-    pickChatAttachments: async () => [] as string[],
-    importChatImages: async (files: File[]) => files.map((file) => `/${file.name}`),
+    clientFiles,
+    selectImages,
   };
 }
 
@@ -82,12 +132,14 @@ describe("ChatComposer", () => {
     } finally { await view.cleanup(); }
   });
 
-  it("drops multiple images without sending, merges picker duplicates, removes a preview and sends the remainder", async () => {
+  it("prepares drops and repeated file selections independently, removes a preview and sends only prepared IDs", async () => {
     const desktop = fakeDesktop();
     const sent: ChatSendRequest[] = [];
     let imported: File[] = [];
-    desktop.importChatImages = async (files) => { imported = files; return ["/one.png", "/two.png"]; };
-    desktop.pickChatAttachments = async () => ["/one.png", "/three.png"];
+    let dropped = desktop.selectImages("one.png", "two.png");
+    const picked = desktop.selectImages("one.png", "three.png");
+    desktop.clientFiles.import = async (files) => { imported = files; return dropped.map(image => image.selection); };
+    desktop.clientFiles.select = async () => picked.map(image => image.selection);
     const view = await mountTestComponent(composerElement("images", { onSendMessage: async (request) => { sent.push(request); return true; } }),
       { windowGlobals: { miraDesktop: desktop } });
     try {
@@ -99,22 +151,23 @@ describe("ChatComposer", () => {
       assert.equal(view.container.querySelector("textarea")!.value, "正文");
       assert.equal(view.container.querySelectorAll('[data-testid="composer-attachments"] img').length, 2);
       await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="添加附件"]')!.click(); });
-      assert.equal(view.container.querySelectorAll('[aria-label="移除图片附件"]').length, 3);
+      assert.equal(view.container.querySelectorAll('[aria-label="移除图片附件"]').length, 4);
       await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="移除图片附件"]')!.click(); });
       await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.click(); });
-      assert.deepEqual(sent, [{ content: "正文", attachments: ["/two.png", "/three.png"], replyTarget: null }]);
+      assert.deepEqual(sent, [{ content: "正文", attachments: [dropped[1].prepared.attachment_id, ...picked.map(image => image.prepared.attachment_id)], replyTarget: null }]);
       assert.equal(view.container.querySelector("textarea")!.value, "");
       assert.equal(view.container.querySelector('[data-testid="composer-attachments"]'), null);
+      dropped = desktop.selectImages("one.png", "two.png");
       await dropFiles(view, files);
       await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.click(); });
-      assert.deepEqual(sent[1], { content: "", attachments: ["/one.png", "/two.png"], replyTarget: null });
+      assert.deepEqual(sent[1], { content: "", attachments: dropped.map(image => image.prepared.attachment_id), replyTarget: null });
     } finally { await view.cleanup(); }
   });
 
   it("prevents disabled file navigation while leaving ordinary text drags alone", async () => {
     let imports = 0;
     const desktop = fakeDesktop();
-    desktop.importChatImages = async () => { imports += 1; return ["/disabled.png"]; };
+    desktop.clientFiles.import = async () => { imports += 1; return desktop.selectImages("disabled.png").map(image => image.selection); };
     const view = await mountTestComponent(composerElement("disabled", { bridgeReady: false }), { windowGlobals: { miraDesktop: desktop } });
     try {
       for (const props of [{ bridgeReady: false }, { activeRoleId: "" }]) {
@@ -138,19 +191,20 @@ describe("ChatComposer", () => {
   it("finishes asynchronous picker and drop imports in their source draft after navigation and unmount", async () => {
     for (const mode of ["picker", "drop"]) {
       const source = `import-${mode}`;
-      const result = deferred<string[]>();
+      const result = deferred<ClientFileSelection[]>();
       const desktop = fakeDesktop();
-      desktop.pickChatAttachments = () => result.promise;
-      desktop.importChatImages = () => result.promise;
+      desktop.clientFiles.select = () => result.promise;
+      desktop.clientFiles.import = () => result.promise;
       const view = await mountTestComponent(composerElement(source), { windowGlobals: { miraDesktop: desktop } });
       try {
         await changeInputValue(view.container.querySelector("textarea")!, "原会话");
         if (mode === "drop") await dropFiles(view, [new File(["a"], "a.png")]);
         else await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="添加附件"]')!.click(); });
+        assert.equal(view.container.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.disabled, true);
         await view.render(composerElement(`${source}-other`, { sessionKey: `role:${source}` }));
         await changeInputValue(view.container.querySelector("textarea")!, "另一会话");
         await view.render(null);
-        await act(async () => { result.resolve(["/late.png"]); });
+        await act(async () => { result.resolve(desktop.selectImages("late.png").map(image => image.selection)); });
         await view.render(composerElement(source, { sessionKey: "" }));
         assert.equal(view.container.querySelector("textarea")!.value, "原会话");
         assert.equal(view.container.querySelectorAll('[data-testid="composer-attachments"] img').length, 1);
@@ -163,8 +217,8 @@ describe("ChatComposer", () => {
 
   it("shows import failures without altering the text or existing attachments", async () => {
     const desktop = fakeDesktop();
-    desktop.pickChatAttachments = async () => ["/existing.png"];
-    desktop.importChatImages = async () => { throw new Error("图片超过大小限制"); };
+    desktop.clientFiles.select = async () => desktop.selectImages("existing.png").map(image => image.selection);
+    desktop.clientFiles.import = async () => { throw new Error("图片超过大小限制"); };
     const view = await mountTestComponent(composerElement("import-error"), { windowGlobals: { miraDesktop: desktop } });
     try {
       await changeInputValue(view.container.querySelector("textarea")!, "保留我");
@@ -173,17 +227,18 @@ describe("ChatComposer", () => {
       await dropFiles(view, [new File(["large"], "large.png")]);
       assert.equal(view.container.querySelector("textarea")!.value, "保留我");
       assert.equal(view.container.querySelectorAll('[data-testid="composer-attachments"] img').length, 1);
-      assert.match(getFeedbackSnapshot()[0]?.message ?? "", /附件导入失败.*图片超过大小限制/);
+      assert.match(getFeedbackSnapshot()[0]?.message ?? "", /图片超过大小限制/);
     } finally { await view.cleanup(); }
   });
 
   it("restores a failed send including its quote while unmounted and protects later edits", async () => {
     const role = "send-race";
     const key = getChatDraftKey(role);
-    const request = { content: "待发送", attachments: ["/quoted.png"], replyTarget: { messageId: "m1", content: "被引用", preview: "被引用", sender: "Mira" } };
+    const quoted = imageFixture("quoted.png").prepared;
+    const request = { content: "待发送", attachments: [quoted.attachment_id], replyTarget: { messageId: "m1", content: "被引用", preview: "被引用", sender: "Mira" } };
     updateChatDraft(key, () => request);
     const result = deferred<boolean>();
-    const view = await mountTestComponent(composerElement(role, { onSendMessage: () => result.promise }), { windowGlobals: { miraDesktop: fakeDesktop() } });
+    const view = await mountTestComponent(composerElement(role, { onSendMessage: () => result.promise }), { windowGlobals: { miraDesktop: fakeDesktop([quoted]) } });
     try {
       await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.click(); });
       assert.equal(view.container.querySelector('[aria-label="取消引用"]'), null);
@@ -208,32 +263,36 @@ describe("ChatComposer", () => {
   for (const mode of ["picker", "drop"]) {
     it(`restores the submitted draft when a pending ${mode} import completes before send failure`, async () => {
       const role = `import-send-overlap-${mode}`;
-      const request = { content: "待发送正文", attachments: ["/original.png"], replyTarget: {
+      const original = imageFixture("original.png").prepared;
+      const request = { content: "待发送正文", attachments: [original.attachment_id], replyTarget: {
         messageId: "source", content: "引用原文", preview: "引用原文", sender: "Mira",
       } };
       updateChatDraft(getChatDraftKey(role), () => request);
-      const imported = deferred<string[]>();
+      const imported = deferred<ClientFileSelection[]>();
       const sent = deferred<boolean>();
-      const desktop = fakeDesktop();
-      desktop.pickChatAttachments = () => imported.promise;
-      desktop.importChatImages = () => imported.promise;
+      const desktop = fakeDesktop([original]);
+      const newlySelected = desktop.selectImages("original.png", "new.png");
+      desktop.clientFiles.select = () => imported.promise;
+      desktop.clientFiles.import = () => imported.promise;
+      const submittedRequests: ChatSendRequest[] = [];
       const view = await mountTestComponent(composerElement(role, {
-        onSendMessage: (submitted) => { assert.deepEqual(submitted, request); return sent.promise; },
+        onSendMessage: (submitted) => { submittedRequests.push(submitted); return sent.promise; },
       }), { windowGlobals: { miraDesktop: desktop } });
       try {
+        await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.click(); });
+        assert.deepEqual(submittedRequests, [request]);
         if (mode === "drop") await dropFiles(view, [new File(["new"], "new.png")]);
         else await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="添加附件"]')!.click(); });
-        await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.click(); });
         await view.render(composerElement(`${role}-other`));
         await changeInputValue(view.container.querySelector("textarea")!, "另一会话草稿");
         await view.render(null);
-        await act(async () => { imported.resolve(["/original.png", "/new.png"]); });
+        await act(async () => { imported.resolve(newlySelected.map(image => image.selection)); });
         await act(async () => { sent.resolve(false); });
         await view.render(composerElement(role));
         assert.equal(view.container.querySelector("textarea")!.value, request.content);
         assert.ok(view.container.querySelector('[aria-label="取消引用"]'));
-        assert.equal(view.container.querySelectorAll('[data-testid="composer-attachments"] img').length, 2);
-        assert.deepEqual(getChatDraft(getChatDraftKey(role)), { ...request, attachments: ["/original.png", "/new.png"] });
+        assert.equal(view.container.querySelectorAll('[data-testid="composer-attachments"] img').length, 3);
+        assert.deepEqual(getChatDraft(getChatDraftKey(role)), { ...request, attachments: [original.attachment_id, ...newlySelected.map(image => image.prepared.attachment_id)] });
         assert.equal(getChatDraft(getChatDraftKey(`${role}-other`)).content, "另一会话草稿");
       } finally { await view.cleanup(); }
     });
