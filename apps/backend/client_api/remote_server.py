@@ -132,37 +132,75 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                         }
                     )
                 elif path == "/api/uploads":
-                    role_id = request.query_params.get("role_id", "")
-                    if (
-                        not role_id
-                        or controller.bridge.role_store.get_role(role_id) is None
-                    ):
-                        raise ValueError("角色不存在")
                     token = request.cookies.get(COOKIE_NAME)
-                    upload_id, asset, name = await controller.gateway.uploads.receive(
+                    purpose = request.query_params.get("purpose", "chat")
+                    if purpose not in {"chat", "role_asset", "role_card"}:
+                        raise ValueError("文件用途无效")
+                    attachment = await controller.gateway.files.receive(
                         request.stream(),
-                        device_id=device["id"],
-                        role_id=role_id,
+                        scope="device:" + device["id"],
+                        role_id=request.query_params.get("role_id", ""),
+                        purpose=purpose,
+                        name=request.query_params.get("name", ""),
                         content_type=request.headers.get("content-type", "")
                         .split(";")[0]
                         .strip(),
-                        name=request.query_params.get("name", ""),
                         authorize=lambda: controller.authenticate(token),
                     )
                     result = JSONResponse(
-                        {
-                            "upload_id": upload_id,
-                            "media": controller.gateway.media.describe(
-                                str(asset), name=name
-                            ),
-                        },
+                        controller.gateway._projection.project(attachment).model_dump(),
                         status_code=201,
                     )
                 elif path.startswith("/api/uploads/"):
                     controller.gateway.uploads.discard(
-                        request.path_params["upload_id"], device_id=device["id"]
+                        request.path_params["upload_id"],
+                        device_id="device:" + device["id"],
                     )
                     result = Response(status_code=204)
+                elif path.startswith("/api/resources/"):
+                    resource_ref = request.path_params["resource_id"]
+                    scope = "device:" + device["id"]
+                    resources = controller.gateway.files.resources
+                    descriptor = resources.local(resource_ref, scope)
+                    token = request.cookies.get(COOKIE_NAME)
+
+                    async def read_resource():
+                        controller.authenticate(token)
+                        current = resources.local(resource_ref, scope)
+                        with open(current.path, "rb") as stream:
+                            opened = os.fstat(stream.fileno())
+                            if (
+                                str(opened.st_dev),
+                                str(opened.st_ino),
+                                opened.st_size,
+                            ) != (current.device, current.inode, current.size_bytes):
+                                raise FileNotFoundError("资源已变化")
+                            while True:
+                                controller.authenticate(token)
+                                latest = resources.local(resource_ref, scope)
+                                if latest != current:
+                                    raise FileNotFoundError("资源已变化")
+                                chunk = await asyncio.to_thread(stream.read, 64 * 1024)
+                                if not chunk:
+                                    break
+                                controller.authenticate(token)
+                                yield chunk
+
+                    from urllib.parse import quote
+
+                    result = StreamingResponse(
+                        read_resource(),
+                        media_type=descriptor.mime_type,
+                        headers={
+                            "Content-Disposition": (
+                                "inline"
+                                if descriptor.mime_type.startswith(("image/", "audio/"))
+                                else "attachment"
+                            )
+                            + "; filename*=UTF-8''"
+                            + quote(descriptor.name)
+                        },
+                    )
                 elif path.startswith("/api/media/"):
                     asset = controller.gateway.media.resolve(
                         request.path_params["asset_id"]
@@ -402,6 +440,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             Route("/api/session", http),
             Route("/api/check/{nonce}", http),
             Route("/api/media/{asset_id}", http),
+            Route("/api/resources/{resource_id}", http),
             Route("/api/uploads", http, methods=["POST"]),
             Route("/api/uploads/{upload_id}", http, methods=["DELETE"]),
             WebSocketRoute("/api/ws", websocket),

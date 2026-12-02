@@ -1,11 +1,12 @@
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { ClientRole } from "../api/responses.generated";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 
 /** Connection-local ownership of a running role reply. */
 export type ClientTurn = { turnId: string; cancelling: boolean };
 /** The only client-owned snapshot of role conversations and their visible status. */
 export type ClientSessionState = {
   scope: string;
-  roles: RoleRecord[];
+  roles: ClientRole[];
   sessions: Record<string, SessionPayload>;
   turns: Record<string, ClientTurn>;
   errors: Record<string, string>;

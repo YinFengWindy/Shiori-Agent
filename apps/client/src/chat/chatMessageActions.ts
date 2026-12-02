@@ -1,4 +1,4 @@
-import { isChatImageAsset } from "./chatImageHistory";
+import { messageMediaItems } from "../resources/resourceDecoding";
 import { summarizeChatReplyContent } from "./chatComposerState";
 import { normalizeSessionMediaPaths } from "./chatMedia";
 import type { SessionMessage } from "@yinfengwindy/shiori-sdk";
@@ -36,8 +36,9 @@ export function getChatMessageReplyContent(message: SessionMessage): string {
   const content = message.content.trim();
   if (content) return content;
   const media = normalizeSessionMediaPaths(message.media);
-  if (!media.length) return "";
-  return media.some((item) => isChatImageAsset(item)) ? "[图片]" : "[附件]";
+  const items = messageMediaItems(message);
+  if (!media.length && !items.length) return "";
+  return items.some(item => item.kind === "image") ? "[图片]" : "[附件]";
 }
 
 /** Whether this reply was stopped by the user mid-stream (persisted by the bridge as `interrupted_reply`). */

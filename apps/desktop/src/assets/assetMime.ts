@@ -1,6 +1,7 @@
 import { extname } from "node:path";
 
 const assetMimeTypes = new Map([
+  [".bmp", "image/bmp"],
   [".gif", "image/gif"],
   [".m4a", "audio/mp4"],
   [".mp3", "audio/mpeg"],

@@ -22,6 +22,7 @@ from shiori_sdk.errors import summarize_exception_for_user
 from client_api.admission import AdmissionDenied, PreparePayload, admit_request
 from client_api.caller import ClientCaller
 from client_api.observation import ClientObservation
+from client_api.files import ClientFiles
 
 logger = logging.getLogger("desktop.bridge")
 
@@ -58,6 +59,12 @@ class DesktopBridgeServer:
             self.service = ReloadableDesktopService(app, config_path, self.role_store)
         else:
             self.service = build_desktop_service(runtime, self.role_store)
+        self.files = ClientFiles(
+            runtime.session_manager.workspace,
+            self.role_store,
+            self.service.client_session_store,
+            card_resource=self.service.resolve_client_card_resource,
+        )
         self._dispatcher = BridgeRequestDispatcher(
             policy_resolver=self.service.resolve_method_policy
         )
@@ -214,7 +221,14 @@ class DesktopBridgeServer:
                     return BridgeResponse(request_id, "response", method, controlled)
             # Public attachment IDs are resolved only after a durable receipt
             # has had a chance to answer a retry whose upload already expired.
-            prepared = prepare_payload(method, payload) if prepare_payload else None
+            file_result = await self.files.handle(method, payload)
+            if file_result is not None:
+                return BridgeResponse(request_id, "response", method, file_result)
+            prepared = (
+                prepare_payload(method, payload)
+                if prepare_payload
+                else self.files.prepare(method, payload)
+            )
             fingerprint_token = operation_context.operation_fingerprint.set(
                 operation.fingerprint if operation is not None else None
             )

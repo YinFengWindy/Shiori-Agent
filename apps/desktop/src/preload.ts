@@ -147,6 +147,23 @@ const api: DesktopApi = {
       .then((transport) => localAssets.consume(transport));
   },
   onEvent: createDesktopEventSubscription(ipcRenderer, localAssets),
+  clientFiles: {
+    select: purpose => ipcRenderer.invoke("desktop:client-files-select", purpose),
+    import: (files, purpose) => {
+      const paths = files.map(file => {
+        const path = webUtils.getPathForFile(file);
+        if (!path) throw new Error("请选择本地文件");
+        return path;
+      });
+      return ipcRenderer.invoke("desktop:client-files-import", { paths, purpose });
+    },
+    prepare: (id, context) => ipcRenderer.invoke("desktop:client-files-prepare", { id, ...context }),
+    release: id => ipcRenderer.invoke("desktop:client-files-release", id),
+    pluginImage: ref => ipcRenderer.invoke("desktop:client-plugin-image", ref),
+    addToRole: (ref, roleId) => ipcRenderer.invoke("desktop:client-resource-add-to-role", { ref, roleId }),
+    save: ref => ipcRenderer.invoke("desktop:client-resource-save", ref),
+    open: ref => ipcRenderer.invoke("desktop:client-resource-open", ref),
+  },
   pickImages(options) {
     return (ipcRenderer.invoke("desktop:pick-images", options) as Promise<LocalAssetTransport<string[]>>)
       .then((transport) => localAssets.consume(transport));

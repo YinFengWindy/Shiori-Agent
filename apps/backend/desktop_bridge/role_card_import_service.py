@@ -4,6 +4,8 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any
+from client_api.resources import ClientResources
+from .operation_context import caller_scope
 
 from core.roles import RoleAggregateService, RoleStore
 from core.roles.card_import import RoleCardImportService
@@ -34,6 +36,8 @@ class DesktopRoleCardImportService:
         ).resolve()
         self._staging_root.mkdir(parents=True, exist_ok=True)
         self._imports: dict[str, Path] = {}
+        self._scopes: dict[str, str] = {}
+        self.resources: ClientResources | None = None
         self._committing: set[str] = set()
         self._pending_roles: dict[str, str] = {}
         for child in self._staging_root.iterdir():
@@ -44,6 +48,7 @@ class DesktopRoleCardImportService:
 
     async def preview(self, payload: dict[str, Any]) -> dict[str, Any]:
         source = self._validate_source(payload.get("source"))
+        scope = caller_scope.get()
         preview = self._parser.preview(source)
         import_id = uuid.uuid4().hex
         result = preview.to_dict()
@@ -62,6 +67,17 @@ class DesktopRoleCardImportService:
             self._cleanup_preview_assets(import_id)
             raise
         self._imports[import_id] = source
+        self._scopes[import_id] = scope
+        if self.resources is not None:
+            for index, item in enumerate(result["assets"]):
+                if item.get("preview_abs"):
+                    ref = self.resources.sign(
+                        {"kind": "card_preview", "token": import_id, "index": index}
+                    )
+                    item["preview_resource"] = self.resources.describe(
+                        ref, scope
+                    ).model_dump()
+
         result.update(
             {
                 "import_id": import_id,
@@ -74,6 +90,7 @@ class DesktopRoleCardImportService:
 
     async def commit(self, payload: dict[str, Any]) -> dict[str, Any]:
         import_id = str(payload.get("import_id") or "").strip()
+        self._check_scope(import_id, caller_scope.get())
         if import_id in self._committing:
             raise ValueError("角色卡正在提交，请等待完成")
         source = self._imports.get(import_id)
@@ -130,6 +147,7 @@ class DesktopRoleCardImportService:
                     )
             self._pending_roles.pop(import_id, None)
             self._imports.pop(import_id, None)
+            self._scopes.pop(import_id, None)
             self._cleanup_preview_assets(import_id)
             return {"role": aggregate.role.to_dict()}
         except BaseException:
@@ -150,12 +168,30 @@ class DesktopRoleCardImportService:
 
     async def cancel(self, payload: dict[str, Any]) -> dict[str, Any]:
         import_id = str(payload.get("import_id") or "").strip()
+        self._check_scope(import_id, caller_scope.get())
         if import_id in self._committing:
             raise ValueError("角色卡正在提交，请等待完成")
         self._rollback_pending_role(import_id)
         self._imports.pop(import_id, None)
+        self._scopes.pop(import_id, None)
         self._cleanup_preview_assets(import_id)
         return {"cancelled": bool(import_id)}
+
+    def _check_scope(self, import_id: str, scope: str) -> None:
+        if import_id in self._imports and self._scopes.get(import_id) != scope:
+            raise ValueError("角色卡预览不属于当前申请者")
+
+    def resolve_resource(
+        self, import_id: str, index: int, scope: str
+    ) -> tuple[Path, str]:
+        """Only an existing applicant's exact preview image can be read."""
+        self._check_scope(import_id, scope)
+        if import_id not in self._imports or type(index) is not int or index < 0:
+            raise FileNotFoundError("角色卡预览已失效")
+        path = self._staging_root / import_id / f"asset-{index}.png"
+        if not path.is_file():
+            raise FileNotFoundError("角色卡预览已失效")
+        return path, path.name
 
     def _cleanup_preview_assets(self, import_id: str) -> None:
         if not import_id:

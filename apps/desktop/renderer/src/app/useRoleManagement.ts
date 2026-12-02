@@ -1,3 +1,5 @@
+import { readClientRole } from "../client/readClientRole";
+import type { ClientRole } from "../../../../client/src/api/responses.generated";
 import { buildPluginRoleDraftUpdates, notifyPluginRoleSaved, refreshPluginRoleDrafts, savePluginRoleSettings } from "../plugins/pluginRoleSettings";
 import type React from "react";
 import { useRolePluginRefresh } from "./useRolePluginRefresh";
@@ -22,7 +24,7 @@ type UseRoleManagementArgs = {
   setDeletingRole: React.Dispatch<React.SetStateAction<boolean>>;
   setPendingRoleCardAction: React.Dispatch<React.SetStateAction<PendingRoleCardAction>>;
   feedback: FeedbackReporter;
-  setRoles: React.Dispatch<React.SetStateAction<RoleRecord[]>>;
+  setRoles: React.Dispatch<React.SetStateAction<ClientRole[]>>;
   setActiveRoleId: React.Dispatch<React.SetStateAction<string>>;
   setSelectedAvatarAsset: React.Dispatch<React.SetStateAction<string>>;
   setSelectedChatBackground: React.Dispatch<React.SetStateAction<string>>;
@@ -122,7 +124,7 @@ export function useRoleManagement({
       feedback.error(`角色保存失败：${res.error.message}`, { detail: typeof res.error.details?.detail === "string" ? res.error.details.detail : undefined });
       return;
     }
-    const updated = res.payload.role as RoleRecord;
+    const updated = readClientRole(res.payload.role);
     let committedRole = updated;
     // Core fields are already committed. Update their baseline and retire the
     // one-shot asset operations before attempting the independent plugin RPC.
@@ -233,7 +235,7 @@ export function useRoleManagement({
       feedback.error(res.error.message, { detail: typeof res.error.details?.detail === "string" ? res.error.details.detail : undefined });
       return;
     }
-    const updated = res.payload.role as RoleRecord;
+    const updated = readClientRole(res.payload.role);
     const { resolvedRole } = await refreshRolesAndResolveRole(updated);
     syncRoleAssetSelections(resolvedRole);
     if (hasChatBackgroundSelection) {
@@ -303,7 +305,7 @@ export function useRoleManagement({
       feedback.error(res.error.message, { detail: typeof res.error.details?.detail === "string" ? res.error.details.detail : undefined });
       return;
     }
-    const updated = res.payload.role as RoleRecord;
+    const updated = readClientRole(res.payload.role);
     const { resolvedRole } = await refreshRolesAndResolveRole(updated);
     syncRoleAssetSelections(resolvedRole);
     openRoleWorkspace({ kind: "role-assets", roleId: resolvedRole.id }, { recordHistory: false });
@@ -330,7 +332,7 @@ export function useRoleManagement({
       feedback.error(res.error.message, { detail: typeof res.error.details?.detail === "string" ? res.error.details.detail : undefined });
       return false;
     }
-    const updated = res.payload.role as RoleRecord;
+    const updated = readClientRole(res.payload.role);
     setRoles((current) => current.map((role) => role.id === updated.id ? updated : role));
     applyRoleSnapshot(updated);
     syncRoleAssetSelections(updated);
@@ -357,7 +359,7 @@ export function useRoleManagement({
       feedback.error(res.error.message, { detail: typeof res.error.details?.detail === "string" ? res.error.details.detail : undefined });
       return;
     }
-    const updated = res.payload.role as RoleRecord;
+    const updated = readClientRole(res.payload.role);
     const { resolvedRole } = await refreshRolesAndResolveRole(updated);
     syncRoleAssetSelections(resolvedRole);
     if (!removedAbsPath || activeIllustration === removedAbsPath) {

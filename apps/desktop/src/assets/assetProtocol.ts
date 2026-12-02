@@ -1,3 +1,4 @@
+import { loadClientResource, type ResolveClientResource } from "./clientResourceIO.js";
 import { readFile, realpath, stat } from "node:fs/promises";
 import {
   LocalAssetRegistry,
@@ -80,8 +81,11 @@ export async function loadGrantedLocalAsset(
 export function registerLocalAssetProtocol(
   protocol: ProtocolRegistrar,
   registry: LocalAssetRegistry,
+  resolveResource?: ResolveClientResource,
 ): void {
   protocol.handle(localAssetScheme, async (request) => (
-    await loadGrantedLocalAsset(registry, request.url)
+    request.url.startsWith("shiori-asset://resource/") && resolveResource
+      ? await loadClientResource(request.url, resolveResource)
+      : await loadGrantedLocalAsset(registry, request.url)
   ));
 }

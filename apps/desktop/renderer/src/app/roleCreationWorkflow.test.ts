@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type React from "react";
 import type { BridgeResponse } from "../../../src/bridge/shared";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type { AppMainView, NewRoleFormState, PendingRoleCardAction } from "../shared/types";
 import type { NavigationEntry } from "./appState";
 import { createFeedbackRecorder } from "../shared/testing/feedbackRecorder";
@@ -22,6 +22,8 @@ function createRole(overrides: Partial<RoleRecord> = {}): RoleRecord {
     description: overrides.description ?? "A role",
     system_prompt: overrides.system_prompt ?? "Be helpful",
     runtime_config: overrides.runtime_config ?? {},
+    profile: overrides.profile ?? { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } },
+    background: "", memory_init_state: {}, plugin_state: {},
     avatar: overrides.avatar ?? null,
     avatar_abs: overrides.avatar_abs ?? null,
     chat_background: overrides.chat_background ?? null,

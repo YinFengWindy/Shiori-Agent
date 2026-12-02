@@ -5,12 +5,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from .contracts.models import (
-    ClientMediaItem,
     ClientMessage,
     ClientRole,
     ClientSessionMetadata,
 )
 from .media import RemoteMedia
+from .contracts.resources import ClientResource
+from urllib.parse import quote
 
 
 class RemoteMediaProjection:
@@ -21,27 +22,62 @@ class RemoteMediaProjection:
 
     def project(self, value: BaseModel) -> BaseModel:
         """Preserve every typed field while authorizing explicit media slots only."""
+        if isinstance(value, ClientResource):
+            return value.model_copy(
+                update={
+                    "url": (
+                        "/api/resources/" + quote(value.id, safe="")
+                        if value.availability == "available"
+                        else None
+                    )
+                }
+            )
         if isinstance(value, ClientRole):
             return value.model_copy(
                 update={
-                    "avatar_abs": self.media.grant(value.avatar_abs),
-                    "chat_background_abs": self.media.grant(value.chat_background_abs),
+                    "avatar_abs": (
+                        "/api/resources/" + quote(value.avatar_resource.id, safe="")
+                        if value.avatar_resource
+                        and value.avatar_resource.availability == "available"
+                        else None
+                    ),
+                    "chat_background_abs": (
+                        "/api/resources/"
+                        + quote(value.chat_background_resource.id, safe="")
+                        if value.chat_background_resource
+                        and value.chat_background_resource.availability == "available"
+                        else None
+                    ),
                     "illustrations_abs": [
-                        # Relative asset IDs and locations are parallel arrays;
-                        # a missing file must not shift another image's binding.
-                        self.media.grant(path) or ""
-                        for path in value.illustrations_abs
+                        (
+                            "/api/resources/" + quote(item.resource.id, safe="")
+                            if item.resource.availability == "available"
+                            else ""
+                        )
+                        for item in value.illustration_resources
+                    ],
+                    "avatar_resource": (
+                        self.project(value.avatar_resource)
+                        if value.avatar_resource
+                        else None
+                    ),
+                    "chat_background_resource": (
+                        self.project(value.chat_background_resource)
+                        if value.chat_background_resource
+                        else None
+                    ),
+                    "illustration_resources": [
+                        self.project(item) for item in value.illustration_resources
                     ],
                 }
             )
         if isinstance(value, ClientMessage):
-            items = [
-                ClientMediaItem.model_validate({**ref, "index": index})
-                for index, location in enumerate(value.media)
-                if (ref := self.media.describe(location)) is not None
-            ]
+            items = [self.project(item) for item in value.media_items]
             return value.model_copy(
-                update={"media": [item.url for item in items], "media_items": items}
+                update={
+                    "media_items": items,
+                    "media": [item.url or "" for item in items],
+                }
             )
         if isinstance(value, ClientSessionMetadata):
             location = value.active_illustration

@@ -1,6 +1,7 @@
 import { ChatFileChipContent, chatFileChipClass } from "../chat/ChatMessageAttachments";
 import { ChatMessageImage } from "../chat/ChatMessageImage";
-import { isChatImageAsset } from "../chat/chatImageHistory";
+// Channel history still exposes its native paths until A5.8 migrates its own media DTO.
+const isChannelImage = (path: string) => /\.(?:png|jpe?g|gif|webp|bmp|avif)(?:[?#]|$)/i.test(path);
 import { cx, pressableClass } from "@yinfengwindy/shiori-sdk";
 
 /** Pictures stay inside the bubble column of the phone's narrow screen. */
@@ -18,14 +19,14 @@ export function PhoneMessageMedia({ media, bounds = phoneImageBounds, onOpenImag
   onOpenImage: (path: string) => void;
 }) {
   return media.map((path, index) => (
-    isChatImageAsset(path) ? (
+    isChannelImage(path) ? (
       <button key={`${index}:${path}`} type="button" className={imageButtonClass} aria-label="查看大图"
         onClick={() => onOpenImage(path)}>
         <ChatMessageImage imagePath={path} bounds={bounds} />
       </button>
     ) : (
       <span key={`${index}:${path}`} className={cx(chatFileChipClass, "max-w-full")}>
-        <ChatFileChipContent path={path} />
+        <ChatFileChipContent name={path.replaceAll("\\", "/").split("/").at(-1) ?? path} />
       </span>
     )
   ));

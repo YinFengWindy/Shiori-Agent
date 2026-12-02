@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { errorMessage } from "@yinfengwindy/shiori-sdk";
-import type { ClientHost } from "../platform/ClientHost";
+import type { ClientHost, ClientFileSelection, ClientFileContext } from "../platform/ClientHost";
 import { appendImportedChatAttachments, getChatDraft } from "./chatDraftStore";
 
 /** A selected file remains available for retry until it is ready or removed. */
@@ -13,7 +13,8 @@ export type PreparingAttachment = {
 };
 type Work = {
   view: PreparingAttachment;
-  file: File;
+  file: ClientFileSelection;
+  context: ClientFileContext;
   controller: AbortController;
   host: ClientHost;
 };
@@ -28,23 +29,31 @@ function publish(key: string): void {
 }
 function release(item: Work): void {
   item.controller.abort();
-  URL.revokeObjectURL(item.view.previewUrl);
+  item.host.releaseSelection(item.file);
 }
 async function run(key: string, item: Work): Promise<void> {
   try {
-    const reference = await item.host.prepareImage!(item.file, item.controller.signal);
+    const policy = await item.host.filePolicy("chat");
+    if (work.get(key)?.get(item.view.id) !== item || item.host.isAuthorized?.() === false) {
+      if (work.get(key)?.get(item.view.id) === item) { work.get(key)!.delete(item.view.id); release(item); publish(key); }
+      return;
+    }
+    if ((work.get(key)?.size ?? 0) + getChatDraft(key).attachments.length > policy.max_count) throw new Error(`每个草稿最多添加 ${policy.max_count} 个附件`);
+    if (item.file.size > policy.max_file_bytes) throw new Error(`附件不能超过 ${Math.floor(policy.max_file_bytes / 1024 / 1024)} MB`);
+    const attachment = await item.host.prepareFile(item.file, item.context, item.controller.signal);
     if (work.get(key)?.get(item.view.id) !== item || item.host.isAuthorized?.() === false) {
       if (work.get(key)?.get(item.view.id) === item) {
         work.get(key)!.delete(item.view.id);
         release(item);
         publish(key);
       }
-      await item.host.discardImages?.([reference]);
+      await item.host.discardAttachments([attachment.attachment_id]);
       return;
     }
     work.get(key)!.delete(item.view.id);
     release(item);
-    appendImportedChatAttachments(key, [reference]);
+    item.host.registerAttachment(attachment);
+    appendImportedChatAttachments(key, [attachment.attachment_id]);
     publish(key);
   } catch (error) {
     if (work.get(key)?.get(item.view.id) !== item) return;
@@ -54,17 +63,14 @@ async function run(key: string, item: Work): Promise<void> {
 }
 
 /** Prepare sequentially, retaining failures and binding each result to its original draft. */
-export async function prepareChatImages(key: string | null, files: File[], host: ClientHost): Promise<void> {
-  if (!key || !host.prepareImage || host.isAuthorized?.() === false) return;
+export async function prepareChatAttachments(key: string | null, files: ClientFileSelection[], host: ClientHost, roleId: string): Promise<void> {
+  if (!key || host.isAuthorized?.() === false) { files.forEach(host.releaseSelection); return; }
   const queue = work.get(key) ?? new Map<string, Work>();
-  if (queue.size + getChatDraft(key).attachments.length + files.length > 8) {
-    throw new Error("每个草稿最多添加 8 张图片");
-  }
   work.set(key, queue);
   const selected = files.map(file => {
     const item: Work = {
-      view: { id: crypto.randomUUID(), name: file.name, previewUrl: URL.createObjectURL(file), status: "uploading", error: "" },
-      file, controller: new AbortController(), host,
+      view: { id: crypto.randomUUID(), name: file.name, previewUrl: file.previewUrl ?? "", status: "uploading", error: "" },
+      file, context: { purpose: "chat", roleId }, controller: new AbortController(), host,
     };
     queue.set(item.view.id, item);
     return item;
@@ -108,9 +114,12 @@ export function clearChatAttachmentScope(scope: string): void {
   for (const listener of listeners) listener();
 }
 
+/** Pending and failed files both block draft submission until resolved or removed. */
+export function getPreparingAttachments(key: string | null): readonly PreparingAttachment[] { return key ? snapshots.get(key) ?? empty : empty; }
+
 /** Stable snapshots keep separate composers subscribed to their own pending files. */
 export function usePreparingAttachments(key: string | null) {
-  const read = useCallback(() => key ? snapshots.get(key) ?? empty : empty, [key]);
+  const read = useCallback(() => getPreparingAttachments(key), [key]);
   const subscribe = useCallback((listener: () => void) => {
     listeners.add(listener);
     return () => { listeners.delete(listener); };

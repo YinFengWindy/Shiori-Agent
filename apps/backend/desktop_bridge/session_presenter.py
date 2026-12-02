@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
-import mimetypes
 from pathlib import Path
 from typing import Any
 
+from client_api.resources import ClientResources
+from desktop_bridge.operation_context import caller_scope
 from conversation.context_scope import desktop_view_thread_ids, in_desktop_view
 from client_api.contracts.models import (
     ClientMessage,
@@ -47,8 +48,11 @@ class DesktopSessionPresenter:
     def __init__(
         self,
         conversation_service,
+        *,
+        resources: ClientResources | None = None,
     ) -> None:
         self._conversation_service = conversation_service
+        self._resources = resources
 
     def serialize(self, session: Session) -> dict[str, Any]:
         """Returns the desktop-compatible role session snapshot."""
@@ -105,6 +109,34 @@ class DesktopSessionPresenter:
     def serialize_message(self, message: dict[str, Any]) -> dict[str, Any]:
         """Serializes one message using the same desktop sanitization contract."""
         serialized = self._serialize_message(message)
+        if self._resources is not None:
+            message_id = message.get("id") or ""
+            persisted = (
+                self._session_store().get_message(message_id) if message_id else None
+            )
+            session_key = str(
+                message.get("session_key") or (persisted or {}).get("session_key") or ""
+            )
+            if session_key.startswith("role:"):
+                serialized["media_items"] = [
+                    {
+                        **self._resources.describe(
+                            self._resources.sign(
+                                {
+                                    "kind": "message",
+                                    "role_id": session_key[5:],
+                                    "message_id": message_id,
+                                    "index": index,
+                                }
+                            ),
+                            caller_scope.get(),
+                            fallback_name=Path(location).name,
+                        ).model_dump(),
+                        "index": index,
+                    }
+                    for index, location in enumerate(message.get("media") or [])
+                ]
+
         if message.get("seq") is not None:
             serialized["seq"] = int(message["seq"])
         if message.get("session_key"):
@@ -207,9 +239,12 @@ class DesktopSessionPresenter:
         """Returns media-only history without expanding the chat message window."""
         return {
             "session_key": session_key,
-            "messages": self._session_store().fetch_image_history(
-                session_key, thread_ids=self._desktop_thread_ids(session_key)
-            ),
+            "messages": [
+                self.serialize_message(message)
+                for message in self._session_store().fetch_image_history(
+                    session_key, thread_ids=self._desktop_thread_ids(session_key)
+                )
+            ],
         }
 
     def last_message_preview(self, session_key: str) -> dict[str, Any] | None:
@@ -309,22 +344,6 @@ class DesktopSessionPresenter:
             else:
                 merged_metadata.pop("turn_metrics", None)
         media = list(message.get("media") or [])
-        media_items = []
-        for index, location in enumerate(media):
-            mime = mimetypes.guess_type(location)[0] or "application/octet-stream"
-            media_items.append(
-                {
-                    "index": index,
-                    "url": location,
-                    "mime_type": mime,
-                    "name": Path(location).name,
-                    "kind": (
-                        "image"
-                        if mime.startswith("image/")
-                        else "audio" if mime.startswith("audio/") else "file"
-                    ),
-                }
-            )
         return {
             **({"id": message["id"]} if message.get("id") is not None else {}),
             "role": str(message.get("role") or ""),
@@ -339,7 +358,7 @@ class DesktopSessionPresenter:
                 message.get("tool_chain")
             ),
             "media": media,
-            "media_items": media_items,
+            "media_items": [],
             "metadata": merged_metadata,
         }
 

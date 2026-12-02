@@ -1,17 +1,17 @@
 import { useRef, useState } from "react";
-import { useClientHost } from "../platform/ClientHost";
+import { useClientResources } from "../resources/useClientResources";
 
 /** Renew expired grants once per URL; permanent failures retain an explicit retry action. */
 export function useChatMediaSource(reference: string) {
-  const host = useClientHost();
+  const host = useClientResources();
   const url = host.assetUrl(reference);
   const renewed = useRef("");
   const [attempt, setAttempt] = useState(0);
   const [failedUrl, setFailedUrl] = useState("");
-  const failed = Boolean(url && failedUrl === url);
+  const failed = !url || failedUrl === url;
   async function retry() {
     try {
-      if (host.refreshMedia) await host.refreshMedia();
+      if (host.refreshMedia) await host.refreshMedia([reference]);
       setFailedUrl("");
       setAttempt(value => value + 1);
     } catch (error) {

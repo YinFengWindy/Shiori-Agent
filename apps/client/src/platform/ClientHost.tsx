@@ -1,31 +1,36 @@
 import React, { createContext, useContext, type ReactNode } from "react";
 
-/** One authorized resource's display data. */
-export type ClientMedia = {
-  url: string;
-  mime_type: string;
-  name: string;
-  kind: string;
-};
+import type { ClientResource, ClientFilePolicy, ClientPreparedAttachment } from "../api/responses.generated";
+
+/** A device-owned selection handle. File bytes and native paths stay in its adapter. */
+export type ClientFileSelection = { id: string; name: string; size: number; mime_type: string; previewUrl: string | null };
+/** Purpose and role captured when a file enters its owning draft. */
+export type ClientFileContext = { purpose: ClientFilePolicy["purpose"]; roleId: string | null };
 
 /** Device operations supplied by the shell; never an arbitrary IPC interface. */
 export type ClientHost = {
-  assetUrl: (reference: string) => string;
-  mediaInfo: (reference: string) => ClientMedia | undefined;
-  pickImages: () => Promise<string[]>;
-  importImages: (files: File[]) => Promise<string[]>;
-  openExternal: (url: string) => Promise<unknown>;
-  reportError: (message: string) => void;
-  /** Authentication namespace; local desktop drafts retain their existing keys. */
+  assetUrl(reference: string): string;
+  mediaInfo(reference: string): ClientResource | undefined;
+  subscribeResources(listener: () => void): () => void;
+  resourceSnapshot(): number;
+  filePolicy(purpose: ClientFilePolicy["purpose"]): Promise<ClientFilePolicy>;
+  selectFiles(purpose: ClientFilePolicy["purpose"]): Promise<ClientFileSelection[]>;
+  importFiles(files: File[], purpose: ClientFilePolicy["purpose"]): Promise<ClientFileSelection[]>;
+  prepareFile(selection: ClientFileSelection, context: ClientFileContext, signal: AbortSignal): Promise<ClientPreparedAttachment>;
+  releaseSelection(selection: ClientFileSelection): void;
+  registerAttachment(attachment: ClientPreparedAttachment): void;
+  discardAttachments(ids: string[]): Promise<void>;
+  describeAttachments(ids: string[]): Promise<void>;
+  /** Native: saved; browser: download requested. False means the device cancelled. */
+  saveResource(reference: string): Promise<boolean>;
+  openResource(reference: string): Promise<void>;
+  openExternal(url: string): Promise<unknown>;
+  reportError(message: string): void;
   draftScope?: string;
-  /** Native keyboard Enter sends by default; a touch keyboard inserts a newline. */
   enterToSend?: boolean;
-  selectImages?: () => Promise<File[]>;
-  prepareImage?: (file: File, signal: AbortSignal) => Promise<string>;
   isAuthorized?: () => boolean;
   registerOverlay?: (dismiss: () => void) => () => void;
-  refreshMedia?: () => Promise<void>;
-  discardImages?: (references: string[]) => Promise<void>;
+  refreshMedia?: (references?: string[]) => Promise<void>;
 };
 
 const HostContext = createContext<ClientHost | null>(null);

@@ -117,6 +117,14 @@ class ReloadableDesktopService:
             },
         }
 
+    def client_session_store(self):
+        """Resolve resources against the currently published generation."""
+        return self._current.service.client_session_store()
+
+    def resolve_client_card_resource(self, owner, scope):
+        """Resolve only card snapshots owned by the current service generation."""
+        return self._current.service.resolve_client_card_resource(owner, scope)
+
     async def handle(self, request, *, emit_event):
         """Pins ordinary requests and applies settings without replacing the endpoint."""
         method = str(request.get("method") or "")

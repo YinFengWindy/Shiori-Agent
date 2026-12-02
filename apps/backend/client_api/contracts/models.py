@@ -2,13 +2,9 @@
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class ClientDTO(BaseModel):
-    """Explicit wire fields; producers never forward arbitrary model attributes."""
-
-    model_config = ConfigDict(strict=True, extra="forbid")
+from pydantic import Field
+from .base import ClientDTO
+from .resources import ClientResource, ClientRoleResource
 
 
 class ClientRoleCharacter(ClientDTO):
@@ -79,6 +75,9 @@ class ClientRole(ClientDTO):
     asset_categories: list[ClientRoleAssetCategory]
     asset_category_bindings: dict[str, str]
     plugin_state: dict[str, dict[str, Any]]
+    avatar_resource: ClientResource | None = None
+    chat_background_resource: ClientResource | None = None
+    illustration_resources: list[ClientRoleResource] = Field(default_factory=list)
     last_message: ClientLastMessage | None = None
     created_at: str
     updated_at: str
@@ -126,14 +125,10 @@ class ClientToolCallGroup(ClientDTO):
     calls: list[ClientToolCall]
 
 
-class ClientMediaItem(ClientDTO):
-    """A named media slot; the transport may replace its authorized location."""
+class ClientMediaItem(ClientResource):
+    """One resource in its original persisted message position."""
 
     index: int
-    url: str
-    mime_type: str
-    name: str
-    kind: str
 
 
 class ClientMessage(ClientDTO):

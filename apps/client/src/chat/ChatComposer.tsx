@@ -10,9 +10,9 @@ import { PlusIcon, SendIcon } from "../shared/icons";
 import type { ChatSendRequest } from "../shared/types";
 import { AutosizeTextarea, compactIconButtonClass, compactPressableClass, cx, errorMessage } from "@yinfengwindy/shiori-sdk";
 import { useClientHost } from "../platform/ClientHost";
-import { appendImportedChatAttachments, getChatDraftKey, submitChatDraft, updateChatDraft } from "./chatDraftStore";
+import { getChatDraftKey, submitChatDraft, updateChatDraft } from "./chatDraftStore";
 import { useChatDraft } from "./useChatDraft";
-import { prepareChatImages, removePreparingAttachment, retryPreparingAttachment, usePreparingAttachments } from "./chatAttachmentPreparation";
+import { prepareChatAttachments, removePreparingAttachment, retryPreparingAttachment, usePreparingAttachments } from "./chatAttachmentPreparation";
 
 /** Shared by send and stop so swapping between them keeps the same press feel. */
 const sendButtonClass = cx(
@@ -59,7 +59,8 @@ export const ChatComposer = React.memo(function ChatComposer({
   const preparing = usePreparingAttachments(draftKey);
   const { content: draft, attachments: pendingAttachments, replyTarget } = useChatDraft(draftKey);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
-  const canSubmit = preparing.length === 0 && canSubmitChatMessage(draft, pendingAttachments);
+  const [selectingFiles, setSelectingFiles] = useState(false);
+  const canSubmit = !selectingFiles && preparing.length === 0 && canSubmitChatMessage(draft, pendingAttachments);
   const composerInputDisabled = !activeRoleId || !bridgeReady;
   const showStop = sending && (!canSubmit || cancelling);
   const limits = getChatComposerLimits(paneHeight);
@@ -101,18 +102,6 @@ export const ChatComposer = React.memo(function ChatComposer({
     updateChatDraft(draftKey, (current) => ({ ...current, replyTarget: null }));
   }
 
-  async function addAttachments(importFiles: () => Promise<string[]>): Promise<void> {
-    if (composerInputDisabled) return;
-    try {
-      const paths = await importFiles();
-      if (!paths.length) return;
-      // This closure retains the initiating session even after navigation or unmount.
-      appendImportedChatAttachments(draftKey, paths);
-    } catch (error) {
-      host.reportError(`附件导入失败：${errorMessage(error)}`);
-    }
-  }
-
   function handleDragOver(event: React.DragEvent<HTMLDivElement>): void {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
@@ -125,29 +114,25 @@ export const ChatComposer = React.memo(function ChatComposer({
     event.preventDefault();
     const files = Array.from(event.dataTransfer.files);
     if (!files.length) return;
-    if (host.prepareImage) {
-      void prepareChatImages(draftKey, files, host).catch(error => host.reportError(errorMessage(error)));
-    } else {
-      void addAttachments(() => host.importImages(files));
-    }
+    if (composerInputDisabled) return;
+    if (selectingFiles) return;
+    setSelectingFiles(true);
+    void host.importFiles(files, "chat").then(selections => prepareChatAttachments(draftKey, selections, host, activeRoleId))
+      .catch(error => host.reportError(errorMessage(error))).finally(() => setSelectingFiles(false));
   }
 
   async function selectAttachments(): Promise<void> {
-    if (composerInputDisabled) return;
-    if (!host.selectImages || !host.prepareImage) {
-      await addAttachments(() => host.pickImages());
-      return;
-    }
+    if (composerInputDisabled || selectingFiles) return;
+    setSelectingFiles(true);
     try {
-      await prepareChatImages(draftKey, await host.selectImages(), host);
-    } catch (error) {
-      host.reportError(errorMessage(error));
-    }
+      await prepareChatAttachments(draftKey, await host.selectFiles("chat"), host, activeRoleId);
+    } catch (error) { host.reportError(errorMessage(error)); }
+    finally { setSelectingFiles(false); }
   }
 
   function removePendingAttachment(path: string): void {
     updateChatDraft(draftKey, (current) => ({ ...current, attachments: current.attachments.filter((item) => item !== path) }));
-    void host.discardImages?.([path]).catch(error => host.reportError(errorMessage(error)));
+    void host.discardAttachments([path]).catch(error => host.reportError(errorMessage(error)));
   }
 
   async function submitMessage(): Promise<void> {
@@ -211,14 +196,14 @@ export const ChatComposer = React.memo(function ChatComposer({
             onRemove={removePendingAttachment}
           />
           {preparing.length ? (
-            <ul className="grid gap-2" aria-label="待上传图片">
+            <ul className="grid gap-2" aria-label="待准备附件">
               {preparing.map(item => (
                 <li key={item.id} className="flex items-center gap-2 rounded-md bg-surface-soft p-2">
-                  <img src={item.previewUrl} alt="" className="h-12 w-12 rounded-sm object-cover" />
+                  {item.previewUrl ? <img src={item.previewUrl} alt="" className="h-12 w-12 rounded-sm object-cover" /> : null}
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-caption">{item.name}</div>
                     <div role="status" className="text-caption text-ink-muted">
-                      {item.status === "uploading" ? "正在上传…" : item.error}
+                      {item.status === "uploading" ? "正在准备…" : item.error}
                     </div>
                   </div>
                   {item.status === "failed" ? (
