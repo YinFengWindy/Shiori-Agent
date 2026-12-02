@@ -19,10 +19,10 @@ function fixture(scope: string) {
   const host: ClientHost = { assetUrl: cache.url, mediaInfo: cache.get, subscribeResources: cache.subscribe, resourceSnapshot: cache.getSnapshot,
     draftScope: scope, filePolicy: async purpose => ({ purpose, extensions: ["txt"], mime_types: ["text/plain"], max_file_bytes: 32 * 1024 * 1024, max_count: 8, max_image_pixels: 40_000_000 }),
     selectFiles: async () => [selection], importFiles: async () => [selection],
-    prepareFile: async (_file, context) => { calls.push(context.roleId ?? ""); const work = deferred<ClientPreparedAttachment>(); pending.push(work); return work.promise; },
+    prepareFile: async (_file, context) => { calls.push(("roleId" in context ? context.roleId : "") ?? ""); const work = deferred<ClientPreparedAttachment>(); pending.push(work); return work.promise; },
     releaseSelection: item => { released.push(item.id); }, registerAttachment: cache.registerAttachment,
     describeAttachments: async () => {},
-    discardAttachments: async ids => { discarded.push(...ids); }, saveResource: async () => true, openResource: async () => {}, openExternal: async () => {}, reportError: () => {} };
+    discardAttachments: async ids => { discarded.push(...ids); }, saveResource: async () => ({status:"saved"}), openResource: async () => {}, openExternal: async () => {}, reportError: () => {} };
   return { host, selection, cache, released, discarded, calls, pending, key: getChatDraftKey("first", scope)!,
     close() { clearChatAttachmentScope(scope); clearChatDraftScope(scope); } };
 }

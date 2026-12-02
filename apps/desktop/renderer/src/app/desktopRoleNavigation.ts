@@ -1,5 +1,6 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type React from "react";
-import { errorMessage, type RoleRecord } from "@yinfengwindy/shiori-sdk";
+import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { DesktopSessionStateArgs } from "./desktopSessionTypes";
 
 type Args = DesktopSessionStateArgs & {
@@ -10,7 +11,7 @@ type Args = DesktopSessionStateArgs & {
 /** Opens roles while the shared store reconciles their sessions independently of navigation. */
 export function createDesktopRoleNavigation({
   store, activeRoleIdRef, openRoleRequestIdRef, setActiveRoleId,
-  setActiveIllustration, setSelectedAvatarAsset, setSelectedChatBackground,
+  setActiveIllustration,
   feedback, mainViewRef, latestCallbacks, invalidateSessionPagination,
 }: Args) {
   async function openRole(
@@ -43,7 +44,7 @@ export function createDesktopRoleNavigation({
         ?? store.getSnapshot().roles.find(item => item.id === roleId);
       if (resolvedRole) latestCallbacks.current.applyRoleSnapshot(resolvedRole, store.readSession(roleId));
       else {
-        setActiveIllustration(""); setSelectedAvatarAsset(""); setSelectedChatBackground("");
+        setActiveIllustration("");
       }
       if (options?.recordHistory !== false) {
         latestCallbacks.current.pushNavigationEntry(latestCallbacks.current.buildNavigationEntry({ kind: "chat" }, roleId));
@@ -59,7 +60,7 @@ export function createDesktopRoleNavigation({
       else {
         const restoreRoleId = store.getSnapshot().scope === scope ? previousRoleId : "";
         setActiveRoleId(restoreRoleId); activeRoleIdRef.current = restoreRoleId;
-        setActiveIllustration(""); setSelectedAvatarAsset(""); setSelectedChatBackground("");
+        setActiveIllustration("");
       }
       feedback.error(`打开会话失败：${errorMessage(error, { includeDetail: true })}`);
       return false;

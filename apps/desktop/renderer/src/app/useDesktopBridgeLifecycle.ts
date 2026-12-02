@@ -1,6 +1,7 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { refreshPluginEnabledState } from "../plugins/pluginEnabledStateStore";
-import { useLatestRef, type RoleRecord, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
+import { useLatestRef, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
 import { type NavigationEntry } from "./appState";
 import { shouldProcessDesktopBridgeEventSynchronously } from "./desktopBridgeEventPriority";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";

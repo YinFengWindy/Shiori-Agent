@@ -7,11 +7,13 @@ import { publicJson } from "./connection";
 /** Browser files stay inside this device adapter until prepared or released. */
 export function createWebFiles(request: ClientRequest, resources: ReturnType<typeof createClientResources>) {
   const selected = new Map<string, File>();
+  const previews = new Set<string>(), downloads = new Set<string>();
   function remember(files: File[]): ClientFileSelection[] {
     return files.map(file => {
       const id = crypto.randomUUID(); selected.set(id, file);
-      return { id, name: file.name, size: file.size, mime_type: file.type,
-        previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null };
+      const previewUrl = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+      if (previewUrl) previews.add(previewUrl);
+      return { id, name: file.name, size: file.size, mime_type: file.type, previewUrl };
     });
   }
   const adapter: Pick<ClientHost, "filePolicy" | "selectFiles" | "importFiles" | "prepareFile" | "releaseSelection" | "discardAttachments" | "describeAttachments" | "saveResource" | "openResource"> = {
@@ -32,14 +34,15 @@ export function createWebFiles(request: ClientRequest, resources: ReturnType<typ
       const file = selected.get(selection.id);
       if (!file) throw new Error("所选文件已失效，请重新选择");
       const query = new URLSearchParams({ purpose: context.purpose, name: file.name });
-      if (context.roleId) query.set("role_id", context.roleId);
+      if ("roleId" in context) query.set("role_id", context.roleId);
+      if ("roleDraftId" in context) query.set("role_draft_id", context.roleDraftId);
       return decodePreparedAttachment(await publicJson(`/api/uploads?${query}`, {
         method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" }, signal,
       }));
     },
     releaseSelection(selection) {
       selected.delete(selection.id);
-      if (selection.previewUrl) URL.revokeObjectURL(selection.previewUrl);
+      if (selection.previewUrl && previews.delete(selection.previewUrl)) URL.revokeObjectURL(selection.previewUrl);
     },
     async describeAttachments(attachment_ids) {
       const lifetime = resources.generation;
@@ -57,11 +60,28 @@ export function createWebFiles(request: ClientRequest, resources: ReturnType<typ
       result.resources.forEach(resources.register);
       const resource = resources.get(known.id);
       if (!resource?.url || resource.availability !== "available") throw new Error("资源不可用");
-      const link = document.createElement("a"); link.href = resource.url; link.download = resource.name;
-      // Browsers confirm only that a download was requested, not that a file reached disk.
-      document.body.append(link); link.click(); link.remove(); return true;
+      // Finish the authorized fetch before the export owner may release its token.
+      const response = await fetch(resource.url, { credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) throw new Error(`资源下载失败（${response.status}）`);
+      const bytes = await response.blob();
+      if (lifetime !== resources.generation) throw new Error("资源授权已改变");
+      const url = URL.createObjectURL(bytes), link = document.createElement("a");
+      downloads.add(url); link.href = url; link.download = resource.name;
+      try {
+        document.body.append(link); link.click();
+        return { status: "download-requested" };
+      } finally {
+        link.remove();
+        // The click has been dispatched with complete local bytes. Page teardown
+        // also releases any URL whose scheduled disposal has not run yet.
+        setTimeout(() => { if (downloads.delete(url)) URL.revokeObjectURL(url); }, 0);
+      }
     },
     async openResource(reference) { await adapter.saveResource(reference); },
   };
-  return adapter;
+  return { ...adapter, dispose() {
+    selected.clear();
+    for (const url of [...previews, ...downloads]) URL.revokeObjectURL(url);
+    previews.clear(); downloads.clear();
+  } };
 }

@@ -1,12 +1,14 @@
+import { clientRoleFixture, roleImageFixture } from "../shared/testing/clientRoles";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { chooseRoleIllustration } from "./useRolePresentation";
 
-const role = {
-  illustrations_abs: ["C:\\roles\\mira\\happy.png", "C:\\roles\\mira\\calm.png"],
-  chat_background_abs: "C:\\roles\\mira\\calm.png",
-} as RoleRecord;
+const role = clientRoleFixture({
+  illustrations: ["happy.png", "calm.png"], illustrations_abs: ["C:\\roles\\mira\\happy.png", "C:\\roles\\mira\\calm.png"],
+  illustration_resources: [{ asset_key: "happy.png", resource: roleImageFixture("happy-ref") }, { asset_key: "calm.png", resource: roleImageFixture("calm-ref") }],
+  chat_background_resource: roleImageFixture("calm-ref"),
+});
 
 function createSession(activeIllustration: string): SessionPayload {
   return {
@@ -25,7 +27,7 @@ describe("chooseRoleIllustration", () => {
 
     assert.equal(
       chooseRoleIllustration(role, session, "C:\\roles\\mira\\calm.png"),
-      "C:\\roles\\mira\\happy.png",
+      "happy-ref",
     );
   });
 
@@ -34,7 +36,7 @@ describe("chooseRoleIllustration", () => {
 
     assert.equal(
       chooseRoleIllustration(role, session, "C:\\outside\\fallback.png"),
-      "C:\\roles\\mira\\calm.png",
+      "calm-ref",
     );
   });
 });

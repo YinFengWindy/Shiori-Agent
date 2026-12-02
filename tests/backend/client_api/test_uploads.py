@@ -85,3 +85,32 @@ async def test_invalid_revoked_and_interrupted_uploads_leave_no_authorized_file(
     assert list(uploads.files.iterdir()) == []
     assert list(uploads.records.iterdir()) == []
     assert not uploads._active
+
+
+async def test_expired_owned_upload_cleanup_is_retryable_without_exposing_foreign_records(
+    tmp_path,
+):
+    import json
+
+    uploads = RemoteUploads(tmp_path)
+    identifier, path, _ = await uploads.receive(
+        chunks(image_bytes()),
+        device_id="one",
+        role_id="mira",
+        content_type="image/png",
+        name="image.png",
+        authorize=lambda: None,
+    )
+    record_path = uploads._record_path(identifier)
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record_path.write_text(json.dumps({**record, "created_at": 0}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        uploads.discard(identifier, device_id="other")
+    assert path.exists() and record_path.exists()
+    with pytest.raises(ValueError):
+        uploads.resolve(identifier, device_id="one", role_id="mira")
+    uploads.discard(identifier, device_id="one")
+    assert not path.exists() and not record_path.exists()
+    uploads.discard(identifier, device_id="one")
+    with pytest.raises(ValueError):
+        uploads.discard("../not-an-upload", device_id="one")

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,7 +12,7 @@ import { matchesClientSchema, type ClientLocalResource } from "../bridge/clientR
 async function resource(path: string): Promise<ClientLocalResource> {
   const info = await stat(path, { bigint: true });
   return { path, canonical_path: await realpath(path), mime_type: "text/plain", name: "note.txt", size_bytes: Number(info.size),
-    version: "snapshot-v1", device: info.dev.toString(), inode: info.ino.toString() };
+    version: "snapshot-v1", device: info.dev.toString(), inode: info.ino.toString(), read_limit_bytes: 32 * 1024 * 1024 };
 }
 
 function isLocalResource(value: unknown): value is ClientLocalResource {
@@ -31,7 +31,7 @@ path = pathlib.Path(sys.argv[1]).resolve()
 info = os.stat(path)
 print(json.dumps({"path": str(path), "canonical_path": str(path), "mime_type": "text/plain",
     "name": path.name, "size_bytes": info.st_size, "version": "python-stat-v1",
-    "device": str(info.st_dev), "inode": str(info.st_ino)}))
+    "device": str(info.st_dev), "inode": str(info.st_ino), "read_limit_bytes": 32 * 1024 * 1024}))
 `, path]);
     const descriptor: unknown = JSON.parse(stdout);
     assert.ok(isLocalResource(descriptor));
@@ -79,9 +79,36 @@ test("native save cancellation writes nothing and save uses the previewed immuta
     const source = join(directory, "source.txt"), destination = join(directory, "saved.txt");
     await writeFile(source, "snapshot bytes");
     const value = await resource(source), resolve = async () => value;
-    assert.equal(await saveClientResource("ref", resolve, async () => ({ canceled: true, filePath: "" })), false);
-    assert.equal(await saveClientResource("ref", resolve, async () => ({ canceled: false, filePath: destination })), true);
+    assert.deepEqual(await saveClientResource("ref", resolve, async () => ({ canceled: true, filePath: "" })), { status: "cancelled" });
+    assert.deepEqual(await saveClientResource("ref", resolve, async () => ({ canceled: false, filePath: destination })), { status: "saved" });
     assert.equal(await readFile(destination, "utf8"), "snapshot bytes");
     assert.equal(await readFile(source, "utf8"), "snapshot bytes");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("large role-card bytes require the backend-issued card read allowance", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "shiori-large-card-"));
+  try {
+    const source = join(directory, "role.charx"), destination = join(directory, "saved.charx");
+    await writeFile(source, "card payload");
+    await truncate(source, 40 * 1024 * 1024);
+    const ordinary = await resource(source);
+    await assert.rejects(readClientResource("ordinary", async () => ordinary), /大小限制/);
+    const card = { ...ordinary, name: "role.charx", read_limit_bytes: 50 * 1024 * 1024 };
+    assert.deepEqual(await saveClientResource("card-export", async () => card, async () => ({ canceled: false, filePath: destination })), { status: "saved" });
+    assert.deepEqual(await readFile(destination), await readFile(source));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("native extension completion never overwrites a target the save dialog did not confirm", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "shiori-save-extension-"));
+  try {
+    const source = join(directory, "source.charx"), selected = join(directory, "export"), destination = `${selected}.charx`;
+    await writeFile(source, "snapshot bytes"); await writeFile(destination, "keep existing export");
+    const value = { ...await resource(source), name: "Joye.charx" };
+    await assert.rejects(saveClientResource("export-ref", async () => value, async () => ({ canceled: false, filePath: selected })), /exist|EEXIST/i);
+    assert.equal(await readFile(destination, "utf8"), "keep existing export");
+    assert.deepEqual(await saveClientResource("export-ref", async () => value, async () => ({ canceled: false, filePath: destination })), { status: "saved" });
+    assert.equal(await readFile(destination, "utf8"), "snapshot bytes");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

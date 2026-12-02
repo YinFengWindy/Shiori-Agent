@@ -1,113 +1,86 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, useState } from "react";
-import { createEmptyRoleForm } from "./appState";
+import { act, useEffect } from "react";
 import { useRolePluginRefresh } from "./useRolePluginRefresh";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
-import type { RoleFormState } from "../shared/types";
+import type { ClientRole } from "../../../../client/src/api/responses.generated";
+import { createClientApi } from "../../../../client/src/api/clientApi";
+import { createClientResources } from "../../../../client/src/resources/clientResources";
+import { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
+import { useRoleEditor } from "../../../../client/src/roles/useRoleEditor";
+import { createDesktopRolePluginAdapter } from "../client/roles/desktopRolePluginAdapter";
+import { clientRoleFixture } from "../shared/testing/clientRoles";
 import { pluginRoleSettingsRegistry } from "../plugins/pluginFeatureRegistry";
 import { buildPluginRoleDraftUpdates } from "../plugins/pluginRoleSettings";
 import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../plugins/pluginEnabledStateStore";
 
-const role: RoleRecord = {
-  id: "mira", name: "Mira", description: "", system_prompt: "test", runtime_config: {},
-  avatar: null, avatar_abs: null, chat_background: null, chat_background_abs: null,
-  illustrations: [], illustrations_abs: [], asset_categories: [], asset_category_bindings: {},
-  created_at: "", updated_at: "",
-};
-
-test("plugin asset refresh clears stale enabled drafts while retaining unsaved role edits", async () => {
-  pluginRoleSettingsRegistry.register({ pluginId: "sample", storage: "plugin", Component: () => null,
-    read: (state) => ({ enabled: state.enabled === true }),
+async function fixture(enabled = true) {
+  pluginRoleSettingsRegistry.register({ pluginId: "sample", storage: "plugin", Component: () => null, read: state => ({ enabled: state.enabled === true }) });
+  setPluginEnabledSnapshot([{ id: "sample", enabled, state: enabled ? "ACTIVE" : "DISABLED" }]);
+  let persisted = clientRoleFixture({ plugin_state: enabled ? { sample: { enabled: true, available: true } } : {} });
+  let waiting: Promise<ClientRole[]> | null = null, reads = 0;
+  const api = createClientApi(async method => {
+    assert.equal(method, "roles.list"); reads++;
+    const pending = waiting; waiting = null;
+    return { id: "roles", type: "response", method, payload: { roles: pending ? await pending : [persisted] }, error: null };
   });
-  setPluginEnabledSnapshot([{ id: "sample", enabled: true, state: "ACTIVE" }]);
-  let persisted = { ...role, plugin_state: { sample: { enabled: true, available: true } } };
-  let draft: RoleFormState = { ...createEmptyRoleForm(), name: "Unsaved name", pluginSettings: { sample: { enabled: true } } };
-  let refresh = async () => {};
+  const view = await mountTestComponent(null);
+  const sessions = createClientSessionStore({ request: api.request, storage: window.localStorage, scope: () => "instance:device" });
+  const services = { request: api.request, sessions, resources: createClientResources() };
+  const plugins = createDesktopRolePluginAdapter(services);
+  await sessions.refreshRoles();
+  let editor!: ReturnType<typeof useRoleEditor>, refresh!: () => Promise<void>;
   function Harness() {
-    const [form, setForm] = useState<RoleFormState>(draft);
-    draft = { ...form, pluginSettings: { sample: { enabled: form.pluginSettings.sample?.enabled === true } } };
-    refresh = useRolePluginRefresh({ detailRoleId: role.id, detailRole: persisted, roleFormRef: { current: form },
-      loadRolesFromBridge: async () => [persisted], updateRoleForm: setForm,
-      reportError: (error) => { throw new Error(error); },
-    });
-    return <span>{form.name}</span>;
+    editor = useRoleEditor({ services, plugins, lifetime: "instance:device" });
+    const open = editor.open;
+    useEffect(() => { open("mira"); }, [open]);
+    refresh = useRolePluginRefresh({ editor, services, reportError: message => { throw new Error(message); } });
+    return <span>{editor.draft.name}</span>;
   }
-  const view = await mountTestComponent(<Harness />);
+  await view.render(<Harness />);
+  return { get editor() { return editor; }, get persisted() { return persisted; }, get reads() { return reads; }, refresh: () => refresh(),
+    persist(enabled: boolean) { persisted = { ...persisted, plugin_state: { sample: { enabled, available: enabled } } }; },
+    delay(promise: Promise<ClientRole[]>) { waiting = promise; },
+    async cleanup() { await view.cleanup(); pluginRoleSettingsRegistry.unregister("sample"); resetPluginEnabledStateForTests(); },
+  };
+}
+
+test("plugin asset refresh updates untouched plugin fields while retaining unsaved profile edits", async () => {
+  const h = await fixture();
   try {
-    persisted = { ...role, plugin_state: { sample: { enabled: false, available: false } } };
-    await act(async () => { await refresh(); });
-    assert.deepEqual(draft.pluginSettings.sample, { enabled: false });
-    assert.equal(draft.name, "Unsaved name");
-    assert.deepEqual(buildPluginRoleDraftUpdates(draft.pluginSettings, persisted.plugin_state), {});
-  } finally {
-    await view.cleanup(); pluginRoleSettingsRegistry.unregister("sample"); resetPluginEnabledStateForTests();
-  }
+    await act(async () => h.editor.updateForm(draft => ({ ...draft, name: "Unsaved name" })));
+    h.persist(false); await act(async () => { await h.refresh(); });
+    assert.deepEqual(h.editor.draft.pluginSettings.sample, { enabled: false });
+    assert.equal(h.editor.draft.name, "Unsaved name");
+    assert.deepEqual(buildPluginRoleDraftUpdates(h.editor.draft.pluginSettings, h.persisted.plugin_state), {});
+  } finally { await h.cleanup(); }
 });
 
-test("enabling a plugin reloads its projection for a role cached while disabled", async () => {
-  pluginRoleSettingsRegistry.register({ pluginId: "sample", storage: "plugin", Component: () => null,
-    read: (state) => ({ enabled: state.enabled === true }),
-  });
-  setPluginEnabledSnapshot([{ id: "sample", enabled: false, state: "DISABLED" }]);
-  let persisted = role;
-  let draft = createEmptyRoleForm();
-  let calls = 0;
-  let edit = () => {};
-  function Harness() {
-    const [form, setForm] = useState(createEmptyRoleForm);
-    draft = form;
-    edit = () => setForm((current) => ({ ...current, pluginSettings: { sample: { enabled: false } } }));
-    useRolePluginRefresh({ detailRoleId: role.id, detailRole: persisted, roleFormRef: { current: form },
-      loadRolesFromBridge: async () => { calls += 1; return [persisted]; }, updateRoleForm: setForm,
-      reportError: (error) => { throw new Error(error); },
-    });
-    return null;
-  }
-  const view = await mountTestComponent(<Harness />);
+test("enabling a plugin reloads its missing projection without resetting an already edited draft on an identical roster", async () => {
+  const h = await fixture(false);
   try {
-    assert.equal(draft.pluginSettings.sample, undefined);
-    persisted = { ...role, plugin_state: { sample: { enabled: true, available: true } } };
-    await act(async () => { setPluginEnabledSnapshot([{ id: "sample", enabled: true, state: "ACTIVE" }]); });
-    assert.equal(calls, 2);
-    assert.deepEqual(draft.pluginSettings.sample, { enabled: true });
-    await act(async () => { edit(); });
-    await act(async () => { setPluginEnabledSnapshot([{ id: "sample", enabled: true, state: "ACTIVE" }]); });
-    assert.deepEqual(draft.pluginSettings.sample, { enabled: false });
-    assert.equal(calls, 2, "an identical roster must not refetch or reset drafts");
-  } finally {
-    await view.cleanup(); pluginRoleSettingsRegistry.unregister("sample"); resetPluginEnabledStateForTests();
-  }
+    assert.equal(h.editor.draft.pluginSettings.sample, undefined);
+    h.persist(true);
+    await act(async () => setPluginEnabledSnapshot([{ id: "sample", enabled: true, state: "ACTIVE" }]));
+    assert.deepEqual(h.editor.draft.pluginSettings.sample, { enabled: true });
+    const reads = h.reads;
+    await act(async () => h.editor.updateForm(draft => ({ ...draft, pluginSettings: { sample: { enabled: false } } })));
+    await act(async () => setPluginEnabledSnapshot([{ id: "sample", enabled: true, state: "ACTIVE" }]));
+    assert.deepEqual(h.editor.draft.pluginSettings.sample, { enabled: false });
+    assert.equal(h.reads, reads);
+  } finally { await h.cleanup(); }
 });
 
-
-test("an in-flight refresh does not overwrite an edit made after the request began", async () => {
-  pluginRoleSettingsRegistry.register({ pluginId: "sample", storage: "plugin", Component: () => null,
-    read: (state) => ({ enabled: state.enabled === true }),
-  });
-  setPluginEnabledSnapshot([{ id: "sample", enabled: true, state: "ACTIVE" }]);
-  const persisted = { ...role, plugin_state: { sample: { enabled: false, available: true } } };
-  let resolve: (roles: RoleRecord[]) => void = () => {};
-  const pending = new Promise<RoleRecord[]>((done) => { resolve = done; });
-  let edit = () => {};
-  let draft = createEmptyRoleForm();
-  function Harness() {
-    const [form, setForm] = useState<RoleFormState>(() => ({ ...createEmptyRoleForm(), pluginSettings: { sample: { enabled: false } } }));
-    draft = form;
-    edit = () => setForm((current) => ({ ...current, pluginSettings: { sample: { enabled: true } } }));
-    useRolePluginRefresh({ detailRoleId: role.id, detailRole: persisted, roleFormRef: { current: form },
-      loadRolesFromBridge: () => pending, updateRoleForm: setForm,
-      reportError: (error) => { throw new Error(error); },
-    });
-    return null;
-  }
-  const view = await mountTestComponent(<Harness />);
+test("a late projection refresh keeps newer edits through the actual shared editor", async () => {
+  const h = await fixture();
   try {
-    await act(async () => { edit(); });
-    await act(async () => { resolve([persisted]); });
-    assert.deepEqual(draft.pluginSettings.sample, { enabled: true });
-  } finally {
-    await view.cleanup(); pluginRoleSettingsRegistry.unregister("sample"); resetPluginEnabledStateForTests();
-  }
+    let finish!: (roles: ClientRole[]) => void;
+    h.delay(new Promise(resolve => { finish = resolve; }));
+    let refresh!: Promise<void>;
+    await act(async () => { refresh = h.refresh(); });
+    await act(async () => h.editor.updateForm(draft => ({ ...draft, pluginSettings: { sample: { enabled: false } } })));
+    await act(async () => { finish([h.persisted]); await refresh; });
+    assert.deepEqual(h.editor.draft.pluginSettings.sample, { enabled: false });
+    assert.equal(h.editor.dirty, true);
+  } finally { await h.cleanup(); }
 });

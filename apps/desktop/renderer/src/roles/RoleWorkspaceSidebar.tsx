@@ -1,3 +1,4 @@
+import type {ClientRole as RoleRecord} from "../../../../client/src/api/responses.generated";
 import type React from "react";
 import { Plus, SquaresFour, UploadSimple } from "@phosphor-icons/react";
 import { SidebarResizeHandle } from "@yinfengwindy/shiori-sdk";
@@ -6,7 +7,6 @@ import {
   pressableClass,
   secondarySidebarShellClass,
   sidebarNavItemClass,
-  type RoleRecord,
 } from "@yinfengwindy/shiori-sdk";
 import { RoleAvatar } from "./RoleAvatar";
 

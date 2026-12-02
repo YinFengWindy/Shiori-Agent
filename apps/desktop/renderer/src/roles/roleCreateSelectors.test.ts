@@ -1,3 +1,4 @@
+import {testCardAsset,testCardPreview,testResource} from "../../../../client/src/roles/roleTestHarness";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createEmptyNewRoleForm } from "../app/appState";
@@ -6,10 +7,10 @@ import { selectRoleCreateState } from "./roleCreateSelectors";
 it("uses only a decoded avatar preview for a CHARX header and requires an emotion choice", () => {
   const state = selectRoleCreateState(createEmptyNewRoleForm(), {
     status: "ready", source: "card.charx", preview: {
-      import_id: "card", assets: [
-        { asset_id: "icon", kind: "avatar", preview_abs: "preview.png", size: 12 },
-        { asset_id: "a", kind: "emotion", name: "neutral", size: 12 },
-        { asset_id: "b", kind: "emotion", name: "neutral", size: 12 },
+      ...testCardPreview(), import_id: "card", assets: [
+        { ...testCardAsset(), asset_id: "icon", kind: "avatar", preview_resource: testResource("preview.png"), size: 12 },
+        { ...testCardAsset(), asset_id: "a", kind: "emotion", name: "neutral", size: 12 },
+        { ...testCardAsset(), asset_id: "b", kind: "emotion", name: "neutral", size: 12 },
       ],
     },
   });

@@ -3,7 +3,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Only the schema vocabulary emitted by the backend generator is supported. */
-const schemaKeys = new Set(["$ref", "anyOf", "const", "enum", "type", "properties", "required", "additionalProperties", "items", "minimum", "title", "description", "default"]);
+const schemaKeys = new Set(["$ref", "anyOf", "const", "enum", "type", "properties", "required", "additionalProperties", "items", "minimum", "maximum", "minLength", "maxLength", "pattern", "minItems", "maxItems", "title", "description", "default"]);
 
 function json(value: unknown, depth: number): boolean {
   if (depth > 64) return false;
@@ -27,12 +27,19 @@ function validate(schema: unknown, value: unknown, depth = 0): boolean {
   if ("const" in schema && value !== schema.const) return false;
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
   if (schema.type === "null") return value === null;
-  if (schema.type === "string") return typeof value === "string";
+  if (schema.type === "string") return typeof value === "string"
+    && (typeof schema.minLength !== "number" || [...value].length >= schema.minLength)
+    && (typeof schema.maxLength !== "number" || [...value].length <= schema.maxLength)
+    && (typeof schema.pattern !== "string" || new RegExp(schema.pattern, "u").test(value));
   if (schema.type === "boolean") return typeof value === "boolean";
   if (schema.type === "integer" || schema.type === "number") return typeof value === "number" && Number.isFinite(value)
     && (schema.type !== "integer" || Number.isSafeInteger(value))
-    && (typeof schema.minimum !== "number" || value >= schema.minimum);
-  if (schema.type === "array") return Array.isArray(value) && value.every(item => validate(schema.items, item, depth + 1));
+    && (typeof schema.minimum !== "number" || value >= schema.minimum)
+    && (typeof schema.maximum !== "number" || value <= schema.maximum);
+  if (schema.type === "array") return Array.isArray(value)
+    && (typeof schema.minItems !== "number" || value.length >= schema.minItems)
+    && (typeof schema.maxItems !== "number" || value.length <= schema.maxItems)
+    && value.every(item => validate(schema.items, item, depth + 1));
   if (schema.type !== "object" || !isRecord(value)) return false;
   const properties = isRecord(schema.properties) ? schema.properties : {};
   if (schema.required !== undefined && (!Array.isArray(schema.required)

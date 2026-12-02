@@ -1,8 +1,9 @@
+import {testRole} from "../../../../client/src/roles/roleTestHarness";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { act } from "react";
 import { appearancePrefsStorageKey } from "../shared/appearancePrefs";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountRoleComponent as mountTestComponent } from "../../../../client/src/roles/roleComponentTestHarness";
 import { resetAppearancePrefsCache } from "../shared/useAppearancePrefs";
 import { RoleSidebar } from "./RoleSidebar";
 
@@ -52,6 +53,7 @@ describe("RoleSidebar", () => {
 
 describe("RoleSidebar chat previews", () => {
   const role = {
+    ...testRole(),
     id: "mira", name: "Mira", description: "", system_prompt: "", runtime_config: {},
     avatar: null, avatar_abs: null, chat_background: null, chat_background_abs: null,
     illustrations: [], illustrations_abs: [], asset_categories: [], asset_category_bindings: {},

@@ -37,7 +37,7 @@ describe("roleMoodConfig", () => {
     });
   });
 
-  it("derives mood catalog from bound illustrations when no manual catalog should be shown", () => {
+  it("preserves declared moods without illustrations", () => {
     const config = readRoleMoodConfig({
       runtime_config: {
         default_mood: "不存在",
@@ -50,8 +50,8 @@ describe("roleMoodConfig", () => {
     });
 
     assert.deepEqual(config, {
-      moodCatalog: ["开心", "平静"],
-      defaultMood: "开心",
+      moodCatalog: ["平静", "开心", "生气"],
+      defaultMood: "平静",
       moodIllustrationBindings: {
         开心: "happy.png",
         平静: "calm.png",
@@ -99,8 +99,8 @@ describe("roleMoodConfig", () => {
 
     assert.deepEqual(runtimeConfig, {
       nsfw_memory_enabled: true,
-      default_mood: "开心",
-      mood_catalog: ["开心", "平静"],
+      default_mood: "平静",
+      mood_catalog: ["平静", "开心"],
       mood_illustration_bindings: {
         开心: "happy.png",
         平静: "calm.png",
@@ -122,7 +122,7 @@ describe("roleMoodConfig", () => {
           moodIllustrationBindings: { 开心: "happy.png" },
         },
       ),
-      true,
+      false,
     );
   });
 });

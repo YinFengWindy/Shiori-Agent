@@ -5,6 +5,7 @@ import mimetypes
 import warnings
 from PIL import Image, UnidentifiedImageError
 from .contracts.resources import ClientFilePolicy, FilePurpose
+from core.roles.card_import.safety import MAX_SOURCE_BYTES as MAX_CARD_BYTES
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
 IMAGE_FORMATS = {
@@ -33,7 +34,7 @@ def file_policy(purpose: FilePurpose) -> ClientFilePolicy:
                 for ext in extensions
             }
         ),
-        max_file_bytes=MAX_FILE_BYTES,
+        max_file_bytes=MAX_CARD_BYTES if purpose == "role_card" else MAX_FILE_BYTES,
         max_count=1 if purpose == "role_card" else 8,
         max_image_pixels=40_000_000,
     )

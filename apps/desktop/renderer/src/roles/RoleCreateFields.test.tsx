@@ -101,7 +101,7 @@ describe("RoleCreateFields", () => {
       emotionSelections: { joy: "asset-joy" },
       profile: {
         character: { profile: "档案管理员", personality: "细心", behavior_rules: "诚实", response_constraints: "简洁", nickname: "栞栞" },
-        import_provenance: { format: "chara_card_v2", creator: "原作者", tags: ["图书馆"] },
+        import_provenance: { ...{card_version:null,source:[],created_at:null,updated_at:null,imported_at:"",tags:[]}, format: "chara_card_v2", creator: "原作者", tags: ["图书馆"] },
       },
     };
     let updated = initial;

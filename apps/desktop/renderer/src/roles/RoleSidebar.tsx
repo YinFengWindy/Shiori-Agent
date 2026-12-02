@@ -1,3 +1,4 @@
+import type {ClientRole as RoleRecord} from "../../../../client/src/api/responses.generated";
 import {RoleList} from "../../../../client/src/roles/RoleList";
 import React, { useEffect, useState } from "react";
 import { Plus } from "@phosphor-icons/react";
@@ -9,7 +10,6 @@ import {
   cx,
   pressableClass,
   secondarySidebarShellClass,
-  type RoleRecord,
   PetalIcon,
 } from "@yinfengwindy/shiori-sdk";
 import { RoleAvatar } from "./RoleAvatar";

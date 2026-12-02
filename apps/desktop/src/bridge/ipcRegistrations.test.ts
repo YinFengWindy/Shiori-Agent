@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, realpath, rm, truncate, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { EventEmitter } from "node:events";
 import type { BrowserWindow, WebContents } from "electron";
 import { PluginUiResources } from "../plugins/uiResources.js";
 import { LocalAssetRegistry, maxLocalAssetBytes } from "../assets/localAssetRegistry.js";
@@ -17,7 +18,8 @@ type WindowCall = { window: string; method: string };
 
 /** A window double that records which window each handler acted on. */
 class FakeWindow {
-  readonly webContents = {} as WebContents;
+  private static nextId = 1;
+  readonly webContents = Object.assign(new EventEmitter(), { id: FakeWindow.nextId++ }) as unknown as WebContents;
   constructor(readonly label: string, private readonly calls: WindowCall[], private readonly maximized = false) {}
   minimize() { this.calls.push({ window: this.label, method: "minimize" }); }
   maximize() { this.calls.push({ window: this.label, method: "maximize" }); }
@@ -114,6 +116,39 @@ function setup(overrides: {
 }
 
 describe("desktop ipc window boundaries", () => {
+  it("native role preparation stages the selected bytes under the exact draft context and refuses ambiguous targets", async () => {
+    const root = await mkdtemp(join(tmpdir(), "shiori-role-preparation-"));
+    try {
+      const source = join(root, "portrait.png"), imports = join(root, "imports");
+      await writeFile(source, "picked bytes"); await mkdir(imports);
+      let submitted = 0;
+      const ipc = setup({ localAssetImportsRoot: imports, showOpenDialog: async () => ({ canceled: false, filePaths: [source] }),
+        invoke: async ({ method, payload }) => {
+          if (method === "files.policy") return { id: "policy", type: "response", method, error: null, payload: { purpose: "role_asset", extensions: ["png"], mime_types: ["image/png"], max_file_bytes: 32 * 1024 * 1024, max_count: 8, max_image_pixels: 40000000 } };
+          assert.equal(method, "files.importLocal");
+          assert.deepEqual(payload?.context, { purpose: "role_asset", roleDraftId: "role-draft-1" });
+          assert.equal(payload?.name, "portrait.png");
+          assert.ok(typeof payload?.source === "string");
+          assert.notEqual(payload.source, source); assert.ok(payload.source.startsWith(join(imports, "client-files")));
+          assert.equal(await readFile(payload.source, "utf8"), "picked bytes"); submitted++;
+          return { id: "prepared", type: "response", method, error: null, payload: { attachment_id: "prepared-avatar", purpose: "role_asset", expires_at: "later", resource: {
+            id: "avatar-ref", name: "portrait.png", kind: "image", mime_type: "image/png", size_bytes: 12,
+            version: "1", source_id: null, availability: "available", url: "shiori-asset://resource/avatar-ref",
+          } } };
+        },
+      });
+      const selected = await ipc.invokeHandler("desktop:client-files-select", ipc.windows.main.webContents, "role_asset");
+      assert.ok(Array.isArray(selected)); assert.equal(selected.length, 1); assert.ok(typeof selected[0].id === "string");
+      await assert.rejects(ipc.invokeHandler("desktop:client-files-prepare", ipc.windows.main.webContents,
+        { id: selected[0].id, context: { purpose: "role_asset", roleId: "existing", roleDraftId: "role-draft-1" } }), /参数无效/);
+      await assert.rejects(ipc.invokeHandler("desktop:client-files-prepare", ipc.windows.other.webContents,
+        { id: selected[0].id, context: { purpose: "role_asset", roleDraftId: "role-draft-1" } }), /失效/);
+      await ipc.invokeHandler("desktop:client-files-prepare", ipc.windows.main.webContents,
+        { id: selected[0].id, context: { purpose: "role_asset", roleDraftId: "role-draft-1" } });
+      assert.equal(submitted, 1);
+      await ipc.invokeHandler("desktop:client-files-release", ipc.windows.main.webContents, selected[0].id);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   it("imports dropped images into trusted staging and deduplicates picker and drop identities", async () => {
     const root = await mkdtemp(join(tmpdir(), "shiori-image-drop-"));
     try {
@@ -161,22 +196,29 @@ describe("desktop ipc window boundaries", () => {
       await assert.rejects(ipc.invokeHandler(channel, ipc.windows.main.webContents, [large]), /size limit/);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
-  it("saves role cards only from main windows and blocks overlapping native dialogs", async () => {
-    let finish!: () => void;
-    const waiting = new Promise<void>((resolve) => { finish = resolve; });
-    const owners: BrowserWindow[] = [];
-    const ipc = setup({
-      invoke: async () => ({ id: "read", type: "response", method: "roles.cardExport.read", error: null,
-        payload: { name: "Role", format: "json", data_base64: Buffer.from("{}").toString("base64") } }),
-      showSaveDialog: async (window) => { owners.push(window); await waiting; return { canceled: true, filePath: "" }; },
-    });
-    await assert.rejects(ipc.invokeHandler("desktop:save-role-card", ipc.windows.pet.webContents, "a".repeat(32)), /主窗口/);
-    const pending = ipc.invokeHandler("desktop:save-role-card", ipc.windows.main.webContents, "a".repeat(32));
-    await assert.rejects(ipc.invokeHandler("desktop:save-role-card", ipc.windows.main.webContents, "a".repeat(32)), /正在导出/);
-    finish();
-    assert.deepEqual(await pending, { saved: false });
-    assert.deepEqual(owners, [ipc.windows.main]);
-    assert.deepEqual(await ipc.invokeHandler("desktop:save-role-card", ipc.windows.main.webContents, "a".repeat(32)), { saved: false });
+  it("saves resources only from main windows and blocks overlapping native dialogs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "shiori-native-dialog-"));
+    try {
+      const source = join(root, "card.charx"); await writeFile(source, "card");
+      const info = await stat(source, { bigint: true });
+      let finish!: () => void;
+      const waiting = new Promise<void>(resolve => { finish = resolve; });
+      const owners: BrowserWindow[] = [];
+      const ipc = setup({
+        invoke: async ({ method, payload }) => {
+          assert.equal(method, "resources.resolveLocal"); assert.equal(payload?.ref, "export-resource");
+          return { id: "resolved", type: "response", method, error: null, payload: { path: source, canonical_path: await realpath(source), name: "card.charx", mime_type: "application/zip",
+            size_bytes: 4, version: "1", device: info.dev.toString(), inode: info.ino.toString(), read_limit_bytes: 50 * 1024 * 1024 } };
+        },
+        showSaveDialog: async window => { owners.push(window); await waiting; return { canceled: true, filePath: "" }; },
+      });
+      await assert.rejects(ipc.invokeHandler("desktop:client-resource-save", ipc.windows.pet.webContents, "export-resource"), /主窗口/);
+      const pending = ipc.invokeHandler("desktop:client-resource-save", ipc.windows.main.webContents, "export-resource");
+      await assert.rejects(ipc.invokeHandler("desktop:client-resource-save", ipc.windows.main.webContents, "export-resource"), /正在保存/);
+      finish(); assert.deepEqual(await pending, { status: "cancelled" });
+      assert.deepEqual(owners, [ipc.windows.main]);
+      assert.deepEqual(await ipc.invokeHandler("desktop:client-resource-save", ipc.windows.main.webContents, "export-resource"), { status: "cancelled" });
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
   it("relaunches the app for the main window but refuses the pet surface", async () => {
     const ipc = setup();
@@ -223,82 +265,6 @@ describe("desktop ipc window boundaries", () => {
     const state = await ipc.invokeHandler("desktop:window-state", {} as WebContents);
 
     assert.deepEqual(state, { isMaximized: false, isVisible: false });
-  });
-});
-
-describe("role card picker IPC", () => {
-  for (const extension of ["png", "apng", "json", "charx", "JSON"]) {
-    it(`stages ${extension} role cards without granting the source as media`, async () => {
-      const root = await mkdtemp(join(tmpdir(), "shiori-role-card-picker-"));
-      try {
-        const source = join(root, `character.${extension}`);
-        const imports = join(root, "imports");
-        await writeFile(source, "role-card-data", "utf8");
-        const localAssets = new LocalAssetRegistry();
-        localAssets.addTrustedRoot(imports);
-        const ipc = setup({ localAssets, localAssetImportsRoot: imports,
-          showOpenDialog: async () => ({ canceled: false, filePaths: [source] }),
-        });
-
-        const result = await ipc.invokeHandler("desktop:pick-role-card", ipc.windows.main.webContents) as LocalAssetTransport<string[]>;
-
-        assert.equal(result.value.length, 1);
-        const [staged] = result.value;
-        assert.equal(dirname(staged), join(await realpath(imports), "role-cards"));
-        assert.notEqual(staged, source);
-        assert.deepEqual(result.assets, []);
-        assert.equal(localAssets.resolveReference(source), null);
-        assert.equal(localAssets.resolveReference(staged), null);
-        await rm(source);
-        assert.equal(await readFile(staged, "utf8"), "role-card-data");
-      } finally { await rm(root, { recursive: true, force: true }); }
-    });
-  }
-
-  it("returns an empty transport when the native picker is canceled", async () => {
-    const ipc = setup({
-      showOpenDialog: async () => ({ canceled: true, filePaths: ["ignored.json"] }),
-    });
-    assert.deepEqual(await ipc.invokeHandler("desktop:pick-role-card", ipc.windows.main.webContents), { value: [], assets: [] });
-  });
-
-  it("still rejects unsupported extensions and oversized role cards", async () => {
-    const root = await mkdtemp(join(tmpdir(), "shiori-rejected-role-card-"));
-    try {
-      let source = join(root, "character.txt");
-      await writeFile(source, "role-card-data", "utf8");
-      const ipc = setup({ localAssetImportsRoot: join(root, "imports"),
-        showOpenDialog: async () => ({ canceled: false, filePaths: [source] }),
-      });
-      await assert.rejects(ipc.invokeHandler("desktop:pick-role-card", ipc.windows.main.webContents), /类型不受支持/);
-
-      source = join(root, "large.json");
-      await writeFile(source, "");
-      await truncate(source, maxLocalAssetBytes + 1);
-      await assert.rejects(ipc.invokeHandler("desktop:pick-role-card", ipc.windows.main.webContents), /大小限制/);
-    } finally { await rm(root, { recursive: true, force: true }); }
-  });
-
-  it("grants preview images returned by the role card import bridge", async () => {
-    const root = await mkdtemp(join(tmpdir(), "shiori-role-card-preview-"));
-    try {
-      const preview = join(root, "preview.png");
-      await writeFile(preview, "preview-image", "utf8");
-      const localAssets = new LocalAssetRegistry();
-      localAssets.addTrustedRoot(root);
-      const response = { id: "preview", type: "response" as const, method: "roles.cardImport.preview", error: null,
-        payload: { assets: [{ preview_abs: preview }] } };
-      const ipc = setup({ localAssets, invoke: async () => response });
-
-      const result = await ipc.invokeHandler("desktop:invoke", ipc.windows.main.webContents, {
-        method: "roles.cardImport.preview", payload: { source: "character.json" },
-      }) as LocalAssetTransport<typeof response>;
-
-      assert.deepEqual(result.value, response);
-      assert.equal(result.assets.length, 1);
-      assert.equal(result.assets[0].kind, "image");
-      assert.equal(localAssets.resolveReference(result.assets[0].url)?.canonicalPath, await realpath(preview));
-    } finally { await rm(root, { recursive: true, force: true }); }
   });
 });
 

@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 import qrcode
 
+from client_api.caller import device_scope
 from client_api.access_store import RemoteAccessStore, listen_port, public_origin
 
 logger = logging.getLogger(__name__)
@@ -169,9 +170,12 @@ class RemoteAccessController:
             raise AccessDenied("请在电脑端重新配对此设备")
         digest = hashlib.sha256(token.encode()).hexdigest()
         for device in self._state["devices"]:
-            if secrets.compare_digest(
-                device["token_hash"], digest
-            ) and self._device_current(device):
+            if secrets.compare_digest(device["token_hash"], digest):
+                if not self._device_current(device):
+                    self.bridge.service.invalidate_client_scope(
+                        device_scope(device["id"])
+                    )
+                    break
                 device["last_seen_at"] = _now().isoformat()
                 return device
         raise AccessDenied("请在电脑端重新配对此设备")
@@ -202,16 +206,34 @@ class RemoteAccessController:
                 stopped.set()
 
     def _save(self, state: dict) -> None:
+        previous = {device["id"] for device in self._state["devices"]}
         try:
             self.store.save(state)
-        except OSError:
+        except OSError as error:
             # A failed revocation must not leave the old grant usable in memory.
             self._storage_failed = True
             self._error = "手机接入配置保存失败，已停止外部授权"
             self._pairing = None
             self._stop_connections()
+            for device_id in previous:
+                try:
+                    self.bridge.service.invalidate_client_scope(device_scope(device_id))
+                except Exception as cleanup_error:
+                    error.add_note(f"撤销预览清理失败: {cleanup_error}")
             raise
         self._state = state
+        current = (
+            {
+                device["id"]
+                for device in state["devices"]
+                if self._device_current(device)
+            }
+            if state["enabled"]
+            else set()
+        )
+        for device_id in previous - current:
+            self._stop_connections(device_id)
+            self.bridge.service.invalidate_client_scope(device_scope(device_id))
 
     async def handle(self, method: str, payload: dict) -> dict | None:
         """Serve only private, owner-authenticated control requests."""

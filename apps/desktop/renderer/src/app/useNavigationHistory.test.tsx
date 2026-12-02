@@ -6,7 +6,8 @@ import { useSettingsSubsectionMemory } from "../settings/useSettingsSubsectionMe
 import { useNavigationHistory } from "./useNavigationHistory";
 import type { AppMainView } from "../shared/types";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
+import { clientRoleFixture } from "../shared/testing/clientRoles";
 import { useClientNavigation } from "../../../../client/src/navigation/ClientNavigation";
 
 type HarnessApi = ReturnType<typeof useNavigationHistory> & {
@@ -42,6 +43,7 @@ function Harness({ capture, roles = [] }: { capture: (api: HarnessApi) => void; 
     revealSidebar: () => undefined,
     setMainView,
     applyRoleSnapshot: () => editDraft("saved"),
+    openRoleEditor: () => {},
   });
 
   capture({ ...api, mainView, settingsSection, activeSettingsSubsections: settingsSubsectionMemory.activeSubsections, draft, editDraft, navigation });
@@ -59,8 +61,7 @@ async function mountHarness(roles: RoleRecord[] = []) {
 
 describe("useNavigationHistory settings subtab memory (issue #230 AC 4)", () => {
   it("preserves same-role edits through history and leaves destination/index untouched when a different route is cancelled", async () => {
-    const role: RoleRecord = { id: "mira", name: "Mira", description: "", system_prompt: "", runtime_config: {}, avatar: null, avatar_abs: null,
-      chat_background: null, chat_background_abs: null, illustrations: [], illustrations_abs: [], asset_categories: [], asset_category_bindings: {}, created_at: "", updated_at: "" };
+    const role = clientRoleFixture();
     const { view, api } = await mountHarness([role]);
     let opens = 0;
     const openRole = async () => { opens++; return true; };

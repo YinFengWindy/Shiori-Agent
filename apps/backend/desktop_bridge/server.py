@@ -232,6 +232,7 @@ class DesktopBridgeServer:
             fingerprint_token = operation_context.operation_fingerprint.set(
                 operation.fingerprint if operation is not None else None
             )
+            files_token = operation_context.prepared_files.set(self.files)
             try:
                 execution_payload = dict(prepared.payload if prepared else payload)
                 if method == "chat.cancel" and "role_id" in execution_payload:
@@ -249,6 +250,7 @@ class DesktopBridgeServer:
                     prepared.accepted()
                 return response
             finally:
+                operation_context.prepared_files.reset(files_token)
                 operation_context.operation_fingerprint.reset(fingerprint_token)
                 if prepared is not None:
                     prepared.release()

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { lstat, open, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { copyFile, lstat, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 import type { SaveDialogOptions, SaveDialogReturnValue } from "electron";
-import type { ClientLocalResource } from "../bridge/clientResources.generated.js";
-import { maxLocalAssetBytes } from "./localAssetContract.js";
+import type { ClientLocalResource, ClientResourceSaveResult } from "../bridge/clientResources.generated.js";
 
 /** Resolves the resource's current business owner before each native read. */
 export type ResolveClientResource = (ref: string) => Promise<ClientLocalResource>;
@@ -17,7 +17,9 @@ function nativeDevice(device: string): string {
 /** Reads the opened ordinary file, checking both the owner and file identity around the read. */
 export async function readClientResource(ref: string, resolve: ResolveClientResource) {
   const resource = await resolve(ref);
-  if (!Number.isSafeInteger(resource.size_bytes) || resource.size_bytes < 0 || resource.size_bytes > maxLocalAssetBytes) throw new Error("资源超过大小限制");
+  if (!Number.isSafeInteger(resource.size_bytes) || resource.size_bytes < 0
+    || !Number.isSafeInteger(resource.read_limit_bytes) || resource.read_limit_bytes <= 0
+    || resource.size_bytes > resource.read_limit_bytes) throw new Error("资源超过大小限制");
   const canonical = await realpath(resource.path);
   const before = await lstat(canonical, { bigint: true });
   if (canonical !== resource.canonical_path || !before.isFile() || before.size !== BigInt(resource.size_bytes)
@@ -36,6 +38,7 @@ export async function readClientResource(ref: string, resolve: ResolveClientReso
     const after = await input.stat({ bigint: true }), current = await resolve(ref);
     if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || current.version !== resource.version
       || current.canonical_path !== canonical || nativeDevice(current.device) !== opened.dev.toString() || current.inode !== opened.ino.toString()
+      || !Number.isSafeInteger(current.read_limit_bytes) || current.read_limit_bytes < data.length
       || await realpath(resource.path) !== canonical) throw new Error("资源已改变，请刷新后重试");
     return { resource, data };
   } finally { await input.close(); }
@@ -60,17 +63,22 @@ export async function loadClientResource(url: string, resolve: ResolveClientReso
 }
 
 /** A destination chosen by the native dialog receives exactly the resource bytes. */
-export async function saveClientResource(ref: string, resolve: ResolveClientResource, select: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>) {
+export async function saveClientResource(ref: string, resolve: ResolveClientResource, select: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>): Promise<ClientResourceSaveResult> {
   const description = await resolve(ref);
-  const name = Array.from(basename(description.name)).filter(character => character.charCodeAt(0) >= 32).join("").replace(/[<>:"/\\|?*]/g, "_") || "下载";
-  const destination = await select({ defaultPath: name });
-  if (destination.canceled || !destination.filePath) return false;
+  const cleaned = Array.from(basename(description.name)).filter(character => character.charCodeAt(0) >= 32).join("").replace(/[<>:"/\\|?*]/g, "_").replace(/[. ]+$/, "") || "下载";
+  const name = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleaned) ? `下载-${cleaned}` : cleaned;
+  const extension = extname(name);
+  const destination = await select({ defaultPath: name, ...(extension ? { filters: [{ name: extension.slice(1).toUpperCase(), extensions: [extension.slice(1)] }] } : {}) });
+  if (destination.canceled || !destination.filePath) return { status: "cancelled" };
   const { data, resource } = await readClientResource(ref, resolve);
   if (resource.version !== description.version) throw new Error("资源已改变，请重新选择保存");
-  const temporary = join(dirname(destination.filePath), `.${basename(destination.filePath)}.${randomUUID()}.tmp`);
+  const path = extension && !destination.filePath.toLowerCase().endsWith(extension.toLowerCase()) ? destination.filePath + extension : destination.filePath;
+  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
     await writeFile(temporary, data, { flag: "wx" });
-    await rename(temporary, destination.filePath);
+    if (path === destination.filePath) await rename(temporary, path);
+    // The picker did not confirm overwriting the extension-adjusted target.
+    else await copyFile(temporary, path, constants.COPYFILE_EXCL);
   } finally { await rm(temporary, { force: true }); }
-  return true;
+  return { status: "saved" };
 }

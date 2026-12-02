@@ -37,8 +37,7 @@ async def test_native_and_phone_text_files_share_admission_and_survive_staging_c
             "payload": {
                 "source": str(native),
                 "name": "notes.txt",
-                "purpose": "chat",
-                "role_id": "mira",
+                "context": {"purpose": "chat", "roleId": "mira"},
             },
         },
         caller=ClientCaller.local_owner(),
@@ -143,3 +142,35 @@ async def test_missing_media_positions_and_owner_removal_do_not_retarget_resourc
     service.role_service.delete_role("mira")
     with pytest.raises(FileNotFoundError):
         resources.local(items[1]["id"], "local")
+
+
+async def test_card_upload_and_native_resource_keep_existing_large_card_budget(
+    local_bridge,
+):
+    await create_role(local_bridge)
+    files = local_bridge.files
+    body = b'{"name":"Card", "description":"role"}' + b" " * (33 * 1024 * 1024)
+    card = await files.receive(
+        chunks(body),
+        scope="local",
+        role_id="",
+        purpose="role_card",
+        name="card.json",
+        content_type="",
+        authorize=lambda: None,
+    )
+    local = files.resources.local(card.resource.id, "local")
+    assert local.size_bytes == len(body) and local.read_limit_bytes == 50 * 1024 * 1024
+    assert Path(local.path).read_bytes() == body
+    with pytest.raises(ValueError, match="大小上限"):
+        await files.receive(
+            chunks(body),
+            scope="local",
+            role_id="mira",
+            purpose="chat",
+            name="message.txt",
+            content_type="",
+            authorize=lambda: None,
+        )
+    files.uploads.discard(card.attachment_id, device_id="local")
+    assert not Path(local.path).exists()

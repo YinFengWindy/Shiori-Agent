@@ -121,6 +121,11 @@ class ReloadableDesktopService:
         """Resolve resources against the currently published generation."""
         return self._current.service.client_session_store()
 
+    def invalidate_client_scope(self, scope: str) -> None:
+        """Withdraw applicant previews from every still-retained generation."""
+        for entry in self._entries:
+            entry.service.invalidate_client_scope(scope)
+
     def resolve_client_card_resource(self, owner, scope):
         """Resolve only card snapshots owned by the current service generation."""
         return self._current.service.resolve_client_card_resource(owner, scope)

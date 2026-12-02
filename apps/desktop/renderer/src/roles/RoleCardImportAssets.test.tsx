@@ -1,7 +1,8 @@
+import {testCardAsset} from "../../../../client/src/roles/roleTestHarness";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act, useState } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountRoleComponent as mountTestComponent } from "../../../../client/src/roles/roleComponentTestHarness";
 import { RoleCardImportAssets } from "./RoleCardImportAssets";
 
 it("selects one of two same-name emotions without selecting ordinary images", async () => {
@@ -10,9 +11,9 @@ it("selects one of two same-name emotions without selecting ordinary images", as
     const [selections, setSelections] = useState(current);
     current = selections;
     return <RoleCardImportAssets assets={[
-      { asset_id: "a", kind: "emotion", name: "neutral", size: 1 },
-      { asset_id: "b", kind: "emotion", name: "neutral", size: 1 },
-      { asset_id: "c", kind: "avatar", name: "main", size: 1 },
+      { ...testCardAsset(), asset_id: "a", kind: "emotion", name: "neutral", size: 1 },
+      { ...testCardAsset(), asset_id: "b", kind: "emotion", name: "neutral", size: 1 },
+      { ...testCardAsset(), asset_id: "c", kind: "avatar", name: "main", size: 1 },
     ]} selections={selections} onSelectEmotion={(name, assetId) => setSelections((previous) => ({ ...previous, [name]: assetId }))} />;
   }
   const view = await mountTestComponent(<Preview />);

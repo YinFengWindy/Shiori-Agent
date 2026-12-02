@@ -1,6 +1,6 @@
 import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import { useEffect, useRef, useState } from "react";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type { useDesktopBridgeLifecycle } from "../app/useDesktopBridgeLifecycle";
 import { useOnboardingSnapshot } from "./useOnboardingSnapshot";
 import { completeOnboarding, onboardingSkipKey, onboardingStorageKey, onboardingVersion, readOnboardingProgress, reconcileOnboarding } from "./onboardingState";

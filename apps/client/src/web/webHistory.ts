@@ -2,15 +2,23 @@ import type { ClientNavigation } from "../navigation/ClientNavigation";
 import { isRecord } from "../shared/isRecord";
 
 /** The browser shell's currently implemented destinations. */
-export type WebViewState = { roleId: string; imageKey: string };
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets"; roleId: string; imageKey: string; draftId: string };
+/** Both editor surfaces keep the same owner; creation uses its one durable target. */
+export function webViewDraftKey(view: WebViewState): string | null {
+  return view.kind === "role-detail" || view.kind === "role-assets" ? `role:${view.roleId}:edit`
+    : view.kind === "role-create" ? `role:${view.draftId}:create` : null;
+}
+/** The root route carries no hidden role or upload target. */
+export function webRoleListView(): WebViewState { return { kind: "roles-list", roleId: "", imageKey: "", draftId: "" }; }
 type Entry = WebViewState & { owner: "shiori-client"; lifetime: string; index: number; overlayToken: string };
 type Transaction = { phase: "restoring" | "checking" | "replaying" | "closing"; target: Entry };
 
 function entry(value: unknown, lifetime: string): Entry | null {
   if (!isRecord(value) || value.owner !== "shiori-client" || value.lifetime !== lifetime
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
-    || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
-  return { owner: "shiori-client", lifetime, index: value.index, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken };
+    || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets")
+    || typeof value.draftId !== "string" || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
+  return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken };
 }
 
 /** Browser history transactions; shared navigation remains the only leave/overlay authority. */
@@ -45,7 +53,7 @@ export function createWebHistory(options: {
     current = { ...target, overlayToken: token };
     entries.set(current.index, current);
     history.replaceState(current, "", options.url());
-    options.commit({ roleId: target.roleId, imageKey: target.imageKey });
+    options.commit({ kind: target.kind, draftId: target.draftId, roleId: target.roleId, imageKey: target.imageKey });
   }
   function fail(error: unknown) { transaction = null; if (live()) options.report(error); }
   async function permitPop(work: Transaction) {
@@ -58,7 +66,7 @@ export function createWebHistory(options: {
       await options.navigation().requestBack(null);
       return;
     }
-    const allowed = await options.navigation().request({ nextDraftKey: null, commit: () => {
+    const allowed = await options.navigation().request({ nextDraftKey: webViewDraftKey(work.target), commit: () => {
       if (!live() || transaction !== work) return;
       work.phase = "replaying";
       history.go(work.target.index - current.index);
@@ -74,7 +82,7 @@ export function createWebHistory(options: {
       if (current.index > 0) {
         transaction = null;
         resettingOverlays = options.navigation().overlays.getSnapshot().length > 0;
-        apply({ ...current, index: 0, roleId: "", imageKey: "", overlayToken: "" });
+        apply({ ...current, index: 0, ...webRoleListView(), overlayToken: "" });
       }
       return;
     }
@@ -122,15 +130,17 @@ export function createWebHistory(options: {
     }
   }
   const unsubscribe = options.navigation().overlays.subscribe(overlaysChanged);
-  async function openRole(roleId: string) {
-    if (transaction || !live()) return;
-    await options.navigation().request({ nextDraftKey: null, commit: () => {
+  async function openView(view: WebViewState) {
+    if (transaction || !live()) return false;
+    return options.navigation().request({ nextDraftKey: webViewDraftKey(view), commit: () => {
       if (!live()) return;
-      const next = { ...current, roleId, imageKey: "", overlayToken: "" };
-      if (current.roleId) replace(next); else push({ ...next, index: current.index + 1 });
-      options.commit({ roleId, imageKey: "" });
+      const next = { ...current, ...view, overlayToken: "" };
+      if (current.kind === "chat" && view.kind === "chat") replace(next);
+      else push({ ...next, index: current.index + 1 });
+      options.commit(view);
     } });
   }
+  const openRole = (roleId: string) => openView(roleId ? { kind: "chat", roleId, imageKey: "", draftId: "" } : webRoleListView());
   function updateImage(imageKey: string) {
     if (!live() || transaction) return;
     options.commit({ ...options.view(), imageKey });
@@ -141,10 +151,11 @@ export function createWebHistory(options: {
   return {
     pop,
     openRole,
+    openView,
     openImage: updateImage,
     closeImage: () => updateImage(""),
     goBack() { if (!transaction && live()) history.back(); },
-    backToRoles() { if (!transaction && live()) { if (current.index > 0) history.back(); else void openRole("").catch(fail); } },
+    backToRoles() { void openView(webRoleListView()).catch(fail); },
     dispose() { disposed = true; transaction = null; unsubscribe(); },
   };
 }

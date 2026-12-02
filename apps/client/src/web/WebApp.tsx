@@ -11,7 +11,13 @@ import { primaryButtonClass } from "../shared/styles";
 import { useWebClient, type WebClient } from "./useWebClient";
 import { useWebClientHost } from "./useWebClientHost";
 import { useWebNavigation } from "./useWebNavigation";
-import type { WebViewState } from "./webHistory";
+import { webRoleListView, type WebViewState } from "./webHistory";
+import { useRoleEditor } from "../roles/useRoleEditor";
+import { useRoleCreation } from "../roles/useRoleCreation";
+import { useRoleAssets } from "../roles/useRoleAssets";
+import { useRoleCardExport } from "../roles/useRoleCardExport";
+import { RoleConfirmDialog } from "../roles/RoleConfirmDialog";
+import { WebRoleWorkspace } from "./WebRoleWorkspace";
 import { ClientApplicationProvider } from "../application/ClientApplication";
 import { useClientConversation } from "../application/useClientConversation";
 import { ClientNavigationProvider, useClientNavigation } from "../navigation/ClientNavigation";
@@ -22,16 +28,26 @@ import { useWebMessageNavigation } from "./useWebMessageNavigation";
 
 /** The shell owns routes; shared services remain outside navigable content. */
 export function WebApp() {
-  const [view, setView] = useState<WebViewState>({ roleId: "", imageKey: "" });
-  const client = useWebClient({ roleId: view.roleId, onAuthorizationChanged: () => setView({ roleId: "", imageKey: "" }) });
+  const [view, setView] = useState<WebViewState>(webRoleListView);
+  const client = useWebClient({ roleId: view.roleId, onAuthorizationChanged: () => setView(webRoleListView()) });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const host = useWebClientHost(client, snapshot.scope, view.roleId);
-  const navigation = useClientNavigation({ lifetime: client.lifetime, editor: null });
+  const editor = useRoleEditor({ services: client.services, lifetime: client.lifetime });
+  const creation = useRoleCreation({ services: client.services, host, lifetime: client.lifetime });
+  const assets = useRoleAssets({ services: client.services, host, editor });
+  const exporting = useRoleCardExport({ services: client.services, host, lifetime: client.lifetime });
+  const currentEditor = view.kind === "role-create" ? creation.navigationEditor
+    : view.kind === "role-detail" || view.kind === "role-assets" ? editor.navigationEditor : null;
+  const navigation = useClientNavigation({ lifetime: client.lifetime, editor: currentEditor });
   const routes = useWebNavigation({
-    lifetime: client.lifetime, view, navigation,
+    lifetime: client.lifetime, view, navigation, hasUnsavedChanges: currentEditor?.dirty,
     commit: next => {
-      setView(next);
-      if (next.roleId && next.roleId !== view.roleId && client.status === "ready") void client.services.sessions.sync(next.roleId);
+      if (next.kind === "role-detail" || next.kind === "role-assets") {
+        if (!client.services.sessions.getSnapshot().roles.some(role => role.id === next.roleId)) { setView(webRoleListView()); return; }
+        editor.open(next.roleId);
+      }
+      setView(next.kind === "role-create" ? { ...next, draftId: creation.targetId } : next);
+      if (next.kind === "chat" && next.roleId && (next.roleId !== view.roleId || view.kind !== "chat") && client.status === "ready") void client.services.sessions.sync(next.roleId);
     },
     report: error => client.services.sessions.report(String(error), view.roleId),
   });
@@ -43,17 +59,24 @@ export function WebApp() {
   return <ClientApplicationProvider services={client.services}>
     <ClientHostProvider host={host}>
       <ClientNavigationProvider navigation={navigation}>
-        <WebWorkspace client={client} view={view} routes={routes} />
+        <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting} />
+        <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前角色" description="未保存的修改会被丢弃。" confirmLabel="放弃修改并离开"
+          busy={navigation.confirmation?.busy} onClose={navigation.cancelLeave}
+          onConfirm={() => { void navigation.confirmLeave().catch(error => client.services.sessions.report(String(error), view.roleId)); }}>
+          <ClientNotice tone="error" message={navigation.confirmation?.error ?? ""} />
+        </RoleConfirmDialog>
       </ClientNavigationProvider>
     </ClientHostProvider>
   </ClientApplicationProvider>;
 }
 
-function WebWorkspace({ client, view, routes }: {
+function WebWorkspace({ client, view, routes, editor, creation, assets, exporting }: {
   client: WebClient; view: WebViewState; routes: ReturnType<typeof useWebNavigation>;
+  editor: ReturnType<typeof useRoleEditor>; creation: ReturnType<typeof useRoleCreation>;
+  assets: ReturnType<typeof useRoleAssets>; exporting: ReturnType<typeof useRoleCardExport>;
 }) {
   const activity = useWindowActivity();
-  const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible });
+  const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible && view.kind === "chat" });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const chat = { ...client, ...conversation, roles: snapshot.roles, unreadCounts: snapshot.unreadCounts, roleId: view.roleId };
   const setError = (message: string) => client.services.sessions.report(message, view.roleId);
@@ -98,10 +121,10 @@ function WebWorkspace({ client, view, routes }: {
         ) : chat.status === "connecting" && !chat.roles.length ? (
           <div role="status" className="m-auto">正在连接…</div>
         ) : (
-          <div className={cx("client-workspace", chat.roleId && "client-chat-open")}>
+          <div className="client-workspace client-chat-open">
             <aside className="client-roles border-line-soft">
               <header className="flex items-center justify-between p-4">
-                <h1 className="font-display text-title">Shiori</h1>
+                <button type="button" className={iconButtonClass} aria-label="角色管理" onClick={backToRoles}>Shiori</button>
                 <button className={iconButtonClass} type="button" aria-label="重新连接" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </header>
               <div className="grid content-start gap-2 overflow-auto p-3">
@@ -115,8 +138,9 @@ function WebWorkspace({ client, view, routes }: {
                 {!chat.roles.length && chat.status === "ready" ? <p className="p-4 text-ink-muted">还没有角色</p> : null}
               </div>
             </aside>
-            <section className="client-chat min-h-0 min-w-0">
-              {role ? (
+            <section className={cx("client-chat min-h-0 min-w-0", view.kind !== "chat" && "client-role-workspace")}>
+              <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} />
+              {view.kind === "chat" ? role ? (
                 <>
                   <nav className="client-toolbar flex items-center gap-2 border-b border-line-soft px-3 py-2">
                     <button type="button" className={iconButtonClass} aria-label="返回角色列表" onClick={backToRoles}><ArrowLeft /></button>
@@ -125,6 +149,7 @@ function WebWorkspace({ client, view, routes }: {
                       onClick={() => openImage(images.at(-1)!.historyKey)}><Images /></button>
                   </nav>
                   <ChatSurface
+                    onOpenRoleDetail={() => void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "" })}
                     activeRole={role} activeRoleId={chat.roleId} activeSession={chat.session}
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}
                     highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
@@ -137,7 +162,7 @@ function WebWorkspace({ client, view, routes }: {
                     onRetryFailedTurn={errorKey => void chat.retry(errorKey)}
                   />
                 </>
-              ) : <div className="grid h-full place-items-center text-ink-muted">选择一个角色</div>}
+              ) : <div className="grid h-full place-items-center text-ink-muted">选择一个角色</div> : null}
             </section>
           </div>
         )}

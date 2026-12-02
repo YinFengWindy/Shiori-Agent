@@ -11,12 +11,14 @@ import { BridgeOfflineBanner } from "./BridgeOfflineBanner";
 import { mascotFeedback as feedback } from "../shared/mascot/mascotFeedback";
 import { ConfirmDialog } from "../shared/ui/ConfirmDialog";
 import { confirmPersonaLines } from "../shared/mascot/mascotLines";
-import { RoleAssetsPage } from "../roles/RoleAssetsPage";
+import { DesktopRoleAssetsPage as RoleAssetsPage } from "../client/roles/DesktopRoleAssetsPage";
 import { RoleCreatePage } from "../roles/RoleCreatePage";
-import { RoleDetailPage } from "../roles/RoleDetailPage";
+import { DesktopRoleDetailPage as RoleDetailPage } from "../client/roles/DesktopRoleDetailPage";
 import { RoleManagementPage } from "../roles/RoleManagementPage";
 import { RoleCardExportDialog } from "../roles/RoleCardExportDialog";
-import { useRoleCardExport } from "./useRoleCardExport";
+import type { useRoleCardExport } from "../../../../client/src/roles/useRoleCardExport";
+import { ClientNotice } from "../../../../client/src/feedback/ClientNotice";
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { RoleSearchDialog } from "../roles/RoleSearchDialog";
 import type { RoleWorkspaceSectionId } from "../roles/RoleWorkspaceSidebar";
 import { SidebarTrackContent, type SidebarViewState } from "./SidebarTrackContent";
@@ -25,7 +27,7 @@ import { usePluginUiVisibility } from "./usePluginUiVisibility";
 import { SettingsPage } from "../settings/SettingsPage";
 import type { SettingsPageController } from "../settings/useSettingsPageController";
 import { type SettingsSectionId } from "../settings/SettingsSidebar";
-import { cx, ghostButtonClass, type RoleAssetCategory, type RoleRecord, type SessionPayload } from "@yinfengwindy/shiori-sdk";
+import { cx, ghostButtonClass, type RoleAssetCategory, type SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { sidebarTrackMotionClass } from "../shared/styles";
 import { buildNavRailViews, NavRail, pluginNavRailViewId, type NavRailViewId } from "../shell/NavRail";
 import { useGlobalShortcuts } from "../shell/useGlobalShortcuts";
@@ -36,7 +38,7 @@ import type {
   RoleFormState,
   RoleSearchResult,
 } from "../shared/types";
-import type { RoleCardImportState } from "./roleCardImportState";
+import type { RoleCardImportState } from "../../../../client/src/roles/roleCardImportState";
 import { TitleBar } from "../shell/TitleBar";
 
 type RightSidebarViewState = {
@@ -49,6 +51,12 @@ type RightSidebarViewState = {
 };
 
 type DesktopAppFrameProps = {
+  roleCardExport: ReturnType<typeof useRoleCardExport>;
+  roleError: string;
+  creationStatus: "editing" | "unknown" | "created";
+  onReconcileCreation(): void;
+  onPickNewRoleAvatar(): void;
+  onClearNewRoleAvatar(): void;
   sidebarCollapsed: boolean;
   windowMaximized: boolean;
   canGoBack: boolean;
@@ -150,8 +158,6 @@ type DesktopAppFrameProps = {
   onUpdateRoleAssetOrganization: (categories: RoleAssetCategory[], bindings: Record<string, string>, removedIllustrations?: string[]) => Promise<boolean>;
   onRemoveRoleAsset: (path: string) => void;
   onPluginRoleDataChanged: () => void;
-  onSelectAvatarAsset: (path: string) => void;
-  onSelectChatBackground: (path: string) => void;
   onSaveRoleAssets: (nextSelection?: { avatarAsset?: string; chatBackground?: string; moodIllustrationBindings?: Record<string, string> }) => void;
   showSearchDialog: boolean;
   searchQuery: string;
@@ -185,6 +191,7 @@ type DesktopAppFrameProps = {
 
 /** Renders the desktop shell around the already-prepared application state. */
 export function DesktopAppFrame({
+  roleCardExport, roleError, creationStatus, onReconcileCreation, onPickNewRoleAvatar, onClearNewRoleAvatar,
   sidebarCollapsed,
   windowMaximized,
   canGoBack,
@@ -275,8 +282,6 @@ export function DesktopAppFrame({
   onUpdateRoleAssetOrganization,
   onRemoveRoleAsset,
   onPluginRoleDataChanged,
-  onSelectAvatarAsset,
-  onSelectChatBackground,
   onSaveRoleAssets,
   showSearchDialog,
   searchQuery,
@@ -331,7 +336,6 @@ export function DesktopAppFrame({
   const fullscreenPluginActive = activePluginNavPage?.presentation === "fullscreen";
   // Shared by the role sidebar and the empty role grid: an import needs the bridge and no import/create in flight.
   const canImportRoleCard = bridgeReady && !creating && roleCardImport.status === "idle";
-  const roleCardExport = useRoleCardExport();
   useClientOverlay(sidebarState.compact && !sidebarState.collapsed, { dismiss: sidebarState.onDismissOverlay });
   const navRailViews = buildNavRailViews({
     onBackToChat,
@@ -503,8 +507,11 @@ export function DesktopAppFrame({
               onExportRole={(roleId) => void roleCardExport.open(roleId)}
             />
           ) : null}
+          {roleError || (mainView.kind === "role-create" && creationStatus === "created") ? <ClientNotice tone={roleError ? "error" : "info"} message={roleError || "角色已创建"} action={mainView.kind === "role-create" && creationStatus !== "editing" ? { label: creationStatus === "unknown" ? "确认创建结果" : "打开角色", busy: false, run: onReconcileCreation } : undefined} /> : null}
           {mainView.kind === "role-create" ? (
             <RoleCreatePage
+              onPickAvatar={onPickNewRoleAvatar}
+              onClearAvatar={onClearNewRoleAvatar}
               bridgeReady={bridgeReady}
               creating={creating}
               form={newRoleForm}
@@ -550,9 +557,6 @@ export function DesktopAppFrame({
               onUpdateAssetOrganization={onUpdateRoleAssetOrganization}
               onRemoveAsset={onRemoveRoleAsset}
               onPluginRoleDataChanged={onPluginRoleDataChanged}
-              onSelectAvatarAsset={onSelectAvatarAsset}
-              onSelectChatBackground={onSelectChatBackground}
-              onUpdateRoleForm={onUpdateRoleForm}
               onSaveSelections={onSaveRoleAssets}
             />
           ) : null}

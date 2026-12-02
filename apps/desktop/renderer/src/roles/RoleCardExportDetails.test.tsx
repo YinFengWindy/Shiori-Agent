@@ -1,12 +1,13 @@
+import {testResource} from "../../../../client/src/roles/roleTestHarness";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { act } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
-import type { RoleCardExportPreview, RoleCardExportFormat } from "../../../src/bridge/roleCardExportContract";
+import type { RoleCardExportPreview, RoleCardExportFormat } from "../../../../client/src/roles/types";
 import { RoleCardExportDetails } from "./RoleCardExportDetails";
 
 const preview: RoleCardExportPreview = {
-  export_id: "snapshot", name: "小诗", description: "卡片简介", format: "charx", size: 128, assets: [],
+  resource:testResource(), export_id: "snapshot", name: "小诗", description: "卡片简介", format: "charx", size: 128, assets: [],
   character: { profile: "完整角色资料".repeat(80), personality: "沉静", behavior_rules: "", response_constraints: "简短回复", nickname: "诗诗" },
 };
 

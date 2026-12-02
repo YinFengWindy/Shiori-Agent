@@ -1,8 +1,6 @@
-import type { ClientRole } from "../../../../client/src/api/responses.generated";
-import { readPluginRoleSettings } from "../plugins/pluginRoleSettings";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
 import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
-import type { AppMainView, NewRoleFormState, RoleFormState } from "../shared/types";
+import type { AppMainView } from "../shared/types";
 
 export const sidebarMinWidth = 220;
 export const sidebarMaxWidth = 400;
@@ -103,67 +101,7 @@ export function navigationEntriesEqual(left: NavigationEntry, right: NavigationE
   );
 }
 
-function createEmptyRoleProfile() {
-  return {
-    character: { profile: "", personality: "", behavior_rules: "", response_constraints: "" },
-  };
-}
-
-/** Creates an empty role-edit form state. */
-export function createEmptyRoleForm(): RoleFormState {
-  return {
-    name: "",
-    description: "",
-    systemPrompt: "",
-    profile: createEmptyRoleProfile(),
-    nsfwMemoryEnabled: false,
-    naturalChatEnabled: false,
-    pluginSettings: readPluginRoleSettings(),
-    avatarSource: "",
-    illustrationSources: [],
-    removedIllustrations: [],
-    moodCatalog: ["平静"],
-    defaultMood: "平静",
-    moodIllustrationBindings: {},
-  };
-}
-
-/** Creates an empty new-role form state. */
-export function createEmptyNewRoleForm(): NewRoleFormState {
-  return {
-    name: "",
-    description: "",
-    systemPrompt: "",
-    profile: createEmptyRoleProfile(),
-  };
-}
-
-/** Builds a temporary optimistic role record while role creation is in flight. */
-export function createPendingRoleRecord(
-  roleId: string,
-  form: NewRoleFormState,
-): ClientRole {
-  const timestamp = new Date().toISOString();
-  return {
-    id: roleId,
-    name: form.name.trim() || "新角色",
-    description: form.description,
-    system_prompt: form.profile?.character?.behavior_rules ?? form.systemPrompt,
-    profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "", ...form.profile?.character } },
-    background: "", memory_init_state: {}, plugin_state: {},
-    runtime_config: {},
-    avatar: null,
-    avatar_abs: null,
-    chat_background: null,
-    chat_background_abs: null,
-    illustrations: [],
-    illustrations_abs: [],
-    asset_categories: [{ id: "default", name: "默认", allow_role_send: false }],
-    asset_category_bindings: {},
-    created_at: timestamp,
-    updated_at: timestamp,
-  };
-}
+export { createEmptyRoleForm, createEmptyNewRoleForm } from "../../../../client/src/roles/roleFormState";
 
 /** Resolves the desktop role id for a session payload. */
 export function getRoleIdFromSession(session: SessionPayload): string {

@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createExportOwner } from "./useRoleCardExport";
+import { roleHarness, testRole, testHost, testResource, deferred } from "./roleTestHarness";
+import type { ClientResourceSaveResult } from "../api/responses.generated";
+function preview() { return { export_id: "snapshot", name: "Joye", description: "", format: "charx", size: 1, character: testRole().profile.character, assets: [], resource: testResource() }; }
+test("download bytes finish before snapshot release, and cancelled/dispatch outcomes retain the preview", async () => {
+    const { services, next, pending } = roleHarness(), download = deferred<ClientResourceSaveResult>();
+    const owner = createExportOwner(services, testHost({ saveResource: () => download.promise }));
+    const opening = owner.open("joye"), read = await next("roles.cardExport.preview");
+    read.ok(preview());
+    await opening;
+    const saving = owner.save();
+    await owner.close();
+    assert.equal(owner.getSnapshot()?.status, "saving");
+    assert.equal(pending.length, 0);
+    download.resolve({ status: "download-requested" });
+    await saving;
+    assert.equal(owner.getSnapshot()?.preview?.export_id, "snapshot");
+    const closing = owner.close(), release = await next("roles.cardExport.release");
+    release.reject(new Error("offline"));
+    await closing;
+    assert.equal(owner.getSnapshot()?.preview?.export_id, "snapshot");
+    const again = owner.close(), retry = await next("roles.cardExport.release");
+    retry.ok({ released: true });
+    await again;
+    assert.equal(owner.getSnapshot(), null);
+});
+test("authorization disposal hides the old preview immediately but waits for its accepted download before releasing", async () => {
+    const { services, next, pending } = roleHarness(), download = deferred<ClientResourceSaveResult>();
+    const owner = createExportOwner(services, testHost({ saveResource: () => download.promise }));
+    const opening = owner.open("joye"), read = await next("roles.cardExport.preview");
+    read.ok(preview());
+    await opening;
+    const saving = owner.save();
+    owner.dispose();
+    assert.equal(owner.getSnapshot(), null);
+    assert.equal(pending.length, 0);
+    download.resolve({ status: "download-requested" });
+    const release = await next("roles.cardExport.release");
+    release.ok({ released: true });
+    await saving;
+    assert.equal(owner.getSnapshot(), null);
+});

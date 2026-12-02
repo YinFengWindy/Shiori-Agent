@@ -255,6 +255,7 @@ class DesktopBridgeService:
                 card_import_service=self.role_card_import_service,
                 card_export_service=self.role_card_export_service,
                 publish_event=self._broadcast_event,
+                model_options=lambda: getattr(config, "model_registrations", []),
             ),
             sessions_and_tasks=DesktopSessionTaskRequestHandler(
                 app_service=self.app_service,
@@ -501,6 +502,11 @@ class DesktopBridgeService:
         """Current session persistence for process-owned resource resolution."""
         return self.session_manager._store
 
+    def invalidate_client_scope(self, scope: str) -> None:
+        """Retire applicant-owned previews, preserving any accepted import commit."""
+        self.role_card_import_service.invalidate_scope(scope)
+        self.role_card_export_service.invalidate_scope(scope)
+
     def resolve_client_card_resource(self, owner, scope):
         """Card resources are resolved by live preview owners, never a separate index."""
         if owner["kind"] == "export":
@@ -543,6 +549,7 @@ class DesktopBridgeService:
         steps = [
             ("desktop.chat.close", self.chat_service.aclose),
             ("desktop.card_exports.close", self.role_card_export_service.aclose),
+            ("desktop.card_imports.close", self.role_card_import_service.aclose),
         ]
         if self.model_resolver is not None and self._owns_model_resolver:
             steps.append(("desktop.models.close", self.model_resolver.aclose))

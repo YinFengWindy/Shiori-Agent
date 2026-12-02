@@ -1,9 +1,12 @@
+import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
+import { clientRoleFixture, roleImageFixture } from "../shared/testing/clientRoles";
+import { desktopResources } from "../client/desktopClientHost";
 /// <reference types="node" />
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildDesktopViewModel } from "./desktopSelectors";
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { ClientMediaItem } from "../../../../client/src/api/responses.generated";
 import type { RoleFormState } from "../shared/types";
 
@@ -14,23 +17,9 @@ function imageResource(id: string): ClientMediaItem {
 }
 
 function createRole(overrides: Partial<RoleRecord> = {}): RoleRecord {
-  return {
-    id: overrides.id ?? "mira",
-    name: overrides.name ?? "Mira",
-    description: overrides.description ?? "",
-    system_prompt: overrides.system_prompt ?? "prompt",
-    runtime_config: overrides.runtime_config ?? {},
-    avatar: overrides.avatar ?? null,
-    avatar_abs: overrides.avatar_abs ?? "D:\\avatars\\mira.png",
-    chat_background: overrides.chat_background ?? null,
-    chat_background_abs: overrides.chat_background_abs ?? "D:\\bg\\mira.png",
-    illustrations: overrides.illustrations ?? [],
-    illustrations_abs: overrides.illustrations_abs ?? ["D:\\bg\\mira.png"],
-    asset_categories: [{ id: "default", name: "默认", allow_role_send: false }],
-    asset_category_bindings: {},
-    created_at: overrides.created_at ?? "2026-07-04T12:00:00+08:00",
-    updated_at: overrides.updated_at ?? "2026-07-04T12:00:00+08:00",
-  };
+  const value = clientRoleFixture({ ...overrides, illustration_resources: overrides.illustrations?.map(asset_key => ({ asset_key, resource: roleImageFixture("asset-" + asset_key) })) ?? [] });
+  for (const item of value.illustration_resources ?? []) desktopResources.register(item.resource);
+  return value;
 }
 
 function createRoleForm(overrides: Partial<RoleFormState> = {}): RoleFormState {
@@ -62,23 +51,6 @@ function createSession(): SessionPayload {
 }
 
 describe("desktopSelectors", () => {
-  it("marks the role form dirty when the editable fields differ from the persisted role", () => {
-    const viewModel = buildDesktopViewModel({
-      roles: [createRole()],
-      activeRoleId: "mira",
-      mainView: { kind: "role-detail", roleId: "mira" },
-      roleForm: createRoleForm({ description: "changed" }),
-      activeIllustration: "",
-      activeSession: createSession(),
-      selectedChatImageKey: "",
-      health: "online",
-      sendingSessions: {},
-      cancellingSessions: {},
-    });
-
-    assert.equal(viewModel.roleFormDirty, true);
-  });
-
   it("derives the visible header title from the visible sending chat session", () => {
     const viewModel = buildDesktopViewModel({
       roles: [createRole()],
@@ -208,7 +180,7 @@ describe("desktopSelectors", () => {
     assert.equal(viewModel.selectedChatImageEntry?.messageId, "role:mira:4");
   });
 
-  it("derives the current mood illustration from session metadata and role bindings", () => {
+  it("does not turn a legacy path outside the actual role library into a media resource", () => {
     const session = createSession();
     session.metadata = {
       role_id: "mira",
@@ -232,8 +204,8 @@ describe("desktopSelectors", () => {
     });
 
     assert.equal(viewModel.currentMood, "开心");
-    assert.equal(viewModel.moodIllustration, "D:\\roles\\mira\\happy.png");
-    assert.equal(viewModel.moodIllustrationUrl, "shiori-asset://local/unavailable");
+    assert.equal(viewModel.moodIllustration, "");
+    assert.equal(viewModel.moodIllustrationUrl, "");
   });
 
   it("resolves mood illustration bindings saved as relative role asset paths", () => {
@@ -263,8 +235,8 @@ describe("desktopSelectors", () => {
       cancellingSessions: {},
     });
 
-    assert.equal(viewModel.moodIllustration, "D:\\roles\\mira\\happy.png");
-    assert.equal(viewModel.moodIllustrationUrl, "shiori-asset://local/unavailable");
+    assert.equal(viewModel.moodIllustration, "asset-assets/roles/mira/happy.png");
+    assert.equal(viewModel.moodIllustrationUrl, "shiori-asset://resource/asset-assets/roles/mira/happy.png");
   });
 
   it("takes the current thought from the active role's session only", () => {

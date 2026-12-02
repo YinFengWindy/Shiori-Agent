@@ -18,9 +18,6 @@ import { activePluginIds } from "../plugins/activePluginIds.js";
 import { importLocalAssets } from "../assets/localAssetImport.js";
 import type { LocalAssetRegistry } from "../assets/localAssetRegistry.js";
 import { pickNativeDirectory, pickNativeFilePaths, pickNativeFiles } from "./nativeFilePicker.js";
-import { saveRoleCardExport } from "./roleCardExportSave.js";
-import { stagePickedFiles } from "../assets/pickedFileStaging.js";
-import { maxLocalAssetBytes } from "../assets/localAssetContract.js";
 import { applyRuntimeSettings, readRuntimeSettings } from "../settingsRuntime.js";
 import { openExternalLink } from "../externalLinks.js";
 import type {
@@ -121,18 +118,6 @@ export function registerDesktopIpcHandlers(
 ): void {
   registerClientFiles(host, { bridge, localAssets, localAssetImportsRoot, isSurfaceWindow, openLocalAttachment });
   const applicationSessionId = randomUUID();
-  let savingRoleCard = false;
-  host.handle("desktop:save-role-card", async (event, exportId: unknown) => {
-    const window = host.windowFromWebContents(event.sender);
-    if (!window || isSurfaceWindow(window)) throw new Error("请在主窗口导出角色");
-    if (savingRoleCard) throw new Error("角色卡正在导出");
-    savingRoleCard = true;
-    try {
-      return await saveRoleCardExport(exportId, bridge, (options) => host.showSaveDialog(window, options));
-    } finally {
-      savingRoleCard = false;
-    }
-  });
   const attributePluginCommunication = createPluginCommunicationLifecycle(bridge);
   let pluginListTail = Promise.resolve();
   // Previous `plugins.list` snapshot's admitted-active ids, so a roster that
@@ -289,20 +274,6 @@ export function registerDesktopIpcHandlers(
       return assetTransport([], []);
     }
     return await importPickerSelection(result.filePaths, localAssetImportsRoot, localAssets);
-  });
-  host.handle("desktop:pick-role-card", async () => {
-    const result = await host.showOpenDialog({
-      properties: ["openFile"],
-      filters: [{ name: "Role cards", extensions: ["png", "apng", "json", "charx"] }],
-    });
-    if (result.canceled) return assetTransport([], []);
-    const stagedPaths = await stagePickedFiles(result.filePaths, localAssetImportsRoot, {
-      namespace: "role-cards", filters: [{ name: "Role cards", extensions: ["png", "apng", "json", "charx"] }],
-      maxFileBytes: maxLocalAssetBytes,
-    });
-    // Role card sources are backend parser inputs, including non-media formats.
-    // Preview images receive media grants through the desktop:invoke response.
-    return assetTransport(stagedPaths, []);
   });
   // The pet's ready / bubble-height / drag / open / context-menu channels are
   // gone. Since #181-B the pet is a plugin surface, so those requests arrive on
