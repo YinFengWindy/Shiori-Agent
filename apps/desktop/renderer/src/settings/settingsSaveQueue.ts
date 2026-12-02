@@ -33,6 +33,11 @@ export class SettingsSaveQueue {
     });
   }
 
+  /** A pending draft or retry identity cannot be replaced by an external read. */
+  get hasPendingWork(): boolean {
+    return this.core.hasPendingWork;
+  }
+
   /** Seeds the version from a freshly loaded backend snapshot. */
   reset(generation: number | undefined): void {
     this.generation = generation;
