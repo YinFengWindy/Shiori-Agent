@@ -1,3 +1,4 @@
+import { resolveDesktopClientResource } from "./bridge/clientFiles.js";
 import { mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
@@ -258,7 +259,7 @@ void app.whenReady().then(async () => {
     session.defaultSession.webRequest,
     process.env.SHIORI_RENDERER_DEV_SERVER_URL,
   );
-  registerLocalAssetProtocol(protocol, localAssets);
+  registerLocalAssetProtocol(protocol, localAssets, ref => resolveDesktopClientResource(bridge, ref));
   const pluginUiResources = new PluginUiResources(resolve(privateWorkspaceRoot, "plugins"), resolve(dirname(rendererDist), "assets"));
   protocol.handle(pluginUiScheme, (request) => pluginUiResources.load(request.url));
   void startBridge(bridge);

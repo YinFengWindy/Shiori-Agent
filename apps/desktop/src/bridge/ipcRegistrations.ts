@@ -1,3 +1,4 @@
+import { registerClientFiles, resolveDesktopClientResource } from "./clientFiles.js";
 import { createPluginCommunicationLifecycle } from "../plugins/communicationLifecycle.js";
 import { randomUUID } from "node:crypto";
 import { extname, isAbsolute } from "node:path";
@@ -118,6 +119,7 @@ export function registerDesktopIpcHandlers(
     relaunchApp,
   }: RegisterDesktopIpcOptions,
 ): void {
+  registerClientFiles(host, { bridge, localAssets, localAssetImportsRoot, isSurfaceWindow, openLocalAttachment });
   const applicationSessionId = randomUUID();
   let savingRoleCard = false;
   host.handle("desktop:save-role-card", async (event, exportId: unknown) => {
@@ -140,6 +142,7 @@ export function registerDesktopIpcHandlers(
   let previouslyActivePluginIds = new Set<string>();
   host.handle("desktop:application-session-id", () => applicationSessionId);
   host.handle("desktop:invoke", async (_event, request: { method: string; payload: Record<string, unknown> }) => {
+    if (request.method === "files.importLocal" || request.method === "resources.resolveLocal") throw new Error("此操作仅限原生文件适配器");
     const invoke = async () => {
       const response = await bridge.invoke(await attributePluginCommunication(_event.sender, request));
       if (request.method === "plugins.list" && !response.error) {
@@ -173,16 +176,19 @@ export function registerDesktopIpcHandlers(
     pluginListTail = pending.then(() => undefined, () => undefined);
     return pending;
   });
-  host.on("desktop:start-attachment-drag", (event, request?: { path?: unknown }) => {
+  host.on("desktop:start-attachment-drag", async (event, request?: { path?: unknown }) => {
     const filePath = String(request?.path ?? "").trim();
-    const grant = localAssets.resolveReference(filePath);
-    if (!grant) {
-      return;
+    try {
+      let grant = localAssets.resolveReference(filePath);
+      if (!grant) {
+        const resource = await resolveDesktopClientResource(bridge, filePath);
+        const reference = localAssets.grantPath(resource.path);
+        grant = reference ? localAssets.resolveReference(reference.url) : null;
+      }
+      if (grant && !event.sender.isDestroyed()) event.sender.startDrag({ file: grant.canonicalPath, icon: host.dragFileIcon });
+    } catch (error) {
+      host.logDiagnostic({ scope: "main", event: "client-resource.drag.failed", payload: { error: String(error) } });
     }
-    event.sender.startDrag({
-      file: grant.canonicalPath,
-      icon: host.dragFileIcon,
-    });
   });
   host.handle("desktop:diagnostics-open-folder", () => host.openDiagnosticsFolder());
   host.on("desktop:renderer-diagnostic", (_event, payload?: RendererDiagnosticPayload) => {

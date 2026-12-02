@@ -56,8 +56,8 @@ const userMessageBubbleClass =
 
 function RoleAvatarMark({ role }: { role: ChatRole | null }) {
   const {assetUrl:toFileUrl} = useClientHost();
-  if (role?.avatar_abs) {
-    return <img className={agentAvatarClass} src={toFileUrl(role.avatar_abs)} alt={`${role.name} 的头像`} />;
+  if (role?.avatar_resource?.url) {
+    return <img className={agentAvatarClass} src={toFileUrl(role.avatar_resource.id)} alt={`${role.name} 的头像`} />;
   }
   return (
     <span className={cx(agentAvatarClass, "text-xs font-bold text-accent-text")}>
@@ -164,7 +164,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
           ) : null}
           <ChatMessageAttachments
             messageKey={messageDomKey}
-            media={message.media}
+            message={message}
             onBeginAttachmentDrag={onBeginAttachmentDrag}
             onOpenImagePreview={onOpenImagePreview}
           />

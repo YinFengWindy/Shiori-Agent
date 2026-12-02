@@ -8,13 +8,11 @@ from typing import Any
 from desktop_bridge.server import DesktopBridgeServer
 from shiori_sdk.bridge import BridgeError, BridgeResponse
 
-from .admission import PreparedPayload
 from .caller import ClientCaller
 from .contracts.events import EVENT_MODELS
 from .contracts.protocol import response_model
 from .media import RemoteMedia
 from .media_projection import RemoteMediaProjection
-from .uploads import RemoteUploads
 
 
 class RemoteGateway:
@@ -23,7 +21,8 @@ class RemoteGateway:
     def __init__(self, bridge: DesktopBridgeServer, workspace: Path) -> None:
         self.bridge = bridge
         self.media = RemoteMedia(workspace)
-        self.uploads = RemoteUploads(workspace)
+        self.uploads = bridge.files.uploads
+        self.files = bridge.files
         self._projection = RemoteMediaProjection(self.media)
 
     async def invoke(
@@ -35,49 +34,12 @@ class RemoteGateway:
         response = await self.bridge.invoke(
             request,
             caller=caller,
-            prepare_payload=lambda method, payload: self._prepare_uploads(
-                method, payload, caller
-            ),
         )
         return self._response(
             response.id,
             response.method,
             response,
         )
-
-    def _prepare_uploads(
-        self, method: str, payload: dict[str, Any], caller: ClientCaller
-    ) -> PreparedPayload:
-        """Keep upload ownership and pinning separate from business validation."""
-        device_id = caller.device_id
-        assert device_id is not None
-        upload_ids = payload.get("media", []) if method == "chat.send" else []
-        role_id = payload.get("role_id", "").strip()
-        pinned: list[str] = []
-        execution_payload = dict(payload)
-
-        def release() -> None:
-            for item in pinned:
-                self.uploads.release(item)
-
-        try:
-            paths = []
-            for item in upload_ids:
-                path = self.uploads.resolve(item, device_id=device_id, role_id=role_id)
-                self.uploads.pin(item, device_id=device_id, role_id=role_id)
-                pinned.append(item)
-                paths.append(str(path))
-            if upload_ids:
-                execution_payload["media"] = paths
-        except BaseException:
-            release()
-            raise
-
-        def accepted() -> None:
-            for item in pinned:
-                self.uploads.retain(item, device_id=device_id, role_id=role_id)
-
-        return PreparedPayload(execution_payload, accepted, release)
 
     def _response(
         self,

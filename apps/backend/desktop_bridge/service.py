@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from core.roles.errors import RoleNotFoundError
+from client_api.resources import ClientResources
 from client_api.contracts.protocol import event_payload, response_payload
 from client_api.contracts.events import EVENT_MODELS
 
@@ -175,11 +176,19 @@ class DesktopBridgeService:
             conversation_service=self.conversation_service,
             affection=affection,
         )
+        self.client_resources = ClientResources(
+            workspace,
+            role_store,
+            session_manager._store,
+            card_resource=self.resolve_client_card_resource,
+        )
         self.session_presenter = DesktopSessionPresenter(
             self.conversation_service,
+            resources=self.client_resources,
         )
         self.role_presenter = DesktopRolePresenter(
             role_store,
+            resources=self.client_resources,
             last_message_for_role=lambda role_id: (
                 self.session_presenter.last_message_preview(
                     self.role_service.sessions.derive_session_key(role_id)
@@ -195,6 +204,9 @@ class DesktopBridgeService:
                 role_store=role_store,
             )
         )
+        self.role_card_export_service = DesktopRoleCardExportService(role_store)
+        self.role_card_import_service.resources = self.client_resources
+        self.role_card_export_service.resources = self.client_resources
         self.chat_service = DesktopChatService(
             agent_loop=agent_loop,
             event_bus=event_bus,
@@ -241,7 +253,7 @@ class DesktopBridgeService:
                 role_service=self.role_service,
                 role_presenter=self.role_presenter,
                 card_import_service=self.role_card_import_service,
-                card_export_service=DesktopRoleCardExportService(role_store),
+                card_export_service=self.role_card_export_service,
                 publish_event=self._broadcast_event,
             ),
             sessions_and_tasks=DesktopSessionTaskRequestHandler(
@@ -485,6 +497,18 @@ class DesktopBridgeService:
 
         await self._broadcast_event(payload)
 
+    def client_session_store(self):
+        """Current session persistence for process-owned resource resolution."""
+        return self.session_manager._store
+
+    def resolve_client_card_resource(self, owner, scope):
+        """Card resources are resolved by live preview owners, never a separate index."""
+        if owner["kind"] == "export":
+            return self.role_card_export_service.resolve_resource(owner["token"], scope)
+        return self.role_card_import_service.resolve_resource(
+            owner["token"], owner["index"], scope
+        )
+
     def resolve_method_policy(self, method: str) -> MethodPolicy:
         """Resolves dispatcher policy, querying the plugin RPC registry dynamically."""
 
@@ -518,6 +542,7 @@ class DesktopBridgeService:
             self.plugin_rpc_registry.communication.retire()
         steps = [
             ("desktop.chat.close", self.chat_service.aclose),
+            ("desktop.card_exports.close", self.role_card_export_service.aclose),
         ]
         if self.model_resolver is not None and self._owns_model_resolver:
             steps.append(("desktop.models.close", self.model_resolver.aclose))

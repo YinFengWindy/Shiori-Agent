@@ -7,14 +7,15 @@ import json
 import re
 import secrets
 import time
-import warnings
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
+from .file_policy import validate_file, MAX_FILE_BYTES
+from .contracts.resources import FilePurpose
 from shiori_sdk.files.text import atomic_save_text
 
-MAX_UPLOAD_BYTES = 16 * 1024 * 1024
+MAX_UPLOAD_BYTES = MAX_FILE_BYTES
 UPLOAD_TTL_SECONDS = 24 * 60 * 60
 _FORMATS = {
     "PNG": (".png", "image/png"),
@@ -38,7 +39,7 @@ class RemoteUploads:
 
     def _directory(self, path: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)
-        if not path.resolve().is_relative_to(self.workspace):
+        if path.resolve() != path or not path.resolve().is_relative_to(self.workspace):
             raise ValueError("附件目录无效")
         return path
 
@@ -46,16 +47,25 @@ class RemoteUploads:
         if not isinstance(upload_id, str) or not _TOKEN.fullmatch(upload_id):
             raise ValueError("附件引用无效")
         path = self._directory(self.records) / f"{upload_id}.json"
-        if path.exists() and path.resolve().parent != self.records.resolve():
+        if path.is_symlink() or (
+            path.exists() and path.resolve().parent != self.records.resolve()
+        ):
             raise ValueError("附件记录无效")
         return path
 
     def _asset(self, upload_id: str, record: dict) -> Path:
         suffix = record.get("suffix")
-        if suffix not in {entry[0] for entry in _FORMATS.values()}:
+        if suffix not in {entry[0] for entry in _FORMATS.values()} | {
+            ".jpeg",
+            ".md",
+            ".txt",
+            ".apng",
+            ".json",
+            ".charx",
+        }:
             raise ValueError("附件类型无效")
         path = self._directory(self.files) / f"{upload_id}{suffix}"
-        if path.resolve().parent != self.files.resolve():
+        if path.is_symlink() or path.resolve().parent != self.files.resolve():
             raise ValueError("附件位置无效")
         return path
 
@@ -69,7 +79,15 @@ class RemoteUploads:
         if (
             not isinstance(record, dict)
             or not device_id
-            or record.get("device_id") != device_id
+            or record.get("device_id")
+            not in {
+                device_id,
+                (
+                    device_id.removeprefix("device:")
+                    if device_id.startswith("device:")
+                    else device_id
+                ),
+            }
             or (role_id is not None and record.get("role_id") != role_id)
             or (
                 not record.get("submitted")
@@ -115,11 +133,12 @@ class RemoteUploads:
         content_type: str,
         name: str,
         authorize: Callable[[], object],
+        purpose: FilePurpose = "chat",
     ) -> tuple[str, Path, str]:
         """Stream one real image into a bounded staging area and issue an owned ref."""
         authorize()
-        if content_type not in {entry[1] for entry in _FORMATS.values()}:
-            raise ValueError("只支持图片附件")
+        if purpose not in {"chat", "role_asset", "role_card"}:
+            raise ValueError("文件用途无效")
         pending = self.cleanup()
         if (
             device_id in self._active
@@ -141,31 +160,18 @@ class RemoteUploads:
                         authorize()
                         size += len(chunk)
                         if size > MAX_UPLOAD_BYTES:
-                            raise ValueError("图片不能超过 16 MB")
+                            raise ValueError("文件不能超过 32 MB")
                         output.write(chunk)
-                with warnings.catch_warnings():
-                    warnings.simplefilter("error", Image.DecompressionBombWarning)
-                    try:
-                        with Image.open(temporary, formats=list(_FORMATS)) as image:
-                            image_format = image.format
-                            if image.width * image.height > 40_000_000:
-                                raise ValueError("图片像素过大")
-                            image.verify()
-                    except OSError as exc:
-                        raise ValueError("图片无法解码") from exc
-                if (
-                    image_format not in _FORMATS
-                    or _FORMATS[image_format][1] != content_type
-                ):
-                    raise ValueError("图片格式与内容不符")
-                suffix, mime = _FORMATS[image_format]
+                suffix, mime = validate_file(temporary, name, purpose, content_type)
                 record = {
                     "device_id": device_id,
+                    "purpose": purpose,
                     "role_id": role_id,
                     "created_at": time.time(),
                     "submitted": False,
                     "suffix": suffix,
                     "mime_type": mime,
+                    "size_bytes": size,
                     "name": "".join(
                         c
                         for c in name.replace("\\", "/").rsplit("/", 1)[-1]
@@ -194,6 +200,10 @@ class RemoteUploads:
         finally:
             temporary.unlink(missing_ok=True)
             self._active.discard(device_id)
+
+    def describe(self, upload_id: str, *, device_id: str) -> dict:
+        """Read a current caller-owned preparation without consuming it."""
+        return dict(self._load(upload_id, device_id))
 
     def resolve(self, upload_id: str, *, device_id: str, role_id: str) -> Path:
         """Resolve only a durable ref belonging to the authenticated device and role."""

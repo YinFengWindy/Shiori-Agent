@@ -23,7 +23,10 @@ def preserve_media(workspace: Path, paths: list[str]) -> list[str]:
             result.append(value)
             continue
         mime_type = mimetypes.guess_type(value)[0] or ""
-        if not mime_type.startswith("image/"):
+        if not (
+            mime_type.startswith(("image/", "audio/"))
+            or Path(value).suffix.lower() in {".txt", ".md"}
+        ):
             result.append(value)
             continue
         source = Path(value)

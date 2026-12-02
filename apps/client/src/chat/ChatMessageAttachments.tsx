@@ -1,8 +1,8 @@
 import React from "react";
-import { useClientHost } from "../platform/ClientHost";
+import { useClientResources } from "../resources/useClientResources";
+import { messageMediaItems } from "../resources/resourceDecoding";
 import { ChatMessageImage } from "./ChatMessageImage";
-import { getChatAttachmentName } from "./chatMessageActions";
-import { buildChatImageHistoryKey, isChatImageAsset } from "./chatImageHistory";
+import { buildChatImageHistoryKey } from "./chatImageHistory";
 import { indexedSessionMedia } from "./chatMedia";
 import { DocumentIcon } from "../shared/icons";
 import { cx } from "@yinfengwindy/shiori-sdk";
@@ -12,20 +12,20 @@ export const chatFileChipClass =
   "inline-flex items-center gap-2.5 rounded-full border border-line-soft bg-surface-soft px-3 py-2 text-[12px] text-ink";
 
 /** Inside a file attachment's pill: the document mark and the file name. */
-export function ChatFileChipContent({ path }: { path: string }) {
+export function ChatFileChipContent({ name }: { name: string }) {
   return (
     <>
       <span className="grid h-6 w-6 flex-none place-items-center rounded-full bg-transparent text-ink-faint">
         <DocumentIcon className="h-[13px] w-[13px] stroke-current" />
       </span>
-      <span className="truncate font-medium">{getChatAttachmentName(path)}</span>
+      <span className="truncate font-medium">{name}</span>
     </>
   );
 }
 
 type ChatMessageAttachmentsProps = {
   messageKey: string;
-  media: unknown;
+  message: { media?: string[] };
   onBeginAttachmentDrag: (path: string) => void;
   onOpenImagePreview: (historyKey: string) => void;
 };
@@ -33,12 +33,13 @@ type ChatMessageAttachmentsProps = {
 /** Renders media outside the text bubble so attachments retain their own interaction surface. */
 export function ChatMessageAttachments({
   messageKey,
-  media,
+  message,
   onBeginAttachmentDrag,
   onOpenImagePreview,
 }: ChatMessageAttachmentsProps) {
-  const {assetUrl:toFileUrl, mediaInfo} = useClientHost();
-  const paths = indexedSessionMedia(media);
+  const {assetUrl:toFileUrl, mediaInfo, openResource, reportError} = useClientResources();
+  const formal = messageMediaItems(message);
+  const paths = formal.length ? formal.map(item => ({ index: item.index, reference: item.id })) : indexedSessionMedia(message.media);
   if (!paths.length) return null;
 
   function handleAttachmentDragStart(event: React.DragEvent<HTMLElement>, path: string): void {
@@ -51,9 +52,9 @@ export function ChatMessageAttachments({
   return (
     <div className="mt-2 grid gap-2" data-message-media="separate">
       {paths.map(({ reference: item, index: mediaIndex }) => (
-        (mediaInfo(item)?.kind === "image" || isChatImageAsset(item)) ? (
+        (mediaInfo(item)?.kind === "image") ? (
           <button
-            key={`${messageKey}:${mediaIndex}:${item}`}
+            key={`${messageKey}:${mediaIndex}`}
             className="block w-fit max-w-full cursor-grab overflow-hidden rounded-md border border-line-soft bg-white/70 p-0 text-left transition hover:bg-white active:cursor-grabbing focus:outline-none"
             type="button"
             draggable
@@ -64,15 +65,16 @@ export function ChatMessageAttachments({
           </button>
         ) : (
           <a
-            key={`${messageKey}:${mediaIndex}:${item}`}
-            href={toFileUrl(item)}
+            key={`${messageKey}:${mediaIndex}`}
+            href={toFileUrl(item) || undefined}
+            onClick={event => { event.preventDefault(); void openResource(item).catch(error => reportError(String(error))); }}
             target="_blank"
             rel="noreferrer"
             className={cx(chatFileChipClass, "max-w-[280px] cursor-grab transition hover:bg-white active:cursor-grabbing focus:outline-none")}
             draggable
             onDragStart={(event) => handleAttachmentDragStart(event, item)}
           >
-            <ChatFileChipContent path={item} />
+            <ChatFileChipContent name={mediaInfo(item)?.name ?? "附件不可用"} />
           </a>
         )
       ))}

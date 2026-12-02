@@ -1,8 +1,9 @@
+import type { ClientRole } from "../../../../client/src/api/responses.generated";
 import type React from "react";
 import { errorFeedback } from "@yinfengwindy/shiori-sdk/host-internal";
 import { describeRoleCardImportError } from "../roles/roleCardImportErrors";
 import type { BridgeResponse } from "../../../src/bridge/shared";
-import { type RoleRecord, errorMessage } from "@yinfengwindy/shiori-sdk";
+import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView, NewRoleFormState, PendingRoleCardAction } from "../shared/types";
 import { createEmptyNewRoleForm, createPendingRoleRecord, waitForMinimumRoleCardBusy } from "./appState";
 import type { NavigationEntry } from "./appState";
@@ -14,7 +15,7 @@ export type RoleCreationControllerArgs = {
   activeRoleIdRef: React.MutableRefObject<string>;
   setPendingRoleCardAction: React.Dispatch<React.SetStateAction<PendingRoleCardAction>>;
   feedback: FeedbackReporter;
-  setRoles: React.Dispatch<React.SetStateAction<RoleRecord[]>>;
+  setRoles: React.Dispatch<React.SetStateAction<ClientRole[]>>;
   setActiveRoleId: React.Dispatch<React.SetStateAction<string>>;
   openRoleWorkspace: (
     nextView: Extract<AppMainView, { kind: "roles-list" | "role-create" | "role-detail" | "role-assets" }>,
@@ -22,9 +23,9 @@ export type RoleCreationControllerArgs = {
   ) => void;
   buildNavigationEntry: (view: AppMainView, roleId?: string) => NavigationEntry;
   replaceNavigationEntry: (entry: NavigationEntry) => void;
-  loadRolesFromBridge: () => Promise<RoleRecord[] | null>;
-  openRole: (roleId: string, roleOverride?: RoleRecord | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
-  applyRoleSnapshot: (role: RoleRecord) => void;
+  loadRolesFromBridge: () => Promise<ClientRole[] | null>;
+  openRole: (roleId: string, roleOverride?: ClientRole | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
+  applyRoleSnapshot: (role: ClientRole) => void;
 };
 
 /** Injected effects for the shared manual and imported role creation workflow. */
@@ -53,14 +54,14 @@ export function cancelRoleCreation({ creating, updateNewRoleForm, openRoleWorksp
   return true;
 }
 
-function activateCreatedRole(role: RoleRecord, pendingId: string | undefined, args: RoleCreationWorkflowArgs) {
+function activateCreatedRole(role: ClientRole, pendingId: string | undefined, args: RoleCreationWorkflowArgs) {
   args.activeRoleIdRef.current = role.id;
   args.setActiveRoleId(role.id);
   args.setRoles((current) => [role, ...current.filter((item) => item.id !== role.id && item.id !== pendingId)]);
   args.applyRoleSnapshot(role);
 }
 
-async function completeRoleCreation(role: RoleRecord, pendingId: string | undefined, imported: boolean, args: RoleCreationWorkflowArgs) {
+async function completeRoleCreation(role: ClientRole, pendingId: string | undefined, imported: boolean, args: RoleCreationWorkflowArgs) {
   activateCreatedRole(role, pendingId, args);
   const nextRoles = await args.loadRolesFromBridge();
   const resolvedRole = nextRoles?.find((item) => item.id === role.id) ?? role;
@@ -106,7 +107,7 @@ export async function runRoleCreation(form: NewRoleFormState, args: RoleCreation
   const pendingId = imported ? undefined : (args.createPendingRoleId ?? (() => `pending-create:${Date.now()}`))();
   const previousRoleId = args.activeRoleIdRef.current;
   const startedAt = Date.now();
-  let createdRole: RoleRecord | undefined;
+  let createdRole: ClientRole | undefined;
   args.setCreating(true);
   try {
     if (pendingId) startOptimisticCreation(form, pendingId, args);

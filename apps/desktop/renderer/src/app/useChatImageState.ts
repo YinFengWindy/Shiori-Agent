@@ -1,7 +1,7 @@
+import type { ClientChatImageEntry } from "../../../../client/src/chat/chatImageHistory";
 import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import { useEffect, useRef } from "react";
 import type {
-  ChatImageHistoryEntry,
   RoleRecord,
   SessionPayload,
   SessionMessageUpdatePayload,
@@ -17,10 +17,10 @@ type UseChatImageStateArgs = {
   chatImageLightboxOpen: boolean;
   setChatImageLightboxOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setAddingChatImageToAssetLibrary: React.Dispatch<React.SetStateAction<boolean>>;
-  resolvedChatImagePath: string;
+  resolvedChatImageRef: string;
   selectedChatImageIndex: number;
-  selectedChatImageEntry: ChatImageHistoryEntry | null;
-  chatImageHistory: ChatImageHistoryEntry[];
+  selectedChatImageEntry: ClientChatImageEntry | null;
+  chatImageHistory: ClientChatImageEntry[];
   latestChatGeneratedImageKey: string;
   openChatLatestImageSidebar: () => void;
   loadRolesFromBridge: () => Promise<unknown>;
@@ -35,13 +35,12 @@ type UseChatImageStateArgs = {
 /** Owns chat image preview, lightbox, and right-rail state for the desktop chat surface. */
 export function useChatImageState({
   activeRoleId,
-  activeRole,
   activeSessionKey,
   setSelectedChatImageKey,
   chatImageLightboxOpen,
   setChatImageLightboxOpen,
   setAddingChatImageToAssetLibrary,
-  resolvedChatImagePath,
+  resolvedChatImageRef,
   selectedChatImageIndex,
   selectedChatImageEntry,
   chatImageHistory,
@@ -68,7 +67,7 @@ export function useChatImageState({
   }
 
   function openSelectedChatImageLightbox(): void {
-    if (!resolvedChatImagePath) return;
+    if (!resolvedChatImageRef) return;
     setChatImageLightboxOpen(true);
   }
 
@@ -90,27 +89,19 @@ export function useChatImageState({
   }
 
   async function addSelectedChatImageToAssetLibrary(): Promise<void> {
-    if (!activeRoleId || !resolvedChatImagePath) return;
-    if (activeRole?.illustrations_abs.includes(resolvedChatImagePath)) {
-      feedback.info("这张图片已在素材库中");
-      return;
-    }
-
+    if (!activeRoleId || !resolvedChatImageRef) return;
     setAddingChatImageToAssetLibrary(true);
-    const res = await window.miraDesktop.invoke({
-      method: "roles.update",
-      payload: {
-        role_id: activeRoleId,
-        illustration_sources: [resolvedChatImagePath],
-      },
-    });
-    setAddingChatImageToAssetLibrary(false);
-    if (res.error) {
-      feedback.error(errorMessage(res.error, { includeDetail: true }));
-      return;
-    }
-    await loadRolesFromBridge();
-    feedback.success("已加入素材库");
+    try {
+      const res = await window.miraDesktop.clientFiles.addToRole(resolvedChatImageRef, activeRoleId);
+      if (res.error) {
+        feedback.error(errorMessage(res.error, { includeDetail: true }));
+        return;
+      }
+      await loadRolesFromBridge();
+      feedback.success("已加入素材库");
+    } catch (error) {
+      feedback.error(errorMessage(error));
+    } finally { setAddingChatImageToAssetLibrary(false); }
   }
 
   function selectPreviousChatImage(): void {
@@ -148,11 +139,11 @@ export function useChatImageState({
   }, [activeSessionKey, latestChatGeneratedImageKey, setSelectedChatImageKey]);
 
   useEffect(() => {
-    if (resolvedChatImagePath) return;
+    if (resolvedChatImageRef) return;
     if (chatImageLightboxOpen) {
       setChatImageLightboxOpen(false);
     }
-  }, [chatImageLightboxOpen, resolvedChatImagePath, setChatImageLightboxOpen]);
+  }, [chatImageLightboxOpen, resolvedChatImageRef, setChatImageLightboxOpen]);
 
   return {
     applyPluginImageUpdate,

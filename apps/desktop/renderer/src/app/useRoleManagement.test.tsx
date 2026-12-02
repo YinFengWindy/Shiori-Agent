@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, useRef, useState } from "react";
-import { useLatestRef, type RoleRecord, type PluginRoleSettingsContribution, type PluginRoleValues } from "@yinfengwindy/shiori-sdk";
+import { useLatestRef, type PluginRoleSettingsContribution, type PluginRoleValues } from "@yinfengwindy/shiori-sdk";
 import type { ClientRole } from "../../../../client/src/api/responses.generated";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { createRoleFormFromRole, isRoleFormDirty } from "../roles/roleFormState";
@@ -84,7 +84,7 @@ async function fixture(enableSecondary = false) {
     return { payload: stored.get(current.id)!.plugin_state!.sample };
   };
   function Harness() {
-    const [roles, setRoles] = useState<RoleRecord[]>([...stored.values()]);
+    const [roles, setRoles] = useState<ClientRole[]>([...stored.values()]);
     const [id, setId] = useState("mira");
     const current = roles.find((value) => value.id === id)!;
     const [form, setForm] = useState<RoleFormState>(() => ({ ...createRoleFormFromRole(current), name: "edited", illustrationSources: ["picture.png"], pluginSettings: { sample: readSampleValues({ enabled: true }), secondary: { enabled: enableSecondary } } }));

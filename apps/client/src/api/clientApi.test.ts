@@ -67,7 +67,7 @@ test("a lost transport acknowledgement keeps the original failure and an unknown
 test("shared response decoding retains thinking, tool arguments, metrics and media and rejects malformed nested protocol fields", async () => {
   const session = { key: "role:joye", created_at: "", updated_at: "", last_consolidated: 0, metadata: { role_id: "joye", current_mood: "happy" }, revision: 1 };
   const message = { id: "u1", seq: 1, role: "user", content: "hello", reasoning_content: "reason", media: ["resource"],
-    media_items: [{ index: 0, url: "resource", mime_type: "image/png", name: "image.png", kind: "image" }],
+    media_items: [{ index: 0, id: "resource-id", version: "1", availability: "available", size_bytes: 10, source_id: null, url: "resource", mime_type: "image/png", name: "image.png", kind: "image" }],
     metadata: { turn_id: "turn", turn_metrics: { total_tokens: 10, thinking_duration_ms: 2300 } },
     tool_chain: [{ text: "visible", reasoning_content: "tool reason", calls: [{ call_id: "call", name: "search", status: "success",
       arguments: { query: "before" }, final_arguments: { query: "after" }, result: "found" }] }] };

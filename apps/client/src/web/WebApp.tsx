@@ -10,7 +10,6 @@ import { copyTextToClipboard } from "../shared/clipboard";
 import { primaryButtonClass } from "../shared/styles";
 import { useWebChat } from "./useWebChat";
 import { useWebMessageNavigation } from "./useWebMessageNavigation";
-import { discardUploads, uploadImages } from "./connection";
 
 type NavigationState = { shioriClient: true; roleId: string; imageKey: string; overlay?: string };
 
@@ -21,18 +20,6 @@ function navigationState(): NavigationState | null {
     || !("imageKey" in state) || typeof state.imageKey !== "string") return null;
   return { shioriClient: true, roleId: state.roleId, imageKey: state.imageKey,
     ...("overlay" in state && typeof state.overlay === "string" ? { overlay: state.overlay } : {}) };
-}
-
-function chooseImages(): Promise<File[]> {
-  return new Promise(resolve => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.multiple = true;
-    input.addEventListener("cancel", () => resolve([]), { once: true });
-    input.addEventListener("change", () => resolve(Array.from(input.files ?? [])), { once: true });
-    input.click();
-  });
 }
 
 /** Public shell: shared chat owns its rendering; browser history owns navigation. */
@@ -47,7 +34,6 @@ export function WebApp() {
   const role = chat.roles.find(item => item.id === chat.roleId) ?? null;
   const images = collectChatImageHistoryFromMessages(
     chat.session?.messages ?? [],
-    reference => chat.media.get(reference)?.kind === "image",
   );
   // The accepted message can replace an optimistic row while its image is open.
   const imageIndex = imageKey ? findChatImageHistoryIndex(images, imageKey) : -1;
@@ -61,19 +47,23 @@ export function WebApp() {
   const host = useMemo<ClientHost>(() => ({
     draftScope,
     enterToSend: false,
-    assetUrl: reference => chat.media.get(reference)?.url ?? reference,
-    mediaInfo: reference => chat.media.get(reference),
-    pickImages: async () => uploadImages(chat.roleId, await chooseImages(), chat.media),
-    importImages: files => uploadImages(chat.roleId, files, chat.media),
-    selectImages: chooseImages,
-    prepareImage: async (file, signal) => {
-      if (signal.aborted) throw new DOMException("上传已取消", "AbortError");
-      const references = await uploadImages(chat.roleId, [file], chat.media, signal);
-      return references[0]!;
-    },
-    discardImages: discardUploads,
+    assetUrl: chat.media.url,
+    mediaInfo: chat.media.get,
+    subscribeResources: chat.media.subscribe,
+    resourceSnapshot: chat.media.getSnapshot,
+    registerAttachment: chat.media.registerAttachment,
+    ...chat.files,
     isAuthorized: () => scopeRef.current === draftScope && chatRef.current.status !== "pairing",
-    refreshMedia: () => chatRef.current.refreshSession(),
+    refreshMedia: async references => {
+      const lifetime = chat.media.generation;
+      const refs = references?.map(ref => chat.media.get(ref)?.id).filter((id): id is string => Boolean(id)) ?? chat.media.ids();
+      if (!refs.length) return;
+      for (let offset = 0; offset < refs.length; offset += 32) {
+        const result = await chat.api.request("resources.describe", { refs: refs.slice(offset, offset + 32) });
+        if (lifetime !== chat.media.generation) return;
+        result.resources.forEach(chat.media.register);
+      }
+    },
     registerOverlay: dismiss => {
       const id = crypto.randomUUID();
       overlays.current.set(id, dismiss);
@@ -86,7 +76,7 @@ export function WebApp() {
     },
     openExternal: async url => { window.open(url, "_blank", "noopener,noreferrer"); },
     reportError: chat.setError,
-  }), [chat.roleId, chat.media, chat.setError, chatRef, draftScope, overlays, scopeRef]);
+  }), [chat.roleId, chat.media, chat.files, chat.api, chat.setError, chatRef, draftScope, overlays, scopeRef]);
 
   useEffect(() => {
     const update = () => document.documentElement.style.setProperty(
@@ -179,7 +169,7 @@ export function WebApp() {
               <div className="grid content-start gap-2 overflow-auto p-3">
                 <RoleList roles={chat.roles} activeRoleId={chat.roleId} unreadCounts={chat.unreadCounts} bridgeReady={chat.status === "ready"}
                   now={new Date()} onOpenRole={openRole} renderAvatar={item => {
-                    const avatar = chat.roles.find(value => value.id === item.id)?.avatar_abs;
+                    const avatar = chat.roles.find(value => value.id === item.id)?.avatar_resource?.url;
                     return avatar
                       ? <img src={avatar} alt="" className="h-8 w-8 rounded-full object-cover" />
                       : <span className="grid h-8 w-8 place-items-center rounded-full bg-surface-soft">{item.name.slice(0, 1)}</span>;
@@ -201,7 +191,7 @@ export function WebApp() {
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}
                     highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
                     onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
-                    visibleIllustrationUrl={role.chat_background_abs ?? ""} windowVisible
+                    visibleIllustrationUrl={role.chat_background_resource?.url ?? ""} windowVisible
                     chatLatestImagePath="" chatLatestImagePosition={0} chatLatestImageSidebarAnimating={false}
                     chatLatestImageSidebarResizing={false} chatLatestImageSidebarCollapsed
                     chatLatestImageSidebarCount={images.length} chatLatestImageSidebarWidth={0}
@@ -222,7 +212,7 @@ export function WebApp() {
           </div>
         )}
         <ChatImageLightbox
-          open={Boolean(image)} imagePath={image?.path ?? ""} canAddToAssetLibrary={false} addingToAssetLibrary={false}
+          open={Boolean(image)} imagePath={image?.resourceId ?? ""} canAddToAssetLibrary={false} addingToAssetLibrary={false}
           canGoToNext={imageIndex >= 0 && imageIndex < images.length - 1} canGoToPrevious={imageIndex > 0}
           canLocateMessage={Boolean(image)} onClose={closeImage}
           onGoToNext={() => openImage(images[imageIndex + 1]!.historyKey)}

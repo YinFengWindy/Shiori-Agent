@@ -1,6 +1,6 @@
-import { BridgeError, type RoleRecord, type SessionPayload } from "@yinfengwindy/shiori-sdk";
+import { BridgeError, type SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { ClientApiError, decodeClientEvent, type ClientRequest } from "../api/clientApi";
-import type { ClientMediaItem } from "../api/responses.generated";
+import type { ClientResource, ClientRole } from "../api/responses.generated";
 import type { ChatSendRequest } from "../shared/types";
 import type { PendingOperation } from "./types";
 import { createClientSessionState, type ClientTurn } from "./clientSessionState";
@@ -16,7 +16,7 @@ export type ClientSessionStoreOptions = {
   storage: Storage;
   onError?(message: string, roleId: string, failure?: { code?: string; details?: Record<string, unknown> }): void;
   onAccepted?(operation: PendingOperation): void;
-  onMedia?(item: ClientMediaItem): void;
+  onMedia?(item: ClientResource): void;
 };
 
 /** Owns shared role/session/turn/error state for one authenticated client connection. */
@@ -104,7 +104,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       state.update({ ...snapshot, sessions, turns, errors, unreadCounts });
     }
   }
-  function setRoles(update: RoleRecord[] | ((roles: RoleRecord[]) => RoleRecord[])) {
+  function setRoles(update: ClientRole[] | ((roles: ClientRole[]) => ClientRole[])) {
     const snapshot = state.getSnapshot(), roles = typeof update === "function" ? update(snapshot.roles) : update;
     const ids = new Set(roles.map(role => role.id));
     for (const role of snapshot.roles) if (!ids.has(role.id)) owner.invalidate(role.id);
@@ -136,7 +136,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     try { return await identify() ? generation : null; }
     catch (error) { if (life === generation) report(error instanceof Error ? error.message : String(error), roleId, error); return null; }
   }
-  async function refreshRoles(): Promise<RoleRecord[] | null> {
+  async function refreshRoles(): Promise<ClientRole[] | null> {
     const life = await ensureScope(""), ticket = ++rolesGeneration;
     if (life === null) return null;
     try {

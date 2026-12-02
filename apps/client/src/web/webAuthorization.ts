@@ -1,9 +1,9 @@
-import type { ClientMedia } from "../platform/ClientHost";
+import { createClientResources } from "../resources/clientResources";
 
 /** Browser-only authentication lifetime and resource registry; contains no chat state. */
 export function createWebAuthorization() {
   let scope = "", generation = 0;
-  const media = new Map<string, ClientMedia>();
+  const media = createClientResources();
   return {
     media,
     get scope() { return scope; },
@@ -11,6 +11,6 @@ export function createWebAuthorization() {
     advance() { return ++generation; },
     identify(nextScope: string) { scope = nextScope; },
     clear() { scope = ""; media.clear(); },
-    registerMedia(descriptor: ClientMedia) { media.set(descriptor.url, descriptor); },
+    registerMedia: media.register,
   };
 }

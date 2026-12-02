@@ -4,7 +4,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildDesktopViewModel } from "./desktopSelectors";
 import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { ClientMediaItem } from "../../../../client/src/api/responses.generated";
 import type { RoleFormState } from "../shared/types";
+
+
+function imageResource(id: string): ClientMediaItem {
+  return { id, index: 0, kind: "image", name: "scene.png", mime_type: "image/png", size_bytes: 10,
+    availability: "available", source_id: null, url: "shiori-asset://resource/" + id, version: "1" };
+}
 
 function createRole(overrides: Partial<RoleRecord> = {}): RoleRecord {
   return {
@@ -99,13 +106,13 @@ describe("desktopSelectors", () => {
         id: "message-1",
         role: "assistant",
         content: "first",
-        media: ["D:\\images\\latest.png"],
+        media: [], ...{ media_items: [imageResource("latest")] },
       },
       {
         id: "message-2",
         role: "assistant",
         content: "second",
-        media: ["D:\\images\\latest.png"],
+        media: [], ...{ media_items: [imageResource("latest")] },
       },
     ];
 
@@ -125,7 +132,7 @@ describe("desktopSelectors", () => {
     assert.equal(viewModel.selectedChatImageIndex, 1);
     assert.equal(viewModel.selectedChatImagePosition, 2);
     assert.equal(viewModel.selectedChatImageEntry?.messageId, "message-2");
-    assert.equal(viewModel.resolvedChatImagePath, "D:\\images\\latest.png");
+    assert.equal(viewModel.resolvedChatImageRef, "latest");
   });
 
   it("keeps indexed images outside the loaded page while adding incremental media", () => {
@@ -134,7 +141,7 @@ describe("desktopSelectors", () => {
       id: "role:mira:9",
       role: "assistant",
       content: "最新图片",
-      media: ["D:\\images\\latest.png"],
+      media: [], ...{ media_items: [imageResource("latest")] },
     }];
 
     const viewModel = buildDesktopViewModel({
@@ -148,7 +155,7 @@ describe("desktopSelectors", () => {
         id: "role:mira:1",
         seq: 1,
         timestamp: "2026-07-04T12:00:00+08:00",
-        media: ["D:\\images\\older.png"],
+        media: [], ...{ media_items: [imageResource("older")] },
       }],
       selectedChatImageKey: "role:mira:1:0",
       health: "online",
@@ -158,7 +165,7 @@ describe("desktopSelectors", () => {
 
     assert.equal(viewModel.chatImageHistory.length, 2);
     assert.equal(viewModel.selectedChatImageEntry?.messageId, "role:mira:1");
-    assert.equal(viewModel.resolvedChatImagePath, "D:\\images\\older.png");
+    assert.equal(viewModel.resolvedChatImageRef, "older");
   });
 
   it("uses the complete media projection when the visible chat page is paginated", () => {
@@ -189,7 +196,7 @@ describe("desktopSelectors", () => {
       imageHistoryMessages: [{
         id: "role:mira:4",
         timestamp: "2026-07-04T12:00:00+08:00",
-        media: ["D:\\images\\old.png"],
+        media: [], ...{ media_items: [imageResource("old")] },
       }],
       selectedChatImageKey: "",
       health: "online",

@@ -4,6 +4,8 @@ from collections.abc import Callable
 from typing import Any
 
 from client_api.contracts.models import ClientRole
+from client_api.resources import ClientResources
+from desktop_bridge.operation_context import caller_scope
 from shiori_sdk.values import normalize_rel_path
 
 
@@ -14,9 +16,11 @@ class DesktopRolePresenter:
         self,
         role_store: Any,
         *,
+        resources: ClientResources | None = None,
         last_message_for_role: Callable[[str], dict[str, Any] | None] | None = None,
     ) -> None:
         self._role_store = role_store
+        self._resources = resources
         self._last_message_for_role = last_message_for_role
 
     def serialize(self, role: Any) -> dict[str, Any]:
@@ -64,6 +68,30 @@ class DesktopRolePresenter:
             for relative_path in illustrations
             if isinstance(relative_path, str) and relative_path
         ]
+        if self._resources is not None:
+
+            def descriptor(slot, key):
+                ref = self._resources.sign(
+                    {"kind": "role", "role_id": role.id, "slot": slot, "key": key}
+                )
+                return self._resources.describe(
+                    ref,
+                    caller_scope.get(),
+                    fallback_name=str(key).replace("\\", "/").rsplit("/", 1)[-1],
+                ).model_dump()
+
+            payload["avatar_resource"] = (
+                descriptor("avatar", role.avatar) if role.avatar else None
+            )
+            payload["chat_background_resource"] = (
+                descriptor("chat_background", role.chat_background)
+                if role.chat_background
+                else None
+            )
+            payload["illustration_resources"] = [
+                {"asset_key": key, "resource": descriptor("illustration", key)}
+                for key in role.illustrations
+            ]
         payload["plugin_state"] = self._role_store.extensions.project(role.id)
         if self._last_message_for_role is not None:
             # Chat list preview: the newest message of the role's single session.

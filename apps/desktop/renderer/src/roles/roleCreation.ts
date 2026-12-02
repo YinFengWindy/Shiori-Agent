@@ -1,5 +1,6 @@
+import { readClientRole } from "../client/readClientRole";
 import type { DesktopApi } from "../../../src/bridge/shared";
-import { BridgeError, type RoleRecord } from "@yinfengwindy/shiori-sdk";
+import { BridgeError } from "@yinfengwindy/shiori-sdk";
 import type { NewRoleFormState } from "../shared/types";
 
 /** Builds the shared manual/import request and validates required role fields. */
@@ -26,7 +27,5 @@ export function buildRoleCreationRequest(form: NewRoleFormState) {
 export async function createRoleFromDraft(form: NewRoleFormState, invoke: DesktopApi["invoke"]) {
   const response = await invoke(buildRoleCreationRequest(form));
   if (response.error) throw new BridgeError(response.error.message, response.error.code, response.error.details);
-  const role = response.payload.role as RoleRecord | undefined;
-  if (!role?.id) throw new Error("创建结果缺少角色信息");
-  return role;
+  return readClientRole(response.payload.role);
 }

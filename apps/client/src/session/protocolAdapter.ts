@@ -1,16 +1,23 @@
 import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { ClientApiError, isUncertainClientError, type ClientRequest } from "../api/clientApi";
-import type { ClientMediaItem, ClientMessage, ClientOperationResult, ClientResponseMap } from "../api/responses.generated";
+import type { ClientResource, ClientMessage, ClientOperationResult, ClientResponseMap } from "../api/responses.generated";
 import { getSessionPaginationState } from "../app/sessionMessagePagination";
 import type { ChatTransport, OperationReceipt, PendingOperation } from "./types";
 
 /** Keep typed resource descriptors beside the session without rewriting business fields. */
-export function registerMessageMedia(message: ClientMessage, register?: (item: ClientMediaItem) => void): void {
+export function registerMessageMedia(message: ClientMessage, register?: (item: ClientResource) => void): void {
   for (const item of message.media_items ?? []) register?.(item);
 }
 
 /** Register only descriptors in a successfully decoded response. */
-export function registerResponseMedia(payload: ClientResponseMap[keyof ClientResponseMap], register: (item: ClientMediaItem) => void): void {
+export function registerResponseMedia(payload: ClientResponseMap[keyof ClientResponseMap], register: (item: ClientResource) => void): void {
+  if ("roles" in payload) for (const role of payload.roles) {
+    if (role.avatar_resource) register(role.avatar_resource);
+    if (role.chat_background_resource) register(role.chat_background_resource);
+    for (const item of role.illustration_resources ?? []) register(item.resource);
+  }
+  if ("resources" in payload) payload.resources.forEach(register);
+  if ("attachments" in payload) payload.attachments.forEach(item => register(item.resource));
   if ("page" in payload) payload.page.messages.forEach(message => registerMessageMedia(message, register));
   if ("message" in payload && payload.message && typeof payload.message !== "string") registerMessageMedia(payload.message, register);
   if ("message_payload" in payload && payload.message_payload) registerMessageMedia(payload.message_payload, register);

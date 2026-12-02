@@ -1,3 +1,4 @@
+import { createWebFiles } from "./webFiles";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import type { ChatSendRequest } from "../shared/types";
@@ -34,6 +35,7 @@ export function useWebChat() {
     },
     onMedia: authorization.registerMedia,
   }), [api, authorization]);
+  const files = useMemo(() => createWebFiles(api.request, media), [api, media]);
   const snapshot = useClientSessionSnapshot(store);
   function clearAuthorization() {
     if (authorization.scope) {
@@ -117,7 +119,7 @@ export function useWebChat() {
     status, error: authError || snapshot.errors[roleId] || snapshot.errors[""] || "",
     setError: (message: string) => store.report(message, roleId),
     roles: snapshot.roles, roleId, session: snapshot.sessions[roleId] ?? null,
-    ...identity, draftScope: snapshot.scope, media, pairToken, pair, connect, openRole,
+    api, files, ...identity, draftScope: snapshot.scope, media, pairToken, pair, connect, openRole,
     back: () => { store.observeRole(""); setRoleId(""); }, send, cancel, retry, loadOlder, refreshSession,
     sending: Boolean(active), cancelling: active?.cancelling ?? false, unreadCounts: snapshot.unreadCounts,
   };

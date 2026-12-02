@@ -82,7 +82,7 @@ export function buildDesktopViewModel({
   const resolvedSelectedChatImageKey = resolveChatImageSelectionKey(chatImageHistory, selectedChatImageKey);
   const selectedChatImageIndex = findChatImageHistoryIndex(chatImageHistory, resolvedSelectedChatImageKey);
   const selectedChatImageEntry = findChatImageHistoryEntry(chatImageHistory, resolvedSelectedChatImageKey);
-  const resolvedChatImagePath = selectedChatImageEntry?.path ?? "";
+  const resolvedChatImageRef = selectedChatImageEntry?.resourceId ?? "";
   const latestChatGeneratedImageKey = chatImageHistory[chatImageHistory.length - 1]?.historyKey ?? "";
   const selectedChatImagePosition = selectedChatImageIndex >= 0 ? selectedChatImageIndex + 1 : 0;
   // Affection, relationship tags and loneliness belong to the affection plugin,
@@ -110,7 +110,7 @@ export function buildDesktopViewModel({
     isVisibleChatCancelling,
     headerTitle,
     chatImageHistory,
-    resolvedChatImagePath,
+    resolvedChatImageRef,
     selectedChatImageIndex,
     selectedChatImageEntry,
     latestChatGeneratedImageKey,

@@ -1,6 +1,7 @@
 """One strict request contract for owner clients over either transport."""
 
 from typing import Annotated, Any
+from .resources import FilePurpose
 
 from pydantic import (
     BaseModel,
@@ -12,7 +13,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-CLIENT_API_VERSION = 2
+CLIENT_API_VERSION = 3
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
 
 
@@ -96,7 +97,29 @@ class RetryRequest(RoleRequest):
     turn_id: Identifier
 
 
+class FilePolicyRequest(ClientPayload):
+    """Select one explicit owner-defined file purpose."""
+
+    purpose: FilePurpose
+
+
+class FilesRequest(ClientPayload):
+    """Address prepared inputs belonging to the authenticated caller."""
+
+    attachment_ids: Annotated[list[str], Field(min_length=1, max_length=32)]
+
+
+class ResourcesRequest(ClientPayload):
+    """Address signed resources without accepting filesystem paths."""
+
+    refs: Annotated[list[str], Field(min_length=1, max_length=100)]
+
+
 REQUEST_MODELS: dict[str, type[ClientPayload]] = {
+    "files.policy": FilePolicyRequest,
+    "files.describe": FilesRequest,
+    "files.discard": FilesRequest,
+    "resources.describe": ResourcesRequest,
     "roles.list": ClientPayload,
     "session.openByRole": RoleRequest,
     "session.sync": RoleRequest,

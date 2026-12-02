@@ -447,14 +447,14 @@ async def test_real_upload_requires_origin_and_owned_cookie_and_revocation_withd
             )
             assert response.status_code == 201
             uploaded = response.json()
-            assert uploaded["media"]["kind"] == "image"
+            assert uploaded["resource"]["kind"] == "image"
             assert (
-                await client.get(uploaded["media"]["url"], headers=headers)
+                await client.get(uploaded["resource"]["url"], headers=headers)
             ).content == image_bytes()
             other, _, _ = await pair(controller, client)
             assert (
                 await client.delete(
-                    f'/api/uploads/{uploaded["upload_id"]}',
+                    f'/api/uploads/{uploaded["attachment_id"]}',
                     headers={"Cookie": f"{COOKIE_NAME}={other}"},
                 )
             ).status_code == 400
@@ -462,7 +462,7 @@ async def test_real_upload_requires_origin_and_owned_cookie_and_revocation_withd
                 "remote.devices.revoke", {"device_id": paired.json()["device"]["id"]}
             )
             assert (
-                await client.get(uploaded["media"]["url"], headers=headers)
+                await client.get(uploaded["resource"]["url"], headers=headers)
             ).status_code == 401
     finally:
         await controller.aclose()

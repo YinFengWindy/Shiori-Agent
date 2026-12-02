@@ -1,6 +1,6 @@
 import {ClientHostProvider} from "../../../client/src/platform/ClientHost";
 import {desktopClientHost} from "./client/desktopClientHost";
-import { PluginChatImageActions } from "./plugins/PluginChatImageActions";
+import { DesktopPluginChatImageActions as PluginChatImageActions } from "./plugins/DesktopPluginChatImageActions";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -379,7 +379,7 @@ function App(): React.ReactElement {
     isVisibleChatCancelling,
     headerTitle,
     chatImageHistory,
-    resolvedChatImagePath,
+    resolvedChatImageRef,
     selectedChatImageIndex,
     selectedChatImageEntry,
     latestChatGeneratedImageKey,
@@ -415,7 +415,7 @@ function App(): React.ReactElement {
     chatImageLightboxOpen,
     setChatImageLightboxOpen,
     setAddingChatImageToAssetLibrary,
-    resolvedChatImagePath,
+    resolvedChatImageRef,
     selectedChatImageIndex,
     selectedChatImageEntry,
     chatImageHistory,
@@ -621,7 +621,7 @@ function App(): React.ReactElement {
         onRestartBridge={bridgeLifecycle.restartBridge}
         activeRole={activeRole}
         activeSession={activeSession}
-        chatLatestImagePath={resolvedChatImagePath}
+        chatLatestImagePath={resolvedChatImageRef}
         chatLatestImagePosition={selectedChatImagePosition}
         chatLatestImageSidebar={chatLatestImageSidebar}
         chatLatestImageSidebarCount={chatImageHistory.length}
@@ -709,7 +709,7 @@ function App(): React.ReactElement {
           setPendingDeleteRoleId("");
         }}
         onConfirmDeleteRole={() => void confirmDeleteRole(pendingDeleteRoleId, () => setPendingDeleteRoleId(""))}
-        canAddToAssetLibrary={Boolean(activeRoleId && resolvedChatImagePath)}
+        canAddToAssetLibrary={Boolean(activeRoleId && resolvedChatImageRef)}
         canGoToNextLightboxImage={selectedChatImageIndex >= 0 && selectedChatImageIndex < chatImageHistory.length - 1}
         canGoToPreviousLightboxImage={selectedChatImageIndex > 0}
         chatImageActions={selectedChatImageEntry ? <PluginChatImageActions

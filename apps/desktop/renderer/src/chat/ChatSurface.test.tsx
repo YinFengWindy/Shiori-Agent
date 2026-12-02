@@ -1,3 +1,5 @@
+import type { ClientMediaItem } from "../../../../client/src/api/responses.generated";
+import { desktopResources } from "../client/desktopClientHost";
 /// <reference types="node" />
 
 import assert from "node:assert/strict";
@@ -10,6 +12,14 @@ import { ChatSurface } from "./ChatSurface";
 import { affectionUiRegistry } from "../plugins/affectionUiRegistry";
 import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../plugins/pluginEnabledStateStore";
 import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+
+
+function mediaResource(name: string, index = 0, kind: "image" | "file" = "image"): ClientMediaItem {
+  const resource: ClientMediaItem = { id: `resource-${index}-${kind}`, index, name, kind, version: "1", mime_type: kind === "image" ? "image/png" : "text/markdown",
+    availability: "available", source_id: null, size_bytes: 10, url: `shiori-asset://resource/opaque-${index}-${kind}` };
+  desktopResources.register(resource);
+  return resource;
+}
 
 function createRole(overrides: Partial<RoleRecord> = {}): RoleRecord {
   return {
@@ -114,11 +124,16 @@ describe("ChatSurface", () => {
     const session = { ...createSession(), key: "role:surface-draft", messages: [{ id: "quoted-message", role: "assistant", content: "要引用的消息" }] };
     const otherRole = createRole({ id: "surface-other" });
     const desktop = {
-      invoke: async () => ({ payload: { roles: [role, otherRole] }, error: null }),
+      invoke: async ({ method }: { method: string }) => ({ id: "test", type: "response", method, error: null,
+        payload: method === "files.policy" ? { purpose: "chat", extensions: ["png"], mime_types: ["image/png"], max_file_bytes: 1024, max_count: 8, max_image_pixels: 40000000 } : { roles: [role, otherRole] } }),
       readSettings: async () => ({ formData: { models: { registrations: [] } } }),
       localAssetUrl: (path: string) => `shiori-asset://local/${path}`,
       onEvent: () => () => undefined,
-      pickChatAttachments: async () => ["/surface.png"],
+      clientFiles: {
+        select: async () => [{ id: "selected", name: "surface.png", size: 10, mime_type: "image/png", previewUrl: null }],
+        prepare: async () => ({ attachment_id: "prepared", purpose: "chat", expires_at: "later", resource: mediaResource("surface.png") }),
+        release: async () => {},
+      },
     };
     const element = () => chatSurfaceElement(role, role.id, { activeSession: session });
     const view = await mountTestComponent(element(), { windowGlobals: { miraDesktop: desktop } });
@@ -185,7 +200,7 @@ describe("ChatSurface", () => {
       {
         role: "assistant",
         content: "给你文件",
-        media: ["D:\\files\\yinfeng-chat-history.md"],
+        ...{ media_items: [mediaResource("yinfeng-chat-history.md", 0, "file")] },
       },
     ];
 
@@ -201,7 +216,7 @@ describe("ChatSurface", () => {
       {
         role: "assistant",
         content: "先看文字",
-        media: ["D:\\files\\reaction.png"],
+        ...{ media_items: [mediaResource("reaction.png", 0, "image")] },
       },
     ];
 
@@ -229,7 +244,7 @@ describe("ChatSurface", () => {
       {
         role: "assistant",
         content: "看这张图",
-        media: ["D:\\files\\portrait.png"],
+        ...{ media_items: [mediaResource("portrait.png", 0, "image")] },
       },
     ];
 
@@ -319,7 +334,7 @@ describe("ChatSurface", () => {
       {
         role: "assistant",
         content: "",
-        media: ["D:\\files\\scene.png", "D:\\files\\notes.md"],
+        ...{ media_items: [mediaResource("scene.png"), mediaResource("notes.md", 1, "file")] },
       },
     ];
 

@@ -241,6 +241,17 @@ export type DesktopApi = {
   applicationSessionId(): Promise<string>;
   invoke(request: Omit<BridgeRequest, "id">): Promise<BridgeResponse>;
   onEvent(listener: (event: BridgeEvent) => void): () => void;
+  /** Host file selections expose handles, never native source paths. */
+  clientFiles: {
+    select(purpose: import("./clientResources.generated.js").ClientFilePolicy["purpose"]): Promise<import("../assets/clientFileSelections.js").ClientFileSelection[]>;
+    import(files: File[], purpose: import("./clientResources.generated.js").ClientFilePolicy["purpose"]): Promise<import("../assets/clientFileSelections.js").ClientFileSelection[]>;
+    prepare(id: string, context: { purpose: import("./clientResources.generated.js").ClientFilePolicy["purpose"]; roleId: string | null }): Promise<import("./clientResources.generated.js").ClientPreparedAttachment>;
+    release(id: string): Promise<void>;
+    pluginImage(ref: string): Promise<string>;
+    addToRole(ref: string, roleId: string): Promise<BridgeResponse>;
+    save(ref: string): Promise<boolean>;
+    open(ref: string): Promise<void>;
+  };
   pickImages(options?: { multiple?: boolean }): Promise<string[]>;
   /** Selects one role-card file into a temporary, non-role staging directory. */
   pickRoleCard(): Promise<string | null>;

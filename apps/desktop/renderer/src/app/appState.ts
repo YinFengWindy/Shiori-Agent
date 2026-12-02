@@ -1,6 +1,7 @@
+import type { ClientRole } from "../../../../client/src/api/responses.generated";
 import { readPluginRoleSettings } from "../plugins/pluginRoleSettings";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
-import type { RoleRecord, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView, NewRoleFormState, RoleFormState } from "../shared/types";
 
 export const sidebarMinWidth = 220;
@@ -141,14 +142,15 @@ export function createEmptyNewRoleForm(): NewRoleFormState {
 export function createPendingRoleRecord(
   roleId: string,
   form: NewRoleFormState,
-): RoleRecord {
+): ClientRole {
   const timestamp = new Date().toISOString();
   return {
     id: roleId,
     name: form.name.trim() || "新角色",
     description: form.description,
     system_prompt: form.profile?.character?.behavior_rules ?? form.systemPrompt,
-    profile: form.profile,
+    profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "", ...form.profile?.character } },
+    background: "", memory_init_state: {}, plugin_state: {},
     runtime_config: {},
     avatar: null,
     avatar_abs: null,

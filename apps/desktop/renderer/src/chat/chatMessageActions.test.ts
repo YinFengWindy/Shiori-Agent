@@ -24,7 +24,7 @@ describe("chatMessageActions", () => {
   });
 
   it("uses media placeholders when quoted messages have no text", () => {
-    assert.equal(getChatMessageReplyContent({ role: "assistant", content: "", media: ["photo.png"] }), "[图片]");
+    assert.equal(getChatMessageReplyContent({ role: "assistant", content: "", ...{ media_items: [{ id: "photo", index: 0, version: "1", name: "photo.png", kind: "image", mime_type: "image/png", availability: "available", source_id: null, size_bytes: 10, url: "https://test/opaque" }] } }), "[图片]");
     assert.equal(getChatMessageReplyContent({ role: "assistant", content: "", media: ["report.pdf"] }), "[附件]");
     assert.equal(getChatMessageReplyContent({ role: "assistant", content: "", media: [] }), "");
   });

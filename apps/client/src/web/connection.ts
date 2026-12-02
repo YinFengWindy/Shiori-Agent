@@ -1,4 +1,3 @@
-import type { ClientMedia } from "../platform/ClientHost";
 import type { ClientEvent } from "../api/clientDecoder";
 import { isRecord } from "../shared/isRecord";
 import { ClientApiError, decodeClientEvent } from "../api/clientApi";
@@ -93,28 +92,4 @@ export async function publicJson(path: string, options?: RequestInit): Promise<R
   }
   if (!response.ok) throw new ClientApiError(response.status === 401 ? "设备未配对或授权已撤销" : response.status === 502 || response.status === 503 ? "电脑后端暂时不可达" : `请求失败（${response.status}）`, response.status === 401 ? "unauthorized" : "http", response.status === 401 ? "rejected" : "unknown");
   return response.json();
-}
-/** Release only unsubmitted upload references; forgetting a preview cannot send a message. */
-export async function discardUploads(refs: string[], media?: Map<string, ClientMedia>): Promise<void> {
-  await Promise.all(refs.map(async id => {
-    const response = await fetch(`/api/uploads/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
-    if (!response.ok && response.status !== 404 && response.status !== 401) throw new Error("移除附件失败");
-    media?.delete(id);
-  }));
-}
-/** Upload images before chat submission; cancel and partial failure release staging refs. */
-export async function uploadImages(roleId: string, files: File[], media: Map<string, ClientMedia>, signal?: AbortSignal): Promise<string[]> {
-  if (files.length > 8) throw new Error("每次最多选择 8 张图片");
-  const ids: string[] = [];
-  try {
-    for (const file of files) {
-      if (!file.type.startsWith("image/") || file.size > 16 * 1024 * 1024) throw new Error("请选择不超过 16 MB 的图片");
-      const result = await publicJson(`/api/uploads?role_id=${encodeURIComponent(roleId)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file, signal });
-      const item = result.media;
-      if (typeof result.upload_id !== "string" || !isRecord(item) || typeof item.url !== "string" || typeof item.mime_type !== "string" || typeof item.name !== "string" || typeof item.kind !== "string") throw new Error("上传响应无效");
-      const descriptor = { url: item.url, mime_type: item.mime_type, name: item.name, kind: item.kind };
-      media.set(result.upload_id, descriptor); media.set(item.url, descriptor); ids.push(result.upload_id);
-    }
-    return ids;
-  } catch (error) { await discardUploads(ids, media); throw error; }
 }

@@ -1,4 +1,15 @@
-import type { ChatImageHistoryEntry, SessionPayload } from "@yinfengwindy/shiori-sdk";
+import type { ClientMediaItem } from "../api/responses.generated";
+import { messageMediaItems } from "../resources/resourceDecoding";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
+
+/** Host gallery position. SDK plugin paths are resolved only by the native adapter. */
+export type ClientChatImageEntry = {
+  historyKey: string;
+  resourceId: string;
+  messageId: string;
+  mediaIndex: number;
+  timestamp: string | null;
+};
 
 export type ChatImageHistorySourceMessage = {
   id?: string;
@@ -6,17 +17,8 @@ export type ChatImageHistorySourceMessage = {
   role?: string;
   timestamp?: string | null;
   media?: unknown;
+  media_items?: ClientMediaItem[];
 };
-
-const supportedImageExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
-
-/** Returns whether a media path points to a chat image asset that can be previewed in the sidebar. */
-export function isChatImageAsset(path: string): boolean {
-  const cleanPath = path.split(/[?#]/)[0] ?? "";
-  const dotIndex = cleanPath.lastIndexOf(".");
-  const extension = dotIndex >= 0 ? cleanPath.slice(dotIndex).toLowerCase() : "";
-  return supportedImageExtensions.has(extension);
-}
 
 /** Builds a stable history identity for one media item inside a chat message. */
 export function buildChatImageHistoryKey(messageId: string, mediaIndex: number): string {
@@ -24,30 +26,25 @@ export function buildChatImageHistoryKey(messageId: string, mediaIndex: number):
 }
 
 /** Collects every image that appeared in the current chat session, preserving message order. */
-export function collectChatImageHistory(session: SessionPayload | null): ChatImageHistoryEntry[] {
+export function collectChatImageHistory(session: SessionPayload | null): ClientChatImageEntry[] {
   return collectChatImageHistoryFromMessages(session?.messages ?? []);
 }
 
 /** Builds chat-image entries from either the loaded chat window or a media-only bridge projection. */
 export function collectChatImageHistoryFromMessages(
   messages: ReadonlyArray<ChatImageHistorySourceMessage>,
-  isImage: (reference: string) => boolean = isChatImageAsset,
-): ChatImageHistoryEntry[] {
+): ClientChatImageEntry[] {
 
-  const history: ChatImageHistoryEntry[] = [];
+  const history: ClientChatImageEntry[] = [];
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
     const message = messages[messageIndex];
-    const media = Array.isArray(message?.media) ? message.media : [];
-    for (let mediaIndex = 0; mediaIndex < media.length; mediaIndex += 1) {
-      const rawPath = media[mediaIndex];
-      const path = typeof rawPath === "string" ? rawPath.trim() : "";
-      if (!path || !isImage(path)) {
-        continue;
-      }
+    for (const item of messageMediaItems(message)) {
+      if (item.kind !== "image") continue;
+      const resourceId = item.id, mediaIndex = item.index;
       const messageId = String(message.id ?? `${message.role}-${messageIndex}`);
       history.push({
         historyKey: buildChatImageHistoryKey(messageId, mediaIndex),
-        path,
+        resourceId,
         messageId,
         mediaIndex,
         timestamp: message.timestamp ?? null,
@@ -61,8 +58,8 @@ export function collectChatImageHistoryFromMessages(
 export function mergeChatImageHistory(
   indexedMessages: ReadonlyArray<ChatImageHistorySourceMessage>,
   loadedMessages: ReadonlyArray<ChatImageHistorySourceMessage>,
-): ChatImageHistoryEntry[] {
-  const historyByKey = new Map<string, ChatImageHistoryEntry>();
+): ClientChatImageEntry[] {
+  const historyByKey = new Map<string, ClientChatImageEntry>();
   for (const entry of collectChatImageHistoryFromMessages(indexedMessages)) {
     historyByKey.set(entry.historyKey, entry);
   }
@@ -76,7 +73,7 @@ export function mergeChatImageHistory(
 
 /** Keeps the current selection when possible and otherwise falls back to the newest chat image. */
 export function resolveChatImageSelectionKey(
-  history: ChatImageHistoryEntry[],
+  history: ClientChatImageEntry[],
   selectedHistoryKey: string,
 ): string {
   if (history.length === 0) {
@@ -90,7 +87,7 @@ export function resolveChatImageSelectionKey(
 
 /** Finds the selected image index and falls back to the newest history item when the path is missing. */
 export function findChatImageHistoryIndex(
-  history: ChatImageHistoryEntry[],
+  history: ClientChatImageEntry[],
   selectedHistoryKey: string,
 ): number {
   if (history.length === 0) {
@@ -109,9 +106,9 @@ export function findChatImageHistoryIndex(
 
 /** Returns the history entry for the selected chat image path so callers can navigate back to its source message. */
 export function findChatImageHistoryEntry(
-  history: ChatImageHistoryEntry[],
+  history: ClientChatImageEntry[],
   selectedHistoryKey: string,
-): ChatImageHistoryEntry | null {
+): ClientChatImageEntry | null {
   if (!selectedHistoryKey) {
     return null;
   }

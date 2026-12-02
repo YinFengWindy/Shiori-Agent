@@ -1,0 +1,101 @@
+import type { ClientFilePolicy, ClientPreparedAttachment, ClientLocalResource, FilePurpose } from "./clientResources.generated.js";
+import { matchesClientSchema } from "./clientResources.generated.js";
+import type { DesktopBridgeClient } from "./bridgeClient.js";
+import type { DesktopIpcHost, RegisterDesktopIpcOptions } from "./ipcRegistrations.js";
+import { ClientFileSelections } from "../assets/clientFileSelections.js";
+import { saveClientResource, readClientResource } from "../assets/clientResourceIO.js";
+
+function isPolicy(value: unknown): value is ClientFilePolicy { return matchesClientSchema("ClientFilePolicy", value); }
+function isPrepared(value: unknown): value is ClientPreparedAttachment { return matchesClientSchema("ClientPreparedAttachment", value); }
+function isResource(value: unknown): value is ClientLocalResource { return matchesClientSchema("ClientLocalResource", value); }
+function purpose(value: unknown): FilePurpose {
+  if (value === "chat" || value === "role_asset" || value === "role_card") return value;
+  throw new Error("文件用途无效");
+}
+
+/** Resolves only the backend's signed, currently owned native resource. */
+export async function resolveDesktopClientResource(bridge: Pick<DesktopBridgeClient, "invoke">, ref: string) {
+  const response = await bridge.invoke({ method: "resources.resolveLocal", payload: { ref } });
+  if (response.error) throw new Error(response.error.message);
+  if (!isResource(response.payload)) throw new Error("资源响应格式无效");
+  return response.payload;
+}
+
+/** Installs native selections without giving renderer code an arbitrary path import API. */
+export function registerClientFiles(host: DesktopIpcHost, options: Pick<RegisterDesktopIpcOptions, "bridge" | "localAssetImportsRoot" | "isSurfaceWindow" | "openLocalAttachment" | "localAssets">) {
+  const { bridge, isSurfaceWindow, localAssetImportsRoot } = options;
+  const selections = new ClientFileSelections(localAssetImportsRoot), watched = new Set<number>();
+  const resolve = (ref: string) => resolveDesktopClientResource(bridge, ref);
+  async function policy(kind: FilePurpose) {
+    const response = await bridge.invoke({ method: "files.policy", payload: { purpose: kind } });
+    if (response.error) throw new Error(response.error.message);
+    if (!isPolicy(response.payload)) throw new Error("文件规则格式无效");
+    return response.payload;
+  }
+  function owner(event: Parameters<Parameters<DesktopIpcHost["handle"]>[1]>[0]) {
+    const window = host.windowFromWebContents(event.sender);
+    if (!window || isSurfaceWindow(window)) throw new Error("请在主窗口选择文件");
+    if (!watched.has(event.sender.id)) {
+      watched.add(event.sender.id);
+      event.sender.once("destroyed", () => { selections.releaseOwner(event.sender.id); watched.delete(event.sender.id); });
+    }
+    return { window, id: event.sender.id };
+  }
+  host.handle("desktop:client-files-select", async (event, value: unknown) => {
+    const { id } = owner(event), kind = purpose(value), rules = await policy(kind);
+    const picked = await host.showOpenDialog({ properties: rules.max_count > 1 ? ["openFile", "multiSelections"] : ["openFile"],
+      filters: [{ name: "Files", extensions: rules.extensions }] });
+    return picked.canceled ? [] : selections.select(id, picked.filePaths, rules);
+  });
+  host.handle("desktop:client-files-import", async (event, request: { purpose?: unknown; paths?: unknown }) => {
+    const { id } = owner(event), kind = purpose(request?.purpose);
+    if (!Array.isArray(request.paths) || !request.paths.every((path): path is string => typeof path === "string")) throw new Error("文件选择无效");
+    return selections.select(id, request.paths, await policy(kind));
+  });
+  host.handle("desktop:client-files-release", (event, id: unknown) => {
+    const source = owner(event);
+    if (typeof id !== "string") throw new Error("文件选择无效");
+    selections.release(source.id, id);
+  });
+  host.handle("desktop:client-files-prepare", async (event, request: { id?: unknown; purpose?: unknown; roleId?: unknown }) => {
+    const source = owner(event), kind = purpose(request?.purpose);
+    if (typeof request.id !== "string" || request.roleId !== null && typeof request.roleId !== "string") throw new Error("文件准备参数无效");
+    return selections.prepare(source.id, request.id, await policy(kind), async (path, name) => {
+      const result = await bridge.invoke({ method: "files.importLocal", payload: { source: path, purpose: kind, role_id: request.roleId, name } });
+      if (result.error) throw new Error(result.error.message);
+      if (!isPrepared(result.payload)) throw new Error("文件准备响应格式无效");
+      return result.payload;
+    }, async (attachment) => {
+      const discarded = await bridge.invoke({ method: "files.discard", payload: { attachment_ids: [attachment.attachment_id] } });
+      if (discarded.error) throw new Error(discarded.error.message);
+    });
+  });
+  host.handle("desktop:client-resource-save", async (event, ref: unknown) => {
+    const { window } = owner(event);
+    if (typeof ref !== "string" || !ref) throw new Error("资源引用无效");
+    return saveClientResource(ref, resolve, dialog => host.showSaveDialog(window, dialog));
+  });
+  // The legacy image-action SDK receives a real path only at its native compatibility boundary.
+  host.handle("desktop:client-plugin-image", async (event, ref: unknown) => {
+    owner(event);
+    if (typeof ref !== "string" || !ref) throw new Error("图片引用无效");
+    const { resource } = await readClientResource(ref, resolve);
+    if (!resource.mime_type.startsWith("image/")) throw new Error("只支持图片资源");
+    return resource.path;
+  });
+  host.handle("desktop:client-resource-add-to-role", async (event, request: { ref?: unknown; roleId?: unknown }) => {
+    owner(event);
+    if (typeof request?.ref !== "string" || typeof request.roleId !== "string" || !request.roleId) throw new Error("素材引用无效");
+    const { resource } = await readClientResource(request.ref, resolve);
+    if (!resource.mime_type.startsWith("image/")) throw new Error("只支持图片素材");
+    return bridge.invoke({ method: "roles.update", payload: { role_id: request.roleId, illustration_sources: [resource.path] } });
+  });
+  host.handle("desktop:client-resource-open", async (event, ref: unknown) => {
+    owner(event);
+    if (typeof ref !== "string" || !ref) throw new Error("资源引用无效");
+    const resource = await resolve(ref), granted = options.localAssets.grantPath(resource.path);
+    if (!granted) throw new Error("资源不可用");
+    const opened = await options.openLocalAttachment(granted.url);
+    if (!opened.ok) throw new Error(opened.error ?? "无法打开文件");
+  });
+}
