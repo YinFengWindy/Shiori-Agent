@@ -28,7 +28,9 @@ export function OnboardingStage({ roleCreation, controller, paused }: {
 }) {
   const [busy, setBusy] = useState(false);
   const { progress, data, error } = controller;
-  const step = progress?.step;
+  // A refreshed role list may advance progress before prepared-file cleanup
+  // completes. Keep its real recovery form until the creation owner retires it.
+  const step = roleCreation.status === "created" ? "role" : progress?.step;
   const scene = selectOnboardingScene({ error, hasData: Boolean(data), step });
   const roles = data?.roles ?? [];
   const [selectedRoleId, setSelectedRoleId] = useState(() => window.localStorage.getItem("miraDesktop.activeRoleId") ?? "");

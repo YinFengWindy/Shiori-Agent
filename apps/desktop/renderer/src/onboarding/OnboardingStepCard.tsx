@@ -31,7 +31,10 @@ export function OnboardingStepCard({ roleCreation, scene, controller, role, role
   return (
     <fieldset disabled={frozen} className="contents">
       {scene === "model" ? <OnboardingModelStep onSaved={controller.refresh} onBusyChange={onBusyChange} onReact={onReact} /> : null}
-      {scene === "role" ? <OnboardingRoleStep creation={roleCreation} onSaved={controller.refresh} onBusyChange={onBusyChange} onReact={onReact} /> : null}
+      {scene === "role" ? <OnboardingRoleStep creation={roleCreation} onSaved={async roleId => {
+        const refreshed = await controller.refresh();
+        return Boolean(refreshed?.roles.some(item => item.id === roleId));
+      }} onBusyChange={onBusyChange} onReact={onReact} /> : null}
       {scene === "workspace" && role ? (
         <OnboardingWorkspaceStep roles={roles} role={role} entering={controller.entering} onSelect={onSelectRole} onEnter={controller.enterWorkspace} />
       ) : null}

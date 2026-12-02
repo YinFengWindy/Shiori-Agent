@@ -315,6 +315,12 @@ def test_failed_asset_update_retains_old_files_and_removes_new_copy(
         avatar_source=source,
         illustration_sources=[source],
     )
+    default_category = role.asset_categories[0].to_dict()
+    role = store.update_role(
+        role.id,
+        asset_categories=[default_category, {"id": "extra", "name": "Extra"}],
+        asset_category_bindings_patch={role.illustrations[0]: "extra"},
+    )
     original = set((store.assets_dir / role.id).iterdir())
 
     def fail(*args, **kwargs):
@@ -323,10 +329,15 @@ def test_failed_asset_update_retains_old_files_and_removes_new_copy(
     monkeypatch.setattr(store._repository, "save_roles", fail)
     with pytest.raises(PermissionError, match="manifest unavailable"):
         store.update_role(
-            role.id, avatar_source=source, removed_illustrations=role.illustrations
+            role.id,
+            avatar_source=source,
+            asset_categories=[default_category],
+            removed_illustrations=role.illustrations,
         )
     assert set((store.assets_dir / role.id).iterdir()) == original
     assert all(path.read_bytes() == b"image" for path in original)
+    unchanged = store.get_role(role.id)
+    assert unchanged is not None and unchanged.to_dict() == role.to_dict()
 
 
 def test_role_patches_keep_disjoint_fields_provenance_and_plugin_runtime(tmp_path):

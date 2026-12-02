@@ -11,6 +11,7 @@ export type RolePluginAdapter = {
         baseline: ClientRole;
         submitted: RoleFormState;
         committed: ClientRole;
-        accept(role: ClientRole, committedPluginId: string): void;
+        /** Acknowledge only this RPC's canonical plugin state, never its captured host role. */
+        accept(pluginId: string, snapshot: ClientRole["plugin_state"][string]): void;
     }): Promise<void>;
 };

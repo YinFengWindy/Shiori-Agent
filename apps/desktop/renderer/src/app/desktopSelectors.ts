@@ -18,7 +18,6 @@ type BuildDesktopViewModelArgs = {
   activeRoleId: string;
   mainView: AppMainView;
   roleForm: RoleFormState;
-  activeIllustration: string;
   activeSession: SessionPayload | null;
   imageHistoryMessages?: Parameters<typeof collectChatImageHistoryFromMessages>[0];
   selectedChatImageKey: string;
@@ -33,7 +32,6 @@ export function buildDesktopViewModel({
   activeRoleId,
   mainView,
   roleForm,
-  activeIllustration,
   activeSession,
   imageHistoryMessages,
   selectedChatImageKey,
@@ -47,9 +45,6 @@ export function buildDesktopViewModel({
   const bridgeReady = health === "online";
 
   const previewAvatar = roleForm.avatarSource || detailRole?.avatar_resource?.id || null;
-  const previewIllustrations = roleForm.illustrationSources.length
-    ? roleForm.illustrationSources
-    : (detailRole?.illustration_resources ?? []).filter(item => !roleForm.removedIllustrations.includes(item.asset_key)).map(item => item.resource.id);
   const currentMood = resolveCurrentMood({
     activeSession,
     detailRole,
@@ -64,8 +59,8 @@ export function buildDesktopViewModel({
   });
   const moodIllustrationUrl = moodIllustration ? desktopClientHost.assetUrl(moodIllustration) : "";
   const moodUpdatedAt = resolveCurrentMoodUpdatedAt(activeSession, detailRole?.id);
-  const roleChatBackground = detailRole?.chat_background_resource?.id ?? "";
-  const visibleIllustration = activeIllustration || roleChatBackground;
+  // The role resource is the sole persisted background owner on every client.
+  const visibleIllustration = activeRole?.chat_background_resource?.id ?? "";
   const visibleIllustrationUrl = visibleIllustration ? desktopClientHost.assetUrl(visibleIllustration) : "";
   const chatBackgroundUrl = visibleIllustrationUrl;
   const activeSessionKey = activeSession?.key ?? "";
@@ -92,12 +87,10 @@ export function buildDesktopViewModel({
     detailRole,
     bridgeReady,
     previewAvatar,
-    previewIllustrations,
     currentMood,
     moodIllustration,
     moodIllustrationUrl,
     moodUpdatedAt,
-    roleChatBackground,
     visibleIllustrationUrl,
     chatBackgroundUrl,
     activeSessionKey,

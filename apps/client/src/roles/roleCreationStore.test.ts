@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoleCreationStore } from "./roleCreationStore";
-import { roleHarness, testRole, testHost, testResource, testCardPreview } from "./roleTestHarness";
+import { deferred, roleHarness, testRole, testHost, testResource, testCardPreview } from "./roleTestHarness";
 test("an unknown create retains its identity and reconciles instead of creating again", async () => {
     const { services, next, pending } = roleHarness(), owner = createRoleCreationStore(services, testHost());
     owner.updateForm(form => ({ ...form, name: "Joye", systemPrompt: "rules", profile: { character: { behavior_rules: "rules" } } }));
@@ -18,6 +18,93 @@ test("an unknown create retains its identity and reconciles instead of creating 
     assert.equal(owner.getSnapshot().status, "created");
     assert.equal(pending.some(item => item.method === "roles.create"), false);
     assert.equal((await owner.submit())?.id, target);
+});
+
+function avatarHost(discardAttachments: (ids: string[]) => Promise<void>) {
+    let serial = 0;
+    return testHost({
+        selectFiles: async () => [{ id: "selection", name: "avatar.png", size: 1, mime_type: "image/png", previewUrl: null }],
+        prepareFile: async (_selection, context) => ({ attachment_id: `avatar-${++serial}`, resource: testResource(), purpose: context.purpose, expires_at: "later" }),
+        discardAttachments,
+    });
+}
+
+test("completed creation retains its target on cleanup failure and retires only a matching successful handoff", async () => {
+    const { services, next } = roleHarness();
+    let fails = true;
+    const owner = createRoleCreationStore(services, avatarHost(async () => { if (fails) throw new Error("cleanup offline"); }));
+    await owner.pickAvatar();
+    owner.updateForm(form => ({ ...form, name: "Joye", profile: { character: { behavior_rules: "rules" } } }));
+    const target = owner.getSnapshot().targetId, work = owner.submit(), call = await next("roles.create");
+    call.ok({ role: testRole(target) });
+    assert.equal((await work)?.id, target);
+    assert.equal(await owner.completeHandoff("other-target"), false);
+    assert.equal(await owner.completeHandoff(target), false);
+    assert.equal(owner.getSnapshot().status, "created");
+    assert.equal(owner.getSnapshot().createdRole?.id, target);
+    assert.match(owner.getSnapshot().error, /cleanup offline/);
+    fails = false;
+    assert.equal(await owner.completeHandoff(target), true);
+    assert.equal(owner.getSnapshot().status, "editing");
+    assert.notEqual(owner.getSnapshot().targetId, target);
+    owner.updateForm(form => ({ ...form, name: "next draft" }));
+    assert.equal(await owner.completeHandoff(target), false);
+    assert.equal(owner.getSnapshot().form.name, "next draft");
+});
+
+test("a reset awaiting import cancellation or file discard cannot clear a new scope's draft or attachments", async () => {
+    const { services, next } = roleHarness(), discarded: string[][] = [];
+    const paused = deferred<void>(), entered = deferred<void>();
+    let pause = false;
+    const owner = createRoleCreationStore(services, avatarHost(async ids => {
+        discarded.push(ids);
+        if (pause) { entered.resolve(); await paused.promise; }
+    }));
+    const preparing = owner.previewRoleCard(), preview = await next("roles.cardImport.preview");
+    preview.ok(testCardPreview());
+    await preparing;
+    const resetting = owner.reset(), cancellation = await next("roles.cardImport.cancel");
+    services.resources.clear();
+    owner.revoke();
+    await owner.pickAvatar();
+    owner.updateForm(form => ({ ...form, name: "new scope" }));
+    cancellation.ok({ cancelled: true });
+    assert.equal(await resetting, false);
+    assert.equal(owner.getSnapshot().form.name, "new scope");
+    assert.equal(owner.getSnapshot().form.avatarSource, "avatar-2");
+    assert.deepEqual(discarded, []);
+    pause = true;
+    const secondReset = owner.reset();
+    await entered.promise;
+    services.resources.clear();
+    owner.revoke();
+    await owner.pickAvatar();
+    owner.updateForm(form => ({ ...form, name: "third scope" }));
+    paused.resolve();
+    assert.equal(await secondReset, false);
+    assert.equal(owner.getSnapshot().form.name, "third scope");
+    assert.equal(owner.getSnapshot().form.avatarSource, "avatar-3");
+    assert.deepEqual(discarded, [["avatar-2"]]);
+    assert.equal(owner.getSnapshot().error, "");
+});
+
+test("a created role's late cleanup failure cannot report or return into a new draft", async () => {
+    const { services, next } = roleHarness(), cleanup = deferred<void>(), entered = deferred<void>();
+    const owner = createRoleCreationStore(services, avatarHost(async () => { entered.resolve(); await cleanup.promise; }));
+    await owner.pickAvatar();
+    owner.updateForm(form => ({ ...form, name: "first", profile: { character: { behavior_rules: "rules" } } }));
+    const target = owner.getSnapshot().targetId, work = owner.submit(), call = await next("roles.create");
+    call.ok({ role: testRole(target) });
+    await entered.promise;
+    services.resources.clear();
+    owner.revoke();
+    owner.updateForm(form => ({ ...form, name: "new draft" }));
+    cleanup.reject(new Error("old scope cleanup failed"));
+    assert.equal(await work, null);
+    assert.equal(owner.getSnapshot().form.name, "new draft");
+    assert.equal(owner.getSnapshot().status, "editing");
+    assert.equal(owner.getSnapshot().error, "");
+    assert.equal(owner.getSnapshot().createdRole, null);
 });
 test("avatar cancellation or preparation failure preserves the current draft and explicit removal clears it", async () => {
     const { services } = roleHarness();

@@ -4,6 +4,7 @@ import type { ClientApplicationServices } from "../application/ClientApplication
 import type { ClientHost } from "../platform/ClientHost";
 import type { ClientRequestMap } from "../api/requests.generated";
 import type { RoleEditorController } from "./useRoleEditor";
+import { roleValueEqual } from "./roleDraftPatch";
 /** Asset mutations share the editor baseline, preserving unsaved profile fields. */
 export function useRoleAssets({ services, host, editor }: {
     services: ClientApplicationServices;
@@ -49,6 +50,23 @@ export function useRoleAssets({ services, host, editor }: {
     }
     function update(patch: Omit<ClientRequestMap["roles.assets.update"], "role_id">) {
         return run(async (roleId) => (await services.request("roles.assets.update", { role_id: roleId, ...patch })).role);
+    }
+    function organize(categories: ClientRequestMap["roles.assets.update"]["asset_categories"], bindings: Record<string, string>, removed: string[] = []) {
+        const previous = latest.current.role;
+        const before = previous?.asset_category_bindings ?? {};
+        const changedBindings: Record<string, string | null> = {};
+        for (const assetKey of new Set([...Object.keys(before), ...Object.keys(bindings)])) {
+            if (before[assetKey] !== bindings[assetKey]) {
+                changedBindings[assetKey] = bindings[assetKey] ?? null;
+            }
+        }
+        // The view submits its rendered organization; only its edits belong in
+        // the backend's key patch, so another client's moves remain untouched.
+        return update({
+            ...(!roleValueEqual(categories, previous?.asset_categories) ? { asset_categories: categories } : {}),
+            ...(Object.keys(changedBindings).length ? { asset_category_bindings: changedBindings } : {}),
+            ...(removed.length ? { removed_asset_keys: removed } : {}),
+        });
     }
     async function pick(categoryId: string) {
         return run(async (roleId, current) => {
@@ -102,8 +120,7 @@ export function useRoleAssets({ services, host, editor }: {
             return saved ?? original;
         });
     }
-    return { saving, error, pick, update, remove: (assetKey: string) => update({ removed_asset_keys: [assetKey] }),
-        organize: (categories: ClientRequestMap["roles.assets.update"]["asset_categories"], bindings: Record<string, string>, removed: string[] = []) => update({ asset_categories: categories, asset_category_bindings: bindings, removed_asset_keys: removed }),
+    return { saving, error, pick, update, organize, remove: (assetKey: string) => update({ removed_asset_keys: [assetKey] }),
         select: (selection: {
             avatarAsset?: string;
             chatBackground?: string;

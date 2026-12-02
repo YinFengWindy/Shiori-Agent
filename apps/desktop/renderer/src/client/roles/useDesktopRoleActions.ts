@@ -16,6 +16,7 @@ export function useDesktopRoleActions({ services, editor, creation, lifetime, op
   afterDelete(roleId: string): void;
 }) {
   const currentLifetime = useLatestRef(lifetime);
+  const latestCreation = useLatestRef(creation);
   const [deletion, setDeletion] = useState({ lifetime: "", roleId: "" });
   const [pendingDeletes] = useState(() => new Set<string>());
   const deletingRoleId = deletion.lifetime === lifetime ? deletion.roleId : "";
@@ -27,8 +28,14 @@ export function useDesktopRoleActions({ services, editor, creation, lifetime, op
     try { await openCreated(role); }
     catch (error) { if (ownsResult()) feedback.error(`角色已创建，打开失败：${errorMessage(error)}`); return; }
     if (!ownsResult()) return;
-    try { await creation.reset(); }
-    catch (error) { if (ownsResult()) feedback.error(`角色已创建，临时资源清理失败：${errorMessage(error)}`); }
+    if (!await creation.completeHandoff(role.id) && ownsResult()
+      && latestCreation.current.targetId === role.id) {
+      feedback.error("角色已创建，临时资源清理未完成", {
+        action: { label: "重试", onSelect: () => {
+          if (ownsResult() && latestCreation.current.targetId === role.id) void createRole(true);
+        } },
+      });
+    }
   }
   async function deleteRole(roleId: string) {
     if (!roleId || pendingDeletes.has(lifetime)) return;

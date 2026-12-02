@@ -60,7 +60,6 @@ export function createDesktopRolePluginAdapter(services: ClientApplicationServic
       return role;
     },
     async afterSave({ baseline, submitted, committed, accept }) {
-      let persisted = committed;
       const followupErrors: string[] = [];
       const notify = async (pluginId?: string) => {
         try { await notifyPluginRoleSaved(submitted.pluginSettings, baseline.runtime_config, baseline.plugin_state, pluginId); }
@@ -69,8 +68,7 @@ export function createDesktopRolePluginAdapter(services: ClientApplicationServic
       await notify();
       try {
         await savePluginRoleSettings(committed.id, submitted.pluginSettings, baseline.plugin_state ?? {}, async (pluginId, snapshot) => {
-          persisted = { ...persisted, plugin_state: { ...persisted.plugin_state, [pluginId]: snapshot } };
-          accept(persisted, pluginId);
+          accept(pluginId, snapshot);
           await notify(pluginId);
         }, error => followupErrors.push(errorMessage(error)));
       } catch (error) {

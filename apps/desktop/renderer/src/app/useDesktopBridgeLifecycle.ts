@@ -1,7 +1,7 @@
 import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { refreshPluginEnabledState } from "../plugins/pluginEnabledStateStore";
-import { useLatestRef, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
+import { useLatestRef, errorMessage } from "@yinfengwindy/shiori-sdk";
 import { type NavigationEntry } from "./appState";
 import { shouldProcessDesktopBridgeEventSynchronously } from "./desktopBridgeEventPriority";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
@@ -11,9 +11,7 @@ type UseDesktopBridgeLifecycleArgs = {
   resetSharedChat: () => void;
   connectSharedChat: (connection: { connectionId: string; epoch: string }) => void;
   activeRoleId: string;
-  activeIllustration: string;
   setActiveRoleId: React.Dispatch<React.SetStateAction<string>>;
-  setActiveIllustration: React.Dispatch<React.SetStateAction<string>>;
   setHealth: React.Dispatch<React.SetStateAction<string>>;
   /** The latest bridge failure reason, shown by the offline banner; cleared once the bridge is healthy. */
   setBridgeError: React.Dispatch<React.SetStateAction<string>>;
@@ -22,9 +20,6 @@ type UseDesktopBridgeLifecycleArgs = {
   setWindowMaximized: React.Dispatch<React.SetStateAction<boolean>>;
   setWindowVisible: React.Dispatch<React.SetStateAction<boolean>>;
   activeRoleIdRef: React.MutableRefObject<string>;
-  activeSession: SessionPayload | null;
-  roles: RoleRecord[];
-  chooseIllustration: (role: RoleRecord | null, session: SessionPayload | null, fallbackIllustration: string) => string;
   loadRolesFromBridge: () => Promise<RoleRecord[] | null>;
   openRole: (roleId: string, roleOverride?: RoleRecord | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
   buildNavigationEntry: (view: { kind: "chat" }, roleId?: string) => NavigationEntry;
@@ -37,9 +32,7 @@ export function useDesktopBridgeLifecycle({
   resetSharedChat,
   connectSharedChat,
   activeRoleId,
-  activeIllustration,
   setActiveRoleId,
-  setActiveIllustration,
   setHealth,
   setBridgeError,
   feedback,
@@ -47,9 +40,6 @@ export function useDesktopBridgeLifecycle({
   setWindowMaximized,
   setWindowVisible,
   activeRoleIdRef,
-  activeSession,
-  roles,
-  chooseIllustration,
   loadRolesFromBridge,
   openRole,
   buildNavigationEntry,
@@ -59,17 +49,10 @@ export function useDesktopBridgeLifecycle({
   const callbacksRef = useLatestRef({
     receiveChatEvent, resetSharedChat, connectSharedChat,
     buildNavigationEntry,
-    chooseIllustration,
     loadRolesFromBridge,
     openRole,
     pushNavigationEntry,
   });
-
-  useEffect(() => {
-    const role = roles.find(item => item.id === activeRoleId) ?? null;
-    if (!role || !activeSession) return;
-    setActiveIllustration(current => callbacksRef.current.chooseIllustration(role, activeSession, current));
-  }, [activeRoleId, activeSession, callbacksRef, roles, setActiveIllustration]);
 
   const reportPluginStateError = useCallback((error: unknown) => {
     feedback.error(`插件状态刷新失败：${errorMessage(error, { includeDetail: true })}`);
@@ -108,14 +91,13 @@ export function useDesktopBridgeLifecycle({
         await callbacksRef.current.openRole(nextRoles[0].id, nextRoles[0], { recordHistory: false });
       } else {
         setActiveRoleId("");
-        setActiveIllustration("");
       }
     } else if (nextRoles[0]) {
       await callbacksRef.current.openRole(nextRoles[0].id, nextRoles[0], { recordHistory: false });
     }
     setReady(true);
     return true;
-  }, [activeRoleIdRef, callbacksRef, reportPluginStateError, setActiveIllustration, setActiveRoleId, setBridgeError, setHealth]);
+  }, [activeRoleIdRef, callbacksRef, reportPluginStateError, setActiveRoleId, setBridgeError, setHealth]);
 
   const restartBridge = useCallback(async (): Promise<void> => {
     setHealth("connecting");
@@ -131,14 +113,10 @@ export function useDesktopBridgeLifecycle({
 
   useEffect(() => {
     const savedRoleId = window.localStorage.getItem("miraDesktop.activeRoleId") ?? "";
-    const savedIllustration = window.localStorage.getItem("miraDesktop.activeIllustration") ?? "";
     if (savedRoleId) {
       setActiveRoleId(savedRoleId);
     }
-    if (savedIllustration) {
-      setActiveIllustration(savedIllustration);
-    }
-  }, [setActiveRoleId, setActiveIllustration]);
+  }, [setActiveRoleId]);
 
   useEffect(() => {
     if (activeRoleId) {
@@ -147,14 +125,6 @@ export function useDesktopBridgeLifecycle({
       window.localStorage.removeItem("miraDesktop.activeRoleId");
     }
   }, [activeRoleId]);
-
-  useEffect(() => {
-    if (activeIllustration) {
-      window.localStorage.setItem("miraDesktop.activeIllustration", activeIllustration);
-    } else {
-      window.localStorage.removeItem("miraDesktop.activeIllustration");
-    }
-  }, [activeIllustration]);
 
   useEffect(() => {
     const offEvents = window.miraDesktop.onEvent((event) => {
@@ -224,7 +194,6 @@ export function useDesktopBridgeLifecycle({
     healthRef,
     refreshBridge,
     reportPluginStateError,
-    setActiveIllustration,
     setBridgeError,
     setHealth,
     setWindowMaximized,

@@ -6,7 +6,6 @@ import {
   navigationEntriesEqual,
   type NavigationEntry,
 } from "./appState";
-import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView } from "../shared/types";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
 import type { SettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
@@ -35,7 +34,7 @@ type UseNavigationHistoryArgs = {
   revealSidebar: () => void;
   setMainView: React.Dispatch<React.SetStateAction<AppMainView>>;
   openRoleEditor: (roleId: string) => void;
-  applyRoleSnapshot: (role: RoleRecord, sessionOverride?: SessionPayload | null) => void;
+  applyRoleSnapshot: (role: RoleRecord) => void;
 };
 
 /** Manages desktop view history and route-style transitions between major surfaces. */

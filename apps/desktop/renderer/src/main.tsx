@@ -117,7 +117,6 @@ function App(): React.ReactElement {
     collapseThreshold: sidebarCollapseThreshold,
     animationDurationMs: sidebarAnimationDurationMs,
   });
-  const [activeIllustration, setActiveIllustration] = useState("");
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("models");
   // The last active subtab per settings section id (issue #230 AC 4), lifted
   // here alongside `settingsSection` so it survives a section swap that
@@ -214,10 +213,9 @@ function App(): React.ReactElement {
     });
   }, [activeRoleIdRef, pendingMessageNavigationRef, setHighlightedMessageKey, setPendingMessageNavigation]);
 
-  const { chooseIllustration, applyRoleSnapshot } = useRolePresentation({
+  const { applyRoleSnapshot } = useRolePresentation({
     activeRoleIdRef,
     setActiveRoleId,
-    setActiveIllustration,
   });
 
   const {
@@ -270,7 +268,6 @@ function App(): React.ReactElement {
     store: clientSession,
     setActiveRoleId,
     feedback,
-    setActiveIllustration,
     applyRoleSnapshot,
     buildNavigationEntry,
     pushNavigationEntry,
@@ -320,9 +317,7 @@ function App(): React.ReactElement {
     resetSharedChat,
     connectSharedChat,
     activeRoleId,
-    activeIllustration,
     setActiveRoleId,
-    setActiveIllustration,
     setHealth,
     setBridgeError,
     feedback,
@@ -330,9 +325,6 @@ function App(): React.ReactElement {
     setWindowMaximized,
     setWindowVisible,
     activeRoleIdRef,
-    activeSession,
-    roles,
-    chooseIllustration,
     loadRolesFromBridge,
     openRole,
     buildNavigationEntry,
@@ -353,7 +345,6 @@ function App(): React.ReactElement {
     detailRole,
     bridgeReady,
     previewAvatar,
-    previewIllustrations,
     currentMood,
     moodIllustrationUrl,
     moodUpdatedAt,
@@ -372,7 +363,6 @@ function App(): React.ReactElement {
     activeRoleId,
     mainView,
     roleForm,
-    activeIllustration,
     activeSession,
     imageHistoryMessages,
     selectedChatImageKey,
@@ -418,7 +408,7 @@ function App(): React.ReactElement {
     },
     afterDelete: roleId => {
       const current = mainViewRef.current, selected = activeRoleIdRef.current === roleId;
-      if (selected) { setActiveRoleId(""); activeRoleIdRef.current = ""; setActiveIllustration(""); }
+      if (selected) { setActiveRoleId(""); activeRoleIdRef.current = ""; }
       if (current.kind === "roles-list" || (current.kind === "chat" && selected)
         || ((current.kind === "role-detail" || current.kind === "role-assets") && current.roleId === roleId)) {
         openRoleWorkspace({ kind: "roles-list" }, { recordHistory: false });
@@ -479,10 +469,6 @@ function App(): React.ReactElement {
     pendingMessageNavigation,
     setHighlightedMessageKey,
     highlightedMessageKey,
-    previewIllustrations,
-    activeIllustration,
-    persistedChatBackground: detailRole?.chat_background_resource?.id ?? "",
-    setActiveIllustration,
   });
 
   // Navigating from the compact overlay drawer closes it, whatever the entry point was.

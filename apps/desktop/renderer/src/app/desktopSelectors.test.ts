@@ -9,6 +9,12 @@ import { buildDesktopViewModel } from "./desktopSelectors";
 import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { ClientMediaItem } from "../../../../client/src/api/responses.generated";
 import type { RoleFormState } from "../shared/types";
+import { act, createElement, useState } from "react";
+import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { roleHarness, testHost } from "../../../../client/src/roles/roleTestHarness";
+import { useRoleEditor } from "../../../../client/src/roles/useRoleEditor";
+import { useRoleAssets } from "../../../../client/src/roles/useRoleAssets";
+import { useClientSessionSnapshot } from "../../../../client/src/session/useClientSessionSnapshot";
 
 
 function imageResource(id: string): ClientMediaItem {
@@ -51,13 +57,64 @@ function createSession(): SessionPayload {
 }
 
 describe("desktopSelectors", () => {
+  it("follows saved and remote backgrounds through clearing and reopening despite retained legacy session and storage values", async () => {
+    const h = roleHarness();
+    h.services.resources = desktopResources;
+    await h.services.sessions.identify();
+    const old = createRole({ illustrations: ["old.png", "new.png"], chat_background: "old.png", chat_background_resource: roleImageFixture("old-background") });
+    desktopResources.register(old.chat_background_resource!);
+    h.services.sessions.setRoles([old]);
+    const session = createSession();
+    session.metadata.active_illustration = "old.png";
+    const host = testHost();
+    let editor!: ReturnType<typeof useRoleEditor>, assets!: ReturnType<typeof useRoleAssets>;
+    let select!: (roleId: string) => void, background = "";
+    function Harness() {
+      editor = useRoleEditor({ services: h.services, lifetime: "test" });
+      assets = useRoleAssets({ services: h.services, host, editor });
+      const snapshot = useClientSessionSnapshot(h.services.sessions);
+      const [activeRoleId, setActiveRoleId] = useState("mira");
+      select = setActiveRoleId;
+      background = buildDesktopViewModel({ roles: snapshot.roles, activeRoleId, mainView: { kind: "chat" }, roleForm: editor.draft,
+        activeSession: session, selectedChatImageKey: "", health: "online", sendingSessions: {}, cancellingSessions: {} }).chatBackgroundUrl;
+      return null;
+    }
+    const view = await mountTestComponent(createElement(Harness));
+    try {
+      window.localStorage.setItem("miraDesktop.activeIllustration", "old.png");
+      await act(() => editor.open("mira"));
+      assert.equal(background, "shiori-asset://resource/old-background");
+      let saving!: Promise<boolean>;
+      await act(() => { saving = assets.select({ chatBackground: "new.png" }); });
+      const update = await h.next("roles.assets.update");
+      assert.equal(update.payload.chat_background_asset_key, "new.png");
+      const changed = { ...old, chat_background: "new.png", chat_background_resource: roleImageFixture("new-background") };
+      await act(async () => { update.ok({ role: changed }); assert.equal(await saving, true); });
+      assert.equal(background, "shiori-asset://resource/new-background");
+      await act(() => { saving = assets.select({ chatBackground: "" }); });
+      const clear = await h.next("roles.assets.update");
+      assert.equal(clear.payload.chat_background_asset_key, null);
+      await act(async () => { clear.ok({ role: { ...changed, chat_background: null, chat_background_resource: null } }); await saving; });
+      assert.equal(background, "");
+      await act(() => select(""));
+      await act(() => select("mira"));
+      assert.equal(background, "");
+      await act(() => h.services.sessions.setRoles([changed]));
+      assert.equal(background, "shiori-asset://resource/new-background");
+      await act(() => h.services.sessions.setRoles([{ ...changed, chat_background: null, chat_background_resource: null }]));
+      await view.render(null);
+      await view.render(createElement(Harness));
+      assert.equal(background, "");
+      assert.equal(window.localStorage.getItem("miraDesktop.activeIllustration"), "old.png");
+    } finally { await view.cleanup(); }
+  });
+
   it("derives the visible header title from the visible sending chat session", () => {
     const viewModel = buildDesktopViewModel({
       roles: [createRole()],
       activeRoleId: "mira",
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
-      activeIllustration: "",
       activeSession: createSession(),
       selectedChatImageKey: "",
       health: "online",
@@ -93,7 +150,6 @@ describe("desktopSelectors", () => {
       activeRoleId: "mira",
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
-      activeIllustration: "",
       activeSession: session,
       selectedChatImageKey: "message-2:0",
       health: "online",
@@ -121,7 +177,6 @@ describe("desktopSelectors", () => {
       activeRoleId: "mira",
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
-      activeIllustration: "",
       activeSession: session,
       imageHistoryMessages: [{
         id: "role:mira:1",
@@ -163,7 +218,6 @@ describe("desktopSelectors", () => {
       activeRoleId: "mira",
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
-      activeIllustration: "",
       activeSession: session,
       imageHistoryMessages: [{
         id: "role:mira:4",
@@ -195,7 +249,6 @@ describe("desktopSelectors", () => {
           开心: "D:\\roles\\mira\\happy.png",
         },
       }),
-      activeIllustration: "",
       activeSession: session,
       selectedChatImageKey: "",
       health: "online",
@@ -227,7 +280,6 @@ describe("desktopSelectors", () => {
           开心: "assets/roles/mira/happy.png",
         },
       }),
-      activeIllustration: "",
       activeSession: session,
       selectedChatImageKey: "",
       health: "online",
@@ -247,7 +299,6 @@ describe("desktopSelectors", () => {
       activeRoleId,
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
-      activeIllustration: "",
       activeSession: session,
       selectedChatImageKey: "",
       health: "online",

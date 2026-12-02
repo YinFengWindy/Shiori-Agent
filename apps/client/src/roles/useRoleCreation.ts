@@ -18,7 +18,7 @@ export function useRoleCreation({ services, host, lifetime }: {
     }, [owner, lifetime]);
     const dirty = state.status !== "created" && (selectRoleCreateState(state.form, state.imported).formDirty || state.status === "unknown");
     const navigationEditor: ActiveClientEditor = { key: `role:${state.targetId}:create`, lifetime: 0, label: state.form.name || "新角色", dirty, discard: owner.discard };
-    return { ...state, dirty, navigationEditor, updateForm: owner.updateForm, pickAvatar: owner.pickAvatar, clearAvatar: owner.clearAvatar, previewRoleCard: owner.previewRoleCard, cancelRoleCardImport: owner.cancelRoleCardImport, reset: owner.reset, submit: owner.submit, reconcile: owner.reconcile };
+    return { ...state, dirty, navigationEditor, updateForm: owner.updateForm, pickAvatar: owner.pickAvatar, clearAvatar: owner.clearAvatar, previewRoleCard: owner.previewRoleCard, cancelRoleCardImport: owner.cancelRoleCardImport, reset: owner.reset, completeHandoff: owner.completeHandoff, submit: owner.submit, reconcile: owner.reconcile };
 }
 /** Creation contract consumed by Windows, Web, and onboarding. */
 export type RoleCreationController = ReturnType<typeof useRoleCreation>;

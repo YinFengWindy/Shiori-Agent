@@ -340,3 +340,75 @@ async def test_private_plugin_role_patch_commits_atomically_with_core_fields(
         assert role.runtime_config == {"preserve": True, "plugin_field": "new"}
     finally:
         dispose()
+
+
+async def test_category_deletion_removes_its_assets_without_replacing_other_bindings(
+    local_bridge,
+):
+    store = local_bridge.role_store
+    source = store.workspace / "source.png"
+    source.write_bytes(image_bytes())
+    role = store.create_role(
+        role_id="role",
+        name="Role",
+        system_prompt="role",
+        illustration_sources=[source, source, source],
+    )
+    first, second, kept = role.illustrations
+    default = role.asset_categories[0].to_dict()
+    other = {"id": "other", "name": "Other", "allow_role_send": False}
+    role = store.update_role(
+        role.id,
+        asset_categories=[
+            default,
+            {"id": "deleted", "name": "Deleted", "allow_role_send": False},
+            other,
+        ],
+        asset_category_bindings_patch={
+            first: "deleted",
+            second: "deleted",
+            kept: "other",
+        },
+    )
+    gateway = RemoteGateway(local_bridge, store.workspace)
+    payload = {
+        "role_id": role.id,
+        "asset_categories": [default, other],
+        "asset_category_bindings": {},
+        "removed_asset_keys": [first, second],
+    }
+    # Removing a category cannot strand an image which this request retains.
+    incomplete = await call(
+        gateway, "roles.assets.update", {**payload, "removed_asset_keys": [first]}
+    )
+    assert incomplete["error"] is not None
+    # A simultaneous removal must not hide an explicit, unknown asset binding.
+    unknown = await call(
+        gateway,
+        "roles.assets.update",
+        {**payload, "asset_category_bindings": {"assets/role/missing.png": "other"}},
+    )
+    assert unknown["error"] is not None
+    invalid_category = await call(
+        gateway,
+        "roles.assets.update",
+        {**payload, "asset_category_bindings": {kept: "deleted"}},
+    )
+    assert invalid_category["error"] is not None
+    unchanged = store.get_role(role.id)
+    assert unchanged is not None and unchanged.to_dict() == role.to_dict()
+    assert all((store.roles_dir / key).is_file() for key in role.illustrations)
+
+    deleted = await call(gateway, "roles.assets.update", payload)
+    assert deleted["error"] is None
+    saved = store.get_role(role.id)
+    assert saved is not None
+    assert [category.id for category in saved.asset_categories] == [
+        default["id"],
+        "other",
+    ]
+    assert saved.illustrations == [kept]
+    assert saved.asset_category_bindings == {kept: "other"}
+    assert (store.roles_dir / kept).read_bytes() == image_bytes()
+    assert not (store.roles_dir / first).exists()
+    assert not (store.roles_dir / second).exists()

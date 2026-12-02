@@ -279,8 +279,20 @@ class RoleStore:
                             runtime_config[key] = bindings
                         else:
                             runtime_config[key] = value
-                if asset_category_bindings_patch is not None:
-                    asset_category_bindings = dict(role.asset_category_bindings)
+                if asset_category_bindings_patch is not None or (
+                    asset_category_bindings is None
+                    and asset_categories is not None
+                    and (removed_illustrations or clear_illustrations)
+                ):
+                    # Retired illustrations must not carry an old category into
+                    # validation of this patch. Files still retire after commit.
+                    asset_category_bindings = (
+                        {}
+                        if clear_illustrations
+                        else dict(role.asset_category_bindings)
+                    )
+                    for key in removed_illustrations or []:
+                        asset_category_bindings.pop(normalize_rel_path(key) or "", None)
                     default_category = (
                         asset_categories[0]
                         if asset_categories
@@ -291,7 +303,7 @@ class RoleStore:
                         if isinstance(default_category, dict)
                         else default_category.id
                     )
-                    for key, value in asset_category_bindings_patch.items():
+                    for key, value in (asset_category_bindings_patch or {}).items():
                         asset_category_bindings[key] = (
                             value if value is not None else default_id
                         )

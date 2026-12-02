@@ -15,7 +15,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
     const listeners = new Set<() => void>();
     let life = 0;
     let pending = false;
-    let cancellation: Promise<void> | undefined;
+    let cancellation: Promise<boolean> | undefined;
     const fresh = () => ({ targetId: `role-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`, form: createEmptyNewRoleForm(), imported: idleRoleCardImport, creating: false, preparing: false, status: "editing" as "editing" | "unknown" | "created", error: "", createdRole: null as ClientRole | null });
     let state = fresh();
     const attachments = new Set<string>();
@@ -24,12 +24,19 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         for (const listener of listeners)
             listener();
     };
-    async function discard(ids: string[]) {
+    function captureDraft() {
+        const ticket = life, targetId = state.targetId, generation = services.resources.generation;
+        return () => ticket === life && targetId === state.targetId && generation === services.resources.generation;
+    }
+    async function discard(ids: string[], current = captureDraft()) {
+        if (!current()) return false;
         if (!ids.length) {
-            return;
+            return true;
         }
         await host.discardAttachments(ids);
+        if (!current()) return false;
         ids.forEach(id => attachments.delete(id));
+        return true;
     }
     async function cancelImport() {
         if (cancellation) {
@@ -39,7 +46,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
             throw new Error("请先确认角色创建结果");
         }
         const { preview, source } = state.imported;
-        const ticket = life, generation = services.resources.generation;
+        const current = captureDraft();
         const work = (async () => {
             if (preview) {
                 await services.request("roles.cardImport.cancel", { import_id: preview.import_id });
@@ -47,19 +54,17 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
             else if (source) {
                 await services.request("roles.cardImport.cancel", { attachment_id: source });
             }
-            if (ticket !== life || generation !== services.resources.generation) {
-                return;
-            }
+            if (!current()) return false;
             if (source && attachments.has(source)) {
-                await discard([source]);
+                if (!await discard([source], current)) return false;
             }
-            if (ticket === life) {
-                publish({ ...state, imported: idleRoleCardImport, form: { ...state.form, importId: undefined, emotionSelections: undefined } });
-            }
+            if (!current()) return false;
+            publish({ ...state, imported: idleRoleCardImport, form: { ...state.form, importId: undefined, emotionSelections: undefined } });
+            return true;
         })();
         cancellation = work;
         try {
-            await work;
+            return await work;
         }
         finally {
             if (cancellation === work) {
@@ -67,15 +72,15 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
             }
         }
     }
-    async function userAction(work: () => Promise<void>) {
-        const ticket = life;
+    async function userAction(work: () => Promise<void | boolean>) {
+        const current = captureDraft();
         publish({...state,error:""});
         try {
-            await work();
-            return ticket === life;
+            const result = await work();
+            return result ?? current();
         }
         catch (error) {
-            if (ticket === life) {
+            if (current()) {
                 publish({ ...state, error: errorMessage(error) });
             }
             return false;
@@ -85,14 +90,25 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         if (pending || state.creating || state.status === "unknown") {
             throw new Error("当前操作尚未完成");
         }
-        await cancelImport();
-        await discard([...attachments]);
-        life++;
-        const next = fresh();
-        if (keepIdentity) {
-            next.targetId = state.targetId;
+        const current = captureDraft(), ticket = life, targetId = state.targetId, prepared = [...attachments];
+        pending = true;
+        try {
+            if (!await cancelImport() || !current()) return false;
+            if (!await discard(prepared.filter(id => attachments.has(id)), current) || !current()) return false;
+            pending = false;
+            life++;
+            const next = fresh();
+            if (keepIdentity) next.targetId = targetId;
+            publish(next);
+            return true;
+        } finally {
+            if (ticket === life) pending = false;
         }
-        publish(next);
+    }
+    /** Retire only the completed target handed to the destination successfully. */
+    async function completeHandoff(targetId: string): Promise<boolean> {
+        if (state.targetId !== targetId || state.status !== "created" || state.createdRole?.id !== targetId) return false;
+        return userAction(() => reset());
     }
     async function prepare(purpose: "role_asset" | "role_card") {
         const ticket = life, targetId = state.targetId, generation = services.resources.generation;
@@ -161,11 +177,11 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         if (pending || state.creating || state.status !== "editing") {
             return;
         }
-        const old = state.form.avatarSource;
+        const current = captureDraft(), old = state.form.avatarSource;
         if (old) {
-            await discard([old]);
+            if (!await discard([old], current)) return;
         }
-        publish({ ...state, form: { ...state.form, avatarSource: "" } });
+        if (current()) publish({ ...state, form: { ...state.form, avatarSource: "" } });
     }
     async function previewRoleCard() {
         if (pending || state.creating || state.status !== "editing") {
@@ -248,7 +264,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
             publish({ ...state, error: "请先确认或取消角色卡导入" });
             return null;
         }
-        const form = structuredClone(state.form), ticket = life;
+        const form = structuredClone(state.form), current = captureDraft();
         if (hasUnselectedEmotions(state.imported.preview?.assets ?? [], form.emotionSelections ?? {})) {
             publish({ ...state, error: "请选择重复的心情素材" });
             return null;
@@ -264,26 +280,26 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         publish({ ...state, creating: true, error: "" });
         try {
             const result = request.method === "roles.create" ? await services.request(request.method, request.payload) : await services.request(request.method, request.payload);
-            if (ticket !== life) {
+            if (!current()) {
                 return null;
             }
             accept(result.role);
             try {
-                await discard([...attachments]);
+                await discard([...attachments], current);
             }
             catch (error) {
-                publish({ ...state, error: `角色已创建，临时资源清理失败：${errorMessage(error)}` });
+                if (current()) publish({ ...state, error: `角色已创建，临时资源清理失败：${errorMessage(error)}` });
             }
-            return result.role;
+            return current() ? result.role : null;
         }
         catch (error) {
-            if (ticket === life) {
+            if (current()) {
                 publish({ ...state, status: isUncertainClientError(error) ? "unknown" : "editing", error: errorMessage(error) });
             }
             return null;
         }
         finally {
-            if (ticket === life) {
+            if (current()) {
                 publish({ ...state, creating: false });
             }
         }
@@ -293,7 +309,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
             return () => {
                 listeners.delete(listener);
             };
-        }, pickAvatar, clearAvatar: () => userAction(clearAvatar), previewRoleCard, cancelRoleCardImport: () => userAction(cancelImport), reset: () => userAction(() => reset()), discard: () => reset(true), submit, reconcile,
+        }, pickAvatar, clearAvatar: () => userAction(clearAvatar), previewRoleCard, cancelRoleCardImport: () => userAction(cancelImport), reset: () => userAction(() => reset()), discard: async () => { await reset(true); }, completeHandoff, submit, reconcile,
         updateForm(next: SetStateAction<NewRoleFormState>) {
             if (state.status !== "editing") {
                 return;

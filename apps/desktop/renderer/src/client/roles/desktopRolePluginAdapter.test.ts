@@ -9,6 +9,7 @@ import { matchesClientSchema, type LocalRoleUpdateRequest } from "../../../../sr
 import { pluginRoleSettingsRegistry } from "../../plugins/pluginFeatureRegistry";
 import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../../plugins/pluginEnabledStateStore";
 import { createDesktopRolePluginAdapter } from "./desktopRolePluginAdapter";
+import { deferred, roleHarness } from "../../../../../client/src/roles/roleTestHarness";
 
 function sampleRole(): ClientRole {
   return { id: "joye", name: "Joye", description: "", system_prompt: "rules", background: "", memory_init_state: {},
@@ -93,3 +94,42 @@ test("partial RPC acknowledgment retires only that plugin's submitted fields and
     assert.equal(h.editor.getSnapshot().saving, false); assert.equal(h.editor.dirty(), true);
   } finally { h.cleanup(); for (const id of ["first", "second"]) pluginRoleSettingsRegistry.unregister(id); resetPluginEnabledStateForTests(); }
 });
+
+for (const editBackToOriginal of [false, true]) {
+  test(`RPC success preserves remote host updates and ${editBackToOriginal ? "later edits back to the original value" : "a clean host draft"}`, async () => {
+    const h = roleHarness();
+    await h.services.sessions.identify();
+    const initial = sampleRole();
+    h.services.sessions.setRoles([initial]);
+    const entered = deferred<void>(), finish = deferred<void>();
+    pluginRoleSettingsRegistry.register({ pluginId: "rpc", storage: "plugin", Component: () => null, read: state => state,
+      save: async (_id, values) => { entered.resolve(); await finish.promise; return values; } });
+    setPluginEnabledSnapshot([{ id: "rpc", enabled: true, state: "ACTIVE" }]);
+    const adapter = createDesktopRolePluginAdapter(h.services, async () => { throw new Error("no native mutation required"); });
+    const editor = createRoleEditorStore(h.services, adapter);
+    const off = h.services.sessions.subscribe(editor.observe);
+    editor.open(initial.id);
+    try {
+      editor.update(draft => ({ ...draft, pluginSettings: { rpc: { enabled: true } } }));
+      const saving = editor.save();
+      await entered.promise;
+      h.services.sessions.setRoles([{ ...initial, name: "phone change" }]);
+      if (editBackToOriginal) editor.update(draft => ({ ...draft, name: initial.name }));
+      finish.resolve();
+      assert.equal(await saving, true);
+      assert.equal(h.services.sessions.getSnapshot().roles[0].name, "phone change");
+      assert.equal(editor.getSnapshot().role?.name, "phone change");
+      assert.equal(editor.getSnapshot().draft.name, editBackToOriginal ? initial.name : "phone change");
+      assert.equal(editor.dirty(), editBackToOriginal);
+      h.services.sessions.setRoles([{ ...initial, name: "phone next", plugin_state: { ...initial.plugin_state, rpc: { enabled: true } } }]);
+      editor.update(draft => ({ ...draft, description: "local description" }));
+      const nextSave = editor.save();
+      const request = await h.next("roles.update");
+      assert.deepEqual(request.payload.fields, editBackToOriginal
+        ? { name: initial.name, description: "local description" } : { description: "local description" });
+      request.ok({ role: { ...initial, name: editBackToOriginal ? initial.name : "phone next", description: "local description", plugin_state: { ...initial.plugin_state, rpc: { enabled: true } } } });
+      assert.equal(await nextSave, true);
+      assert.equal(editor.dirty(), false);
+    } finally { off(); pluginRoleSettingsRegistry.unregister("rpc"); resetPluginEnabledStateForTests(); }
+  });
+}

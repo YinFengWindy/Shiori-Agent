@@ -5,7 +5,6 @@ import type { BridgeEvent } from "@yinfengwindy/shiori-sdk";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import type { ClientRole, ClientSessionSnapshot } from "../../../../client/src/api/responses.generated";
 import { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
-import { useClientSessionSnapshot } from "../../../../client/src/session/useClientSessionSnapshot";
 import { createDesktopClientApi } from "../client/desktopClientApi";
 import { createFeedbackRecorder } from "../shared/testing/feedbackRecorder";
 import { useDesktopBridgeLifecycle } from "./useDesktopBridgeLifecycle";
@@ -58,16 +57,14 @@ async function mountLifecycle({ health = "online", initialOpen = Promise.resolve
   });
   let lifecycle!: ReturnType<typeof useDesktopBridgeLifecycle>;
   function Harness() {
-    const state = useClientSessionSnapshot(store);
     lifecycle = useDesktopBridgeLifecycle({
       receiveChatEvent: store.receive, resetSharedChat: () => { resets++; store.disconnect(); },
       connectSharedChat: identity => { identities.push(identity); store.resetConnection(identity); },
-      activeRoleId: "mira", activeIllustration: "", activeSession: state.sessions.mira ?? null, roles: state.roles,
-      setActiveRoleId: ignore, setActiveIllustration: ignore,
+      activeRoleId: "mira",
+      setActiveRoleId: ignore,
       setHealth,
       setBridgeError: ignore, feedback: feedback.reporter, healthRef,
       setWindowMaximized: ignore, setWindowVisible: ignore, activeRoleIdRef,
-      chooseIllustration: () => "",
       loadRolesFromBridge: async () => { roleReads++; return store.refreshRoles(); },
       openRole: async roleId => { openedRoles.push(roleId); await initialOpen; return Boolean(await store.sync(roleId)); },
       buildNavigationEntry: () => ({ view: { kind: "chat" }, activeRoleId: "mira", settingsSection: "models", settingsSubsection: "" }),

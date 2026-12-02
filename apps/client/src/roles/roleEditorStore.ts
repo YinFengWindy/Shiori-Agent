@@ -3,7 +3,7 @@ import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { ClientApplicationServices } from "../application/ClientApplication";
 import type { ClientRole } from "../api/responses.generated";
 import { registerResponseMedia } from "../session/protocolAdapter";
-import type { RoleFormState } from "./types";
+import type { PluginRoleDrafts, RoleFormState } from "./types";
 import type { RolePluginAdapter } from "./rolePluginAdapter";
 import { createEmptyRoleForm, createRoleFormFromRole } from "./roleFormState";
 import { hostRoleDraftDirty, mergeRoleDraft, roleDraftPatch } from "./roleDraftPatch";
@@ -18,17 +18,17 @@ export function createRoleEditorStore(services: ClientApplicationServices, plugi
             listener();
     };
     const form = (role: ClientRole) => createRoleFormFromRole(role, plugins?.read(role));
-    function accept(role: ClientRole, submitted?: RoleFormState, committedPluginId?: string) {
+    function accept(role: ClientRole, submitted?: RoleFormState, pluginAck?: { id: string; submitted: PluginRoleDrafts }) {
         if (state.roleId !== role.id || !state.role) {
             return;
         }
         const previous = state.role, base = submitted ?? form(previous), draft = mergeRoleDraft(state.draft, base, form(role));
-        draft.pluginSettings = plugins?.merge(state.draft.pluginSettings, previous, role, submitted?.pluginSettings, committedPluginId) ?? {};
+        draft.pluginSettings = plugins?.merge(state.draft.pluginSettings, previous, role, pluginAck?.submitted ?? submitted?.pluginSettings, pluginAck?.id) ?? {};
         publish({ ...state, role, draft });
     }
-    function publishRole(role: ClientRole, submitted?: RoleFormState, committedPluginId?: string) {
+    function publishRole(role: ClientRole, submitted?: RoleFormState) {
         registerResponseMedia({ role }, services.resources.register);
-        accept(role, submitted, committedPluginId);
+        accept(role, submitted);
         services.sessions.setRoles(roles => roles.some(item => item.id === role.id) ? roles.map(item => item.id === role.id ? role : item) : [...roles, role]);
     }
     function observe() {
@@ -73,11 +73,19 @@ export function createRoleEditorStore(services: ClientApplicationServices, plugi
             }
             committed = true;
             publishRole(role, submitted);
-            await plugins?.afterSave({ baseline, submitted, committed: role, accept: (next, pluginId) => {
-                    if (ticket === life) {
-                        publishRole(next, submitted, pluginId);
-                    }
-                } });
+            await plugins?.afterSave({
+                baseline, submitted, committed: role,
+                accept: (pluginId, snapshot) => {
+                    if (ticket !== life) return;
+                    const current = services.sessions.getSnapshot().roles.find(item => item.id === baseline.id);
+                    if (!current) return;
+                    const next = { ...current, plugin_state: { ...current.plugin_state, [pluginId]: snapshot } };
+                    // RPC completion retires only this plugin's submitted fields. Host
+                    // drafts merge against their current baseline, not the earlier save.
+                    accept(next, undefined, { id: pluginId, submitted: submitted.pluginSettings });
+                    services.sessions.setRoles(roles => roles.map(item => item.id === next.id ? next : item));
+                },
+            });
             return ticket === life;
         }
         catch (error) {

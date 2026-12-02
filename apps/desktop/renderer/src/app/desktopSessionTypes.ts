@@ -1,6 +1,5 @@
 import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type React from "react";
-import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
 import type { AppMainView } from "../shared/types";
@@ -12,8 +11,7 @@ export type DesktopSessionStateArgs = {
   store: ReturnType<typeof createClientSessionStore>;
   setActiveRoleId: React.Dispatch<React.SetStateAction<string>>;
   feedback: FeedbackReporter;
-  setActiveIllustration: React.Dispatch<React.SetStateAction<string>>;
-  applyRoleSnapshot: (role: RoleRecord, sessionOverride?: SessionPayload | null) => void;
+  applyRoleSnapshot: (role: RoleRecord) => void;
   buildNavigationEntry: (view: AppMainView, roleId?: string, section?: SettingsSectionId) => NavigationEntry;
   pushNavigationEntry: (entry: NavigationEntry) => void;
   replaceNavigationEntry: (entry: NavigationEntry) => void;

@@ -37,10 +37,14 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
     if (await routes.openView({ kind: "role-create", roleId: "", imageKey: "", draftId: creation.targetId }) && importCard) await creation.previewRoleCard();
   };
   const submit = async (reconcile = false) => {
+    const generation = services.resources.generation;
     try {
       const created = await (reconcile ? creation.reconcile() : creation.submit());
-      if (created && await open("role-detail", created.id)) await creation.reset();
-    } catch (failure) { setError(errorMessage(failure)); }
+      if (!created || generation !== services.resources.generation) return;
+      if (await open("role-detail", created.id) && generation === services.resources.generation) {
+        await creation.completeHandoff(created.id);
+      }
+    } catch (failure) { if (generation === services.resources.generation) setError(errorMessage(failure)); }
   };
   async function confirmDelete() {
     if (!pendingDelete || deleting) return;
