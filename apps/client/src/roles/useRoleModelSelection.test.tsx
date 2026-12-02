@@ -41,3 +41,51 @@ test("switching A to B to A rejects the first A completion and keeps registratio
         await view.cleanup();
     }
 });
+
+test("an open role model menu follows admitted settings changes and reconnects without restoring a stale catalog", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { services, next } = roleHarness();
+    await services.sessions.identify();
+    services.sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
+    const role = { ...testRole(), runtime_config: { dialogue_model_registration_id: "model" } };
+    services.sessions.setRoles([role]);
+    let current!: ReturnType<typeof useRoleModelSelection>;
+    function Harness() {
+        current = useRoleModelSelection({ services, roleId: role.id, ready: true });
+        return null;
+    }
+    const view = await mountTestComponent(<Harness />);
+    try {
+        const initial = await next("roles.modelOptions"), roles = await next("roles.list");
+        await act(async () => {
+            initial.ok({ registrations: [{ id: "model", model: "old-model", effort: "low" }] });
+            roles.ok({ roles: [role] });
+        });
+        assert.equal(current.selection?.dialogueEffort, "low");
+        await act(async () => {
+            services.sessions.receive({ method: "runtime.applied", connection_id: "connection", epoch: "epoch", watermark: 1,
+                payload: { epoch: "epoch", generation: 2, changed: true } });
+        });
+        const changed = await next("roles.modelOptions");
+        await act(async () => { changed.ok({ registrations: [{ id: "model", model: "new-model", effort: "high" }] }); });
+        assert.equal(current.registrations[0].model, "new-model");
+        assert.equal(current.selection?.dialogueEffort, "high");
+        await act(async () => {
+            services.sessions.receive({ method: "runtime.applied", connection_id: "connection", epoch: "epoch", watermark: 3,
+                payload: { epoch: "epoch", generation: 3, changed: true } });
+        });
+        const stale = await next("roles.modelOptions");
+        await act(async () => { services.sessions.disconnect(); });
+        await act(async () => { stale.ok({ registrations: [{ id: "model", model: "stale-model", effort: "none" }] }); });
+        assert.equal(current.registrations.length, 0);
+        await act(async () => { services.sessions.resetConnection({ connectionId: "next-connection", epoch: "epoch" }); });
+        const reconnected = await next("roles.modelOptions");
+        await act(async () => { reconnected.ok({ registrations: [{ id: "model", model: "current-model", effort: "max" }] }); });
+        assert.equal(current.registrations[0].model, "current-model");
+        assert.equal(current.selection?.dialogueEffort, "max");
+        assert.equal(current.error, "");
+    } finally {
+        await view.cleanup();
+        services.sessions.disconnect();
+    }
+});

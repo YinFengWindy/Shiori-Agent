@@ -9,7 +9,13 @@ type RendererGlobalError = {
 };
 
 function reportRendererGlobalError(payload: RendererGlobalError): void {
-  window.miraDesktop.reportRendererDiagnostic(payload);
+  const safe = redactDiagnosticPayload(payload);
+  window.miraDesktop.reportRendererDiagnostic({ ...payload,
+    message: typeof safe.message === "string" ? safe.message : "renderer error",
+    stack: typeof safe.stack === "string" ? safe.stack : undefined,
+    filename: typeof safe.filename === "string" ? safe.filename : undefined,
+    details: safe,
+  });
 }
 
 /** Registers process-wide renderer error reporting before React mounts. */
@@ -22,6 +28,7 @@ export function registerRendererGlobalDiagnostics(): void {
       filename: event.filename,
       lineno: event.lineno,
       colno: event.colno,
+      details: { error: event.error },
     });
   });
   window.addEventListener("unhandledrejection", (event) => {
@@ -32,7 +39,8 @@ export function registerRendererGlobalDiagnostics(): void {
         ? reason.message
         : String(reason ?? "renderer unhandled rejection"),
       stack: reason instanceof Error ? reason.stack : undefined,
-      details: reason instanceof Error ? {} : { reason },
+      details: { reason },
     });
   });
 }
+import { redactDiagnosticPayload } from "../../../src/diagnosticRedaction";

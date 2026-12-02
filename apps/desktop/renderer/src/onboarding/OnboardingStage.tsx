@@ -7,11 +7,11 @@ import { mascotName } from "../shared/mascot/mascotExpressions";
 import { mascotSprites } from "../shared/mascot/mascotSprites";
 import { cx } from "@yinfengwindy/shiori-sdk";
 import { OnboardingMascot } from "./OnboardingMascot";
-import { OnboardingProgress } from "./OnboardingProgress";
+import { OnboardingProgress } from "../../../../client/src/onboarding/OnboardingProgress";
 import { OnboardingStepCard } from "./OnboardingStepCard";
 import { canSkipOnboardingStep, selectOnboardingScene } from "./onboardingSteps";
 import { onboardingSecondaryClass } from "./onboardingStyles";
-import type { useOnboardingController } from "./useOnboardingController";
+import type { useOnboardingController } from "../../../../client/src/onboarding/useOnboardingController";
 import { useOnboardingScene } from "./useOnboardingScene";
 
 /**

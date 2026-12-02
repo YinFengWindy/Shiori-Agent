@@ -15,12 +15,34 @@ def prepare_role_model_updates(
     store: RoleStore,
     updates: list[dict[str, Any]],
     registration_ids: set[str],
+    *,
+    removals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Merges only model fields into current roles; never replaces unrelated state."""
-    if not updates:
+    if not updates and not removals:
         return None
     payload = store._repository.load_payload()
     roles = {item["id"]: item for item in payload["roles"]}
+    for removal in removals or []:
+        confirmed = {
+            (item["role_id"], item["slot"]) for item in removal["confirmed_references"]
+        }
+        for role in roles.values():
+            config = dict(role.get("runtime_config") or {})
+            changed = False
+            for slot, binding, effort in zip(
+                ("dialogue", "visual"), _BINDING_KEYS, _EFFORT_KEYS
+            ):
+                if config.get(binding) != removal["id"]:
+                    continue
+                if (role["id"], slot) not in confirmed:
+                    raise ValueError("模型引用已变化，请重新确认删除")
+                config[binding] = ""
+                config.pop(effort, None)
+                changed = True
+            if changed:
+                role["runtime_config"] = config
+                role["updated_at"] = now_iso()
     seen: set[str] = set()
     for update in updates:
         role_id = update.get("role_id")
@@ -52,3 +74,14 @@ def prepare_role_model_updates(
             role["runtime_config"] = config
             role["updated_at"] = now_iso()
     return payload
+
+
+def model_references(store: RoleStore, registration_id: str) -> list[dict[str, str]]:
+    """Read exact live slots, with names for the current confirmation screen."""
+    with store.lock:
+        return [
+            {"role_id": role.id, "role_name": role.name, "slot": slot}
+            for role in store.list_roles()
+            for slot, key in zip(("dialogue", "visual"), _BINDING_KEYS)
+            if role.runtime_config.get(key) == registration_id
+        ]

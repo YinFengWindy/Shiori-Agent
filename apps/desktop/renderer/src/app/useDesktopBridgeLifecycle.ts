@@ -168,10 +168,8 @@ export function useDesktopBridgeLifecycle({
         }
 
         if (event.method === "runtime.applied") {
+          if (!callbacks.receiveChatEvent(event)) return;
           void refreshPluginEnabledState().catch(reportPluginStateError);
-          void callbacks.loadRolesFromBridge().catch((error: unknown) => {
-            feedback.error(`角色列表加载失败：${errorMessage(error, { includeDetail: true })}`);
-          });
           return;
         }
 

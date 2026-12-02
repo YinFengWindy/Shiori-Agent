@@ -18,6 +18,7 @@ HOST_RPC_NAMESPACES = frozenset(
         "remote",
         "runtime",
         "session",
+        "settings",
         "system",
         "window",
     }

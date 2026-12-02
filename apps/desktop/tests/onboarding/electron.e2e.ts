@@ -13,6 +13,7 @@ async function launch() {
     executablePath: resolve("apps/desktop/node_modules/electron/dist/electron.exe"),
     args: [resolve("apps/desktop/tests/onboarding/electronBootstrap.cjs")],
     env: { ...process.env, SHIORI_QA_HOME: home, SHIORI_DESKTOP_USER_DATA_DIR: resolve(isolated, "user-data"),
+      SHIORI_DESKTOP_WORKSPACE: resolve(home, ".shiori", "workspace"),
       SHIORI_RENDERER_DEV_SERVER_URL: process.env.SHIORI_QA_URL ?? "http://127.0.0.1:5187" },
   });
   // The hidden plugin-host background window may open before the main window.
@@ -42,8 +43,9 @@ try {
   await reveal(current.page, "注册模型");
   await current.page.getByRole("textbox", { name: "模型", exact: true }).fill("onboarding-qa");
   await current.page.getByRole("spinbutton", { name: "上下文窗口", exact: true }).fill("128000");
-  await current.page.getByRole("spinbutton", { name: "模型最大输出", exact: true }).fill("32768");
   await current.page.getByRole("textbox", { name: "Base URL", exact: true }).fill("http://127.0.0.1:9/v1");
+  await current.page.getByRole("combobox", { name: "密钥处理", exact: true }).click();
+  await current.page.getByRole("option", { name: "填写新密钥", exact: true }).click();
   await current.page.getByLabel("API Key", { exact: true }).fill("local-test-only");
   await current.page.getByRole("button", { name: "保存并继续" }).click();
   await reveal(current.page, "创建角色");

@@ -14,6 +14,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from .roles import ROLE_REQUEST_MODELS
+from .settings import SETTINGS_REQUEST_MODELS
 
 CLIENT_API_VERSION = 4
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
@@ -119,6 +120,7 @@ class ResourcesRequest(ClientPayload):
 
 REQUEST_MODELS: dict[str, type[BaseModel]] = {
     **ROLE_REQUEST_MODELS,
+    **SETTINGS_REQUEST_MODELS,
     "files.policy": FilePolicyRequest,
     "files.describe": FilesRequest,
     "files.discard": FilesRequest,

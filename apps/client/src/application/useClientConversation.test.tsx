@@ -25,7 +25,7 @@ async function owners() {
   sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
   sessions.updateSession("joye", () => session("joye"));
   sessions.updateSession("other", () => session("other"));
-  const services: ClientApplicationServices = { request: api.request, sessions, resources: createClientResources() };
+  const services: ClientApplicationServices = { request: api.request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
   return { services, local, unexpectedRequests };
 }
 

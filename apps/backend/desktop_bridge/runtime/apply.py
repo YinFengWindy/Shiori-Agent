@@ -24,6 +24,7 @@ from bootstrap.app import AppRuntime
 from core.roles.model_updates import prepare_role_model_updates
 from core.roles.store import RoleStore
 from desktop_bridge.config_transaction import ConfigTransaction
+from desktop_bridge.operation_context import PROCESS_EPOCH, caller_scope
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,15 @@ class RuntimeApplyError(ValueError):
         super().__init__(message)
         self.code = error_code
         self.details = details
+
+
+class RuntimeApplyRejected(RuntimeApplyError):
+    """Host validation established rejection before preparation or persistence."""
+
+    def __init__(self, error_code: str, message: str, **details: Any) -> None:
+        super().__init__(
+            error_code, message, **{**details, "request_outcome": "rejected"}
+        )
 
 
 def read_plugin_table(config_toml: str, plugin_id: str) -> dict[str, Any]:
@@ -176,8 +186,18 @@ class RuntimeSettingsApplication:
         self.roles = role_store
         self.transaction = ConfigTransaction(config_path, role_store.workspace)
         self.config_text = config_path.read_text(encoding="utf-8")
+        self.roles.set_model_catalog(
+            lambda: {
+                item["id"].strip()
+                for item in tomllib.loads(self.config_text)
+                .get("llm", {})
+                .get("registrations", [])
+            }
+        )
         self._lock = asyncio.Lock()
-        self._results: OrderedDict[str, tuple[str, dict[str, Any]]] = OrderedDict()
+        self._results: OrderedDict[tuple[str, str], tuple[str, dict[str, Any]]] = (
+            OrderedDict()
+        )
 
     async def apply(
         self,
@@ -208,13 +228,13 @@ class RuntimeSettingsApplication:
             operation_id = payload.get("operation_id")
             updates = payload.get("role_model_updates", [])
             if not isinstance(operation_id, str) or not operation_id.strip():
-                raise RuntimeApplyError(
+                raise RuntimeApplyRejected(
                     "runtime_invalid_request", "配置内容和操作 ID 不能为空"
                 )
             if not isinstance(updates, list) or any(
                 not isinstance(item, dict) for item in updates
             ):
-                raise RuntimeApplyError(
+                raise RuntimeApplyRejected(
                     "runtime_invalid_request", "角色模型更新必须是数组"
                 )
             if derive is not None:
@@ -222,13 +242,22 @@ class RuntimeSettingsApplication:
             else:
                 text = payload.get("config_toml")
                 if not isinstance(text, str):
-                    raise RuntimeApplyError(
+                    raise RuntimeApplyRejected(
                         "runtime_invalid_request", "配置内容不能为空"
                     )
                 fingerprint = self._fingerprint(text, updates)
             memoized = self._check_memo(operation_id, fingerprint)
             if memoized is not None:
                 return memoized
+            if (
+                "expected_epoch" in payload
+                and payload["expected_epoch"] != PROCESS_EPOCH
+            ):
+                raise RuntimeApplyRejected(
+                    "runtime_epoch_conflict",
+                    "后端已重新启动，请重新读取配置",
+                    request_outcome="rejected",
+                )
             if derive is not None:
                 derived_text = derive.build_config_toml(self.config_text)
                 payload = {**payload, "config_toml": derived_text}
@@ -264,7 +293,7 @@ class RuntimeSettingsApplication:
                 ensure_ascii=False,
             )
         except TypeError as exc:
-            raise RuntimeApplyError(
+            raise RuntimeApplyRejected(
                 "runtime_invalid_request",
                 f"操作载荷无法序列化: {exc}",
             ) from exc
@@ -277,14 +306,38 @@ class RuntimeSettingsApplication:
         logical write, so retries can never silently reuse another
         operation's remembered result.
         """
-        previous = self._results.get(operation_id)
+        previous = self._results.get((caller_scope.get(), operation_id))
         if previous is None:
             return None
         if previous[0] != fingerprint:
-            raise RuntimeApplyError(
+            raise RuntimeApplyRejected(
                 "runtime_operation_conflict", "操作 ID 已用于其他配置"
             )
         return previous[1]
+
+    def operation(self, operation_id: str, expected_epoch: str) -> dict[str, Any]:
+        """A missing receipt never proves that an uncertain write was rejected."""
+        previous = (
+            self._results.get((caller_scope.get(), operation_id))
+            if expected_epoch == PROCESS_EPOCH
+            else None
+        )
+        if previous is None:
+            return {
+                "found": False,
+                "operation_id": operation_id,
+                "epoch": PROCESS_EPOCH,
+            }
+        result = previous[1]
+        return {
+            "found": True,
+            "operation_id": operation_id,
+            "result": {
+                "epoch": PROCESS_EPOCH,
+                "generation": result["generation"],
+                "changed": result["changed"],
+            },
+        }
 
     async def _apply(
         self,
@@ -300,23 +353,30 @@ class RuntimeSettingsApplication:
     ) -> dict[str, Any]:
         text = payload["config_toml"]
         updates = payload.get("role_model_updates", [])
+        removals = payload.get("patch", {}).get("models", {}).get("remove", [])
         generation = self.app.generation
         expected = payload.get("expected_generation")
         if expected is not None and (
             type(expected) is not int or expected != generation
         ):
-            raise RuntimeApplyError(
+            raise RuntimeApplyRejected(
                 "runtime_generation_conflict",
                 "配置已更新，请重新读取后保存",
                 generation=generation,
+                request_outcome="rejected",
             )
         try:
             config = load_config_text(text)
             prepare_role_model_updates(
-                self.roles, updates, {item.id for item in config.model_registrations}
+                self.roles,
+                updates,
+                {item.id for item in config.model_registrations},
+                removals=removals,
             )
         except (ValueError, TypeError) as exc:
-            raise RuntimeApplyError("runtime_config_invalid", str(exc)) from exc
+            raise RuntimeApplyRejected(
+                "runtime_config_invalid", str(exc), request_outcome="rejected"
+            ) from exc
         admitted_plugin = (
             await prepare_plugin_admission() if prepare_plugin_admission else None
         )
@@ -328,6 +388,7 @@ class RuntimeSettingsApplication:
                         self.roles,
                         updates,
                         {item.id for item in config.model_registrations},
+                        removals=removals,
                     ),
                 )
             result = {"generation": generation, "changed": bool(updates)}
@@ -362,8 +423,12 @@ class RuntimeSettingsApplication:
                         self.roles,
                         updates,
                         {item.id for item in config.model_registrations},
+                        removals=removals,
                     )
                     self.transaction.commit(text, roles_payload)
+                    # Role writers hold this same lock and consult committed
+                    # configuration even before runtime pointer publication.
+                    self.config_text = text
 
             await self.app.publish(candidate, commit=commit)
         except BaseException as exc:
@@ -376,6 +441,9 @@ class RuntimeSettingsApplication:
             if isinstance(exc, asyncio.CancelledError):
                 raise
             details = exc.to_details() if hasattr(exc, "to_details") else {}
+            # Exceptions after preparation cannot self-declare pre-execution
+            # rejection: rollback or request cancellation may already have effects.
+            details.pop("request_outcome", None)
             raise RuntimeApplyError(
                 getattr(exc, "code", "runtime_apply_failed"), str(exc), **details
             ) from exc
@@ -527,7 +595,7 @@ class RuntimeSettingsApplication:
     ) -> None:
         # Retries arrive shortly after the original attempt; a bounded window
         # keeps idempotency without growing for the lifetime of the bridge.
-        self._results[operation_id] = fingerprint, result
+        self._results[(caller_scope.get(), operation_id)] = fingerprint, dict(result)
         while len(self._results) > _RESULT_HISTORY_LIMIT:
             self._results.popitem(last=False)
 

@@ -214,12 +214,6 @@ const api: DesktopApi = {
   relaunchApp() {
     return ipcRenderer.invoke("desktop:app-relaunch") as Promise<boolean>;
   },
-  readSettings() {
-    return ipcRenderer.invoke("desktop:settings-read") as Promise<import("./bridge/shared.js").SettingsSnapshot>;
-  },
-  saveSettings(formData, options) {
-    return ipcRenderer.invoke("desktop:settings-save", formData, options) as Promise<import("./bridge/shared.js").SaveSettingsResult>;
-  },
   windowControl(action: WindowControlAction) {
     return ipcRenderer.invoke("desktop:window-control", action) as Promise<void>;
   },

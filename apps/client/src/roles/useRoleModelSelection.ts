@@ -54,12 +54,15 @@ export function useRoleModelSelection({ services, roleId, ready }: {
     const error = operation.owner === owner && operation.error ? operation.error : catalog.scope === state.scope ? catalog.error : "";
     const role = state.roles.find(item => item.id === roleId);
     const selection = role ? selectionFromRole(role, registrations) : null;
-    async function reload() {
+    async function loadCatalog(refreshRoles: boolean) {
         if (!owner.ready || !owner.roleId)
             return;
         const ownsRead = reads.begin(), resourceGeneration = services.resources.generation;
         try {
-            const [result, roles] = await Promise.all([services.request("roles.modelOptions", {}), services.sessions.refreshRoles()]);
+            const [result, roles] = await Promise.all([
+                services.request("roles.modelOptions", {}),
+                refreshRoles ? services.sessions.refreshRoles() : Promise.resolve(state.roles),
+            ]);
             if (!ownsRead() || current.current !== owner || resourceGeneration !== services.resources.generation)
                 return;
             if (roles === null)
@@ -71,8 +74,33 @@ export function useRoleModelSelection({ services, roleId, ready }: {
                 setCatalog(previous => ({ ...previous, scope: owner.scope, registrations:previous.scope===owner.scope?previous.registrations:[], error: errorMessage(failure) }));
         }
     }
+    function reload() { return loadCatalog(true); }
     const refreshOnEntry = useEffectEvent(() => { void reload(); });
+    const refreshCatalog = useEffectEvent(() => { void loadCatalog(false); });
     useEffect(() => { refreshOnEntry(); return reads.invalidate; }, [owner, services, reads]);
+    useEffect(() => {
+        let scheduled = false, subscribed = true, connected = true;
+        const unsubscribe = services.subscribeEvents(notification => {
+            if (notification.type === "disconnected" || notification.type === "revoked") {
+                connected = false;
+                reads.invalidate();
+                pending.current = null;
+                setCatalog({ scope: "", registrations: [], error: "" });
+                setOperation({ owner: null, saving: false, error: "" });
+            } else if (notification.type === "resync" || notification.event.method === "runtime.applied") {
+                if (notification.type === "resync" && notification.reason === "connection") connected = true;
+                if (scheduled) return;
+                scheduled = true;
+                // A gap and its admitted event share one catalog read. The session
+                // owner already refreshes roles for these notifications.
+                queueMicrotask(() => {
+                    scheduled = false;
+                    if (subscribed && connected) refreshCatalog();
+                });
+            }
+        });
+        return () => { subscribed = false; unsubscribe(); };
+    }, [services, reads]);
     async function update(kind: RoleModelSelectionChange, value: string) {
         if (!ready || !role || pending.current?.owner === owner)
             return false;

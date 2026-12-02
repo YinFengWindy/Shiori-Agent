@@ -6,6 +6,7 @@ import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/t
 import { CLIENT_API_VERSION } from "../api/requests.generated";
 import type { ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
 import { WebApp } from "./WebApp";
+import { testSettings } from "../settings/settingsTestHarness";
 
 const role: ClientRole = { id: "joye", name: "Joye", description: "", system_prompt: "", background: "",
   profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } },
@@ -16,7 +17,7 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
     session_newest_seq: null, total_count: 0, before_seq: null, next_before_seq: null, revision: 1 },
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
 
-test("the actual Web shell opens shared chat without Electron and preserves its draft across browser Back", async () => {
+async function mountWebShell(roles: ClientRole[] = [role]) {
   let connections = 0;
   const methods: string[] = [];
   class Socket {
@@ -31,7 +32,13 @@ test("the actual Web shell opens shared chat without Electron and preserves its 
     send(text: string) {
       const request = JSON.parse(text); if (request.type === "ping") return;
       methods.push(request.method);
-      const payload = request.method === "roles.list" ? { roles: [role] } : request.method === "session.sync" ? session : null;
+      if (request.method === "settings.apply") {
+        queueMicrotask(() => this.emit({ id: request.id, type: "response", method: request.method, payload: {},
+          error: { code: "conflict", message: "设置版本已更新", details: { request_outcome: "rejected" } } }));
+        return;
+      }
+      const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
+        : request.method === "settings.read" ? testSettings() : null;
       assert.ok(payload, `unexpected method ${request.method}`);
       queueMicrotask(() => this.emit({ id: request.id, type: "response", method: request.method, payload, error: null }));
     }
@@ -48,13 +55,23 @@ test("the actual Web shell opens shared chat without Electron and preserves its 
   }
   function Browser() { window.location.href = "https://shiori.example/"; return <WebApp />; }
   const view = await mountTestComponent(<Browser />);
+  return { view, methods, get connections() { return connections; }, async cleanup() {
+    await view.cleanup();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name);
+    }
+  } };
+}
+
+test("the actual Web shell preserves chat and failed settings drafts across browser navigation without Electron", async () => {
+  const h = await mountWebShell(), { view, methods } = h;
   try {
     assert.equal("miraDesktop" in view.window, false);
     const open = () => view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click();
     await act(async () => open());
     const input = view.container.querySelector("textarea"); assert.ok(input);
     await changeInputValue(input, "保留在 Joye 的草稿");
-    assert.equal(connections, 1);
+    assert.equal(h.connections, 1);
     await act(async () => {
       view.container.querySelector<HTMLButtonElement>('[aria-label="返回角色列表"]')!.click();
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -62,11 +79,42 @@ test("the actual Web shell opens shared chat without Electron and preserves its 
     assert.equal(view.container.querySelector("textarea"), null);
     await act(async () => open());
     assert.equal(view.container.querySelector("textarea")?.value, "保留在 Joye 的草稿");
-    assert.equal(connections, 1); assert.equal(methods.filter(method => method === "roles.list").length, 1);
-  } finally {
-    await view.cleanup();
-    for (const [name, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name);
-    }
-  }
+    assert.equal(h.connections, 1);
+    await act(() => view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    const advanced = Array.from(view.container.querySelectorAll("button")).find(button => button.textContent === "高级");
+    assert.ok(advanced); await act(() => advanced.click());
+    const maxTokens = () => view.container.querySelector<HTMLInputElement>('[aria-label="单次回复长度上限"]');
+    assert.equal(maxTokens()?.value, "1000");
+    await changeInputValue(maxTokens()!, "2000");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)); });
+    assert.match(view.container.textContent ?? "", /设置版本已更新/);
+    await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="返回"]')!.click(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.equal(maxTokens(), null);
+    await act(() => view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    assert.equal(maxTokens()?.value, "2000");
+    assert.match(view.container.textContent ?? "", /设置版本已更新/);
+    assert.equal(methods.filter(method => method === "settings.apply").length, 1);
+    assert.equal(h.connections, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("an unconfigured Web instance shares its unfinished onboarding model with settings and allows skipping", async () => {
+  const h = await mountWebShell([]), { view } = h;
+  const model = () => view.container.querySelector<HTMLInputElement>('[aria-label="模型"]');
+  const button = (text: string) => Array.from(view.container.querySelectorAll("button")).find(item => item.textContent === text);
+  try {
+    assert.ok(model());
+    await changeInputValue(model()!, "unfinished-local-model");
+    await act(() => button("设置")!.click());
+    assert.equal(model()?.value, "unfinished-local-model");
+    await act(async () => { view.container.querySelector<HTMLButtonElement>('[aria-label="返回"]')!.click(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.equal(model()?.value, "unfinished-local-model");
+    await act(() => button("跳过")!.click());
+    assert.equal(model(), null);
+    assert.ok(view.container.querySelector('[aria-label="打开设置"]'));
+    await act(() => view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    assert.equal(model()?.value, "unfinished-local-model");
+    assert.equal(h.methods.includes("settings.apply"), false);
+    assert.equal(h.connections, 1);
+  } finally { await h.cleanup(); }
 });

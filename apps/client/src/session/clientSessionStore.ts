@@ -1,5 +1,7 @@
 import { BridgeError, type SessionPayload } from "@yinfengwindy/shiori-sdk";
-import { ClientApiError, decodeClientEvent, type ClientRequest } from "../api/clientApi";
+import { ClientApiError, type ClientRequest } from "../api/clientApi";
+import { createClientEvents } from "../api/clientEvents";
+import type { ClientEvent } from "../api/clientDecoder";
 import type { ClientResource, ClientRole } from "../api/responses.generated";
 import type { ChatSendRequest } from "../shared/types";
 import type { PendingOperation } from "./types";
@@ -23,7 +25,6 @@ export type ClientSessionStoreOptions = {
 export function createClientSessionStore(options: ClientSessionStoreOptions) {
   const state = createClientSessionState();
   let visibleRole = "", visible = true, generation = 0, rolesGeneration = 0;
-  let connection: { connectionId: string; epoch: string } | undefined;
   let identifying: Promise<boolean> | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   const errorOwners = new Map<string, { source: "read" | "action" | null }>();
@@ -77,6 +78,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     if (!scope) throw new ClientApiError("客户端身份尚未确认", "unauthorized", "rejected");
     return scope;
   } });
+  const events = createClientEvents({ receive: consumeEvent, repairGap: () => owner.repairGap() });
   const owner = createChatSession(transport, {
     read: roleId => state.getSnapshot().sessions[roleId] ?? null,
     write: (roleId, session) => updateSession(roleId, () => session),
@@ -89,7 +91,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       if (options.onAccepted) options.onAccepted(operation);
       else settleOperationDraft(`${JSON.stringify(state.getSnapshot().scope)}:role:${operation.roleId}`, operation);
     },
-  }, options.storage);
+  }, options.storage, events.observeSnapshot);
   function retainRoles(roleIds: readonly string[]) {
     const snapshot = state.getSnapshot(), ids = new Set(roleIds);
     const removed = Object.keys(snapshot.sessions).filter(id => !ids.has(id));
@@ -113,10 +115,15 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   }
   function applyScope(scope: string) {
     if (scope === state.getSnapshot().scope) return;
+    const previousScope = state.getSnapshot().scope;
     generation++; rolesGeneration++; owner.reset();
-    // Ready may precede the asynchronous identity query. Its trusted connection
-    // remains authoritative when that query establishes the scope for the first time.
-    if (connection) owner.observeConnection(connection);
+    // Ready can precede the identity query. Preserve that trusted connection,
+    // while clearing domain secrets when an established authority really changes.
+    if (previousScope) {
+      const connection = events.connection();
+      events.revoke();
+      if (connection) events.observeConnection(connection);
+    }
     errorOwners.clear(); state.reset(scope);
   }
   function identify(): Promise<boolean> {
@@ -158,12 +165,9 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     const snapshot = state.getSnapshot();
     if (isVisible && snapshot.unreadCounts[roleId]) state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [roleId]: 0 } });
   }
-  function receive(value: unknown) {
-    let event;
-    try { event = decodeClientEvent(value); }
-    catch (error) { report(error instanceof Error ? error.message : String(error), "", error); return false; }
-    if (!event || !owner.receive(event)) return false;
-    if (event.method === "roles.updated" || event.method === "session.updated" || event.method === "chat.message") {
+  function consumeEvent(event: ClientEvent) {
+    owner.receive(event);
+    if (event.method === "runtime.applied" || event.method === "roles.updated" || event.method === "session.updated" || event.method === "chat.message") {
       if (refreshTimer === undefined) refreshTimer = setTimeout(() => { refreshTimer = undefined; void refreshRoles().catch(error => report(String(error))); }, 200);
     }
     if ((event.method === "session.updated" || event.method === "chat.message")
@@ -172,23 +176,26 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       const id = event.payload.role_id, snapshot = state.getSnapshot();
       if (!visible || id !== visibleRole) state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [id]: (snapshot.unreadCounts[id] ?? 0) + 1 } });
     }
-    return true;
+  }
+  function receive(value: unknown) {
+    try { return events.receive(value); }
+    catch (error) { report(error instanceof Error ? error.message : String(error), "", error); return false; }
   }
   function disconnect() {
-    generation++; rolesGeneration++; identifying = undefined; connection = undefined; owner.reset();
+    generation++; rolesGeneration++; identifying = undefined; owner.reset(); events.disconnect();
     if (refreshTimer !== undefined) { clearTimeout(refreshTimer); refreshTimer = undefined; }
     const snapshot = state.getSnapshot();
     if (Object.keys(snapshot.turns).length) state.update({ ...snapshot, turns: {} });
   }
   return {
-    getSnapshot: state.getSnapshot, subscribe: state.subscribe, identify,
+    getSnapshot: state.getSnapshot, subscribe: state.subscribe, subscribeEvents: events.subscribe, identify,
     resetConnection(next: { connectionId: string; epoch: string }) {
-      const previous = connection ?? owner.connection();
-      if (previous?.connectionId === next.connectionId && previous.epoch === next.epoch) { connection = next; return; }
-      disconnect(); connection = next; owner.observeConnection(next);
+      const previous = events.connection();
+      if (previous?.connectionId === next.connectionId && previous.epoch === next.epoch) { return; }
+      disconnect(); events.observeConnection(next);
     },
     disconnect,
-    revoke() { const scope = state.getSnapshot().scope; disconnect(); owner.revoke(scope); errorOwners.clear(); state.reset(""); },
+    revoke() { const scope = state.getSnapshot().scope; disconnect(); owner.revoke(scope); errorOwners.clear(); state.reset(""); events.revoke(); },
     observeRole, refreshRoles, sync, loadOlder, send, cancel, retry,
     receive, report, updateSession, setRoles, retainRoles,
     removeRole(roleId: string) { owner.invalidate(roleId); setRoles(roles => roles.filter(role => role.id !== roleId)); },

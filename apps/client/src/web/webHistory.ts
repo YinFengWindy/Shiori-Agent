@@ -2,7 +2,7 @@ import type { ClientNavigation } from "../navigation/ClientNavigation";
 import { isRecord } from "../shared/isRecord";
 
 /** The browser shell's currently implemented destinations. */
-export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets"; roleId: string; imageKey: string; draftId: string };
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string };
 /** Both editor surfaces keep the same owner; creation uses its one durable target. */
 export function webViewDraftKey(view: WebViewState): string | null {
   return view.kind === "role-detail" || view.kind === "role-assets" ? `role:${view.roleId}:edit`
@@ -16,7 +16,7 @@ type Transaction = { phase: "restoring" | "checking" | "replaying" | "closing"; 
 function entry(value: unknown, lifetime: string): Entry | null {
   if (!isRecord(value) || value.owner !== "shiori-client" || value.lifetime !== lifetime
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
-    || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets")
+    || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets" && value.kind !== "settings")
     || typeof value.draftId !== "string" || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
   return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken };
 }

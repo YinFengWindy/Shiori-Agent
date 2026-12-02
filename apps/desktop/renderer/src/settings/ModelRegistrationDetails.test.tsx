@@ -1,36 +1,22 @@
-/// <reference types="node" />
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { ModelRegistrationDetails } from "./ModelRegistrationDetails.js";
+import { ModelRegistrationDetails } from "./ModelRegistrationDetails";
+import { createModelRegistration } from "./modelRegistration";
+import { mountSettingsComponent } from "../../../../client/src/settings/settingsComponentTestHarness";
 
 describe("ModelRegistrationDetails", () => {
-  it("renders navigation, deletion, and all registration fields", () => {
-    const markup = renderToStaticMarkup(
-      <ModelRegistrationDetails
-        registration={{
-          id: "registration-1",
-          provider: "openai",
-          model: "gpt-agent",
-          baseUrl: "https://agent.example",
-          apiKey: "secret",
-          effort: "high",
-        }}
-        canDelete
-        onBack={() => undefined}
-        onChange={() => undefined}
-        onDelete={() => undefined}
-      />,
-    );
-
-    assert.match(markup, /aria-label="返回模型注册列表"/);
-    assert.match(markup, /aria-label="删除模型注册"/);
-    assert.match(markup, /value="openai"/);
-    assert.match(markup, /value="gpt-agent"/);
-    assert.match(markup, /value="https:\/\/agent\.example"/);
-    assert.match(markup, /value="secret"/);
-    assert.match(markup, /role="combobox"/);
-    assert.match(markup, />高<\/span>/);
+  it("renders navigation, deletion and editable registration fields without hydrating a stored key", async () => {
+    const model = { ...createModelRegistration(), model: "gpt-agent", base_url: "https://agent.example", effort: "high" as const };
+    const view = await mountSettingsComponent(<ModelRegistrationDetails registration={model} canDelete onBack={() => undefined}
+      onChange={() => undefined} onDelete={() => undefined} />);
+    try {
+      assert.ok(view.container.querySelector('[aria-label="返回模型注册列表"]'));
+      assert.ok(view.container.querySelector('[aria-label="删除模型注册"]'));
+      assert.equal(view.container.querySelector<HTMLInputElement>('[aria-label="模型"]')?.value, "gpt-agent");
+      assert.equal(view.container.querySelector<HTMLInputElement>('[aria-label="Base URL"]')?.value, "https://agent.example");
+      assert.equal(view.container.querySelector('[aria-label="API Key"]'), null);
+      assert.ok(view.container.querySelector('[aria-label="密钥处理"]'));
+      assert.match(view.container.textContent ?? "", /高/);
+    } finally { await view.cleanup(); }
   });
 });

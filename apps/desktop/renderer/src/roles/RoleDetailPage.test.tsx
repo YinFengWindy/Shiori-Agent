@@ -10,7 +10,6 @@ import { changeInputValue, chooseSelectOption } from "@yinfengwindy/shiori-sdk/t
 import { mountRoleComponent as mountTestComponent } from "../../../../client/src/roles/roleComponentTestHarness";
 import { createEmptyRoleForm } from "../app/appState";
 import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../plugins/pluginEnabledStateStore";
-import { createSettingsDraft } from "../settings/testFixtures";
 import type { DesktopApi } from "../../../src/bridge/shared";
 import type { RoleFormState } from "../shared/types";
 import { DesktopRoleDetailPage as RoleDetailPage } from "../client/roles/DesktopRoleDetailPage";
@@ -72,7 +71,6 @@ describe("RoleDetailPage", () => {
         let saved: RoleFormState | undefined;
         const view = await mountTestComponent(<DraftDetailPage onSave={(form) => { saved = form; }}/>, { windowGlobals: { miraDesktop: {
                     onEvent: () => () => { },
-                    readSettings: async () => ({ formData: createSettingsDraft() }),
                 } } });
         const button = (label: string) => {
             const found = Array.from(view.container.querySelectorAll("button")).find((item) => item.textContent === label);
@@ -131,7 +129,7 @@ describe("RoleDetailPage", () => {
     });
     it("saves the folded draft through the existing toolbar and resets all profile fields", async () => {
         let saved: RoleFormState | undefined;
-        const view = await mountTestComponent(<DraftDetailPage onSave={(form) => { saved = form; }}/>, {windowGlobals:{miraDesktop:{readSettings:async()=>({formData:createSettingsDraft()}),onEvent:()=>()=>undefined}}});
+        const view = await mountTestComponent(<DraftDetailPage onSave={(form) => { saved = form; }}/>, {windowGlobals:{miraDesktop:{onEvent:()=>()=>undefined}}});
         const button = (label: string) => {
             const found = Array.from(view.container.querySelectorAll("button")).find((item) => item.textContent === label);
             assert.ok(found, `Missing button: ${label}`);
@@ -166,8 +164,7 @@ describe("RoleDetailPage", () => {
         pluginRoleSettingsRegistry.register({ pluginId: "proactive", ...proactiveRoleSettings });
         setPluginEnabledSnapshot([{ id: "proactive", enabled: true, state: "ACTIVE" }]);
         let saved: RoleFormState | undefined;
-        const desktop: Pick<DesktopApi, "readSettings" | "onEvent"> = {
-            readSettings: async () => ({ configPath: "config.toml", formData: createSettingsDraft() }),
+        const desktop: Pick<DesktopApi, "onEvent"> = {
             onEvent: () => () => undefined,
         };
         const view = await mountTestComponent(<DraftDetailPage onSave={(form) => { saved = form; }}/>, {
@@ -257,7 +254,6 @@ describe("RoleDetailPage", () => {
         setPluginEnabledSnapshot([{ id: "affection", enabled: true, state: "ACTIVE" }]);
         const view = await mountTestComponent(pageElement({ activeRole: role }), { windowGlobals: { miraDesktop: {
                     onEvent: () => () => { },
-                    readSettings: async () => ({ formData: createSettingsDraft() }),
                     invoke: async ({ method }: {
                         method: string;
                     }) => ({

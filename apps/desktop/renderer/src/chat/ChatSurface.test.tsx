@@ -70,7 +70,7 @@ function ConversationFixture({ role, roleId, session, children }: { role: Client
     const sessions = createClientSessionStore({ request, scope: () => "desktop-test", storage });
     sessions.setRoles(role ? [role] : []);
     sessions.updateSession(roleId, () => session);
-    return { request, sessions, resources: desktopResources };
+    return { request, sessions, subscribeEvents: sessions.subscribeEvents, resources: desktopResources };
   });
   useLayoutEffect(() => {
     let current = true;

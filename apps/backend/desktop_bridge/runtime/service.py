@@ -29,6 +29,8 @@ from desktop_bridge.runtime.plugin_config import RuntimePluginConfig
 from desktop_bridge.runtime.plugin_management import RuntimePluginManagement
 from desktop_bridge.runtime.role_tasks import RuntimeRoleTasks
 from desktop_bridge.runtime.settings_form import settings_form_write
+from desktop_bridge.runtime.settings_requests import handle_settings_request
+from desktop_bridge.operation_context import PROCESS_EPOCH
 from desktop_bridge.service import DesktopBridgeService
 
 if TYPE_CHECKING:
@@ -146,6 +148,10 @@ class ReloadableDesktopService:
         if policy.handler is Handler.SETTINGS:
 
             async def compute_settings_result():
+                if method.startswith("settings.") or method.startswith("models."):
+                    return await handle_settings_request(
+                        self, method, payload, request_id
+                    )
                 result = (
                     self.status()
                     if method == "runtime.status"
@@ -380,7 +386,11 @@ class ReloadableDesktopService:
                 "id": request_id,
                 "type": "event",
                 "method": "runtime.applied",
-                "payload": {**result, "changed": changed},
+                "payload": {
+                    "epoch": PROCESS_EPOCH,
+                    "generation": result["generation"],
+                    "changed": changed,
+                },
             }
         )
 
@@ -394,9 +404,8 @@ class ReloadableDesktopService:
         event goes out even when the saving request was cancelled after the
         drain; the request itself only waits for it to keep the event ahead of
         its response. Only these plugins' renderer contexts, background entries
-        and native sessions are replaced; ``runtime.applied`` stays reserved
-        for a generation swap and refresh-only saves, so nothing else (roles,
-        other plugins) refreshes.
+        and native sessions are replaced. A committed write also invalidates
+        public settings with ``changed=False`` without retiring other contexts.
         """
         kernel = self.app.core.plugin_manager
         states = {view.plugin_id: view.state for view in kernel.views()}
@@ -443,6 +452,12 @@ class ReloadableDesktopService:
                 },
             }
         )
+        # Replacement also fires for rollback. Only an established committed
+        # receipt invalidates public settings; private restoration events stay intact.
+        if self.settings.operation(operation_id, PROCESS_EPOCH)["found"]:
+            await self._notify_applied(
+                operation_id, {"generation": generation, "changed": False}
+            )
 
     async def _respond_or_apply_error(self, request_id: str, method: str, compute):
         """Runs one SETTINGS/PLUGIN_CONFIG/PLUGIN_MANAGEMENT handler.

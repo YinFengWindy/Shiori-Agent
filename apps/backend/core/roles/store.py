@@ -37,6 +37,7 @@ class RoleStore:
         self.assets_dir = self._repository.assets_dir
         self.manifest_path = self._repository.manifest_path
         self._lock = self._repository.lock
+        self._model_catalog: Callable[[], set[str]] | None = None
         self._assets = RoleAssetStore(self.roles_dir, self.assets_dir)
         self.extensions = RoleExtensions(self._repository)
         self.accounts = AccountRegistry(
@@ -62,6 +63,19 @@ class RoleStore:
                 account.record for account in self.accounts.list(role_id=role_id)
             ),
         )
+
+    def set_model_catalog(self, source: Callable[[], set[str]]) -> None:
+        """Validate assignments against the stable settings owner's committed registry."""
+        self._model_catalog = source
+
+    def _validate_model_bindings(self, values: dict[str, Any]) -> None:
+        if self._model_catalog is None:
+            return
+        available = self._model_catalog()
+        for key in ("dialogue_model_registration_id", "visual_model_registration_id"):
+            if value := values.get(key):
+                if value not in available:
+                    raise ValueError("角色引用了不存在的模型注册")
 
     @property
     def lock(self):
@@ -131,6 +145,7 @@ class RoleStore:
                 raise ValueError(f"role 已存在: {resolved_id}")
             now = now_iso()
             resolved_runtime_config = dict(runtime_config or {})
+            self._validate_model_bindings(resolved_runtime_config)
             # Persist explicit absence so a later startup migration cannot bind it.
             resolved_runtime_config.setdefault(
                 "dialogue_model_registration_id",
@@ -307,6 +322,16 @@ class RoleStore:
                         asset_category_bindings[key] = (
                             value if value is not None else default_id
                         )
+                self._validate_model_bindings(
+                    {
+                        **{
+                            key: value
+                            for key, value in (runtime_config or {}).items()
+                            if value != role.runtime_config.get(key)
+                        },
+                        **(runtime_patch or {}),
+                    }
+                )
                 self._update_fields(
                     role,
                     name=name,

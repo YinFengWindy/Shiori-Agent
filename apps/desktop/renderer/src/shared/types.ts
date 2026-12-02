@@ -2,7 +2,7 @@ import type { SessionMessagePage, SessionSummary } from "@yinfengwindy/shiori-sd
 import type {
   SettingsFormData,
   SettingsSnapshot,
-} from "../../../src/bridge/shared.js";
+} from "../../../../client/src/settings/settingsPageTypes";
 
 /** Session type a channel declares; the desktop session is private. */
 export type RoleChatType = "private" | "group";

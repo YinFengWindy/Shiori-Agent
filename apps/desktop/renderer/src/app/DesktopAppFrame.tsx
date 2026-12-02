@@ -25,7 +25,7 @@ import { SidebarTrackContent, type SidebarViewState } from "./SidebarTrackConten
 import { previewFromSessionMessages } from "../roles/roleChatPreview";
 import { usePluginUiVisibility } from "./usePluginUiVisibility";
 import { SettingsPage } from "../settings/SettingsPage";
-import type { SettingsPageController } from "../settings/useSettingsPageController";
+import type { SettingsPageController } from "../../../../client/src/settings/useSettingsPageController";
 import { type SettingsSectionId } from "../settings/SettingsSidebar";
 import { cx, ghostButtonClass, type RoleAssetCategory, type SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { sidebarTrackMotionClass } from "../shared/styles";

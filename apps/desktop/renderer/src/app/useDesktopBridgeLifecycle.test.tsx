@@ -19,7 +19,7 @@ const role: ClientRole = {
 
 async function mountLifecycle({ health = "online", initialOpen = Promise.resolve(true) } = {}) {
   let listener!: (event: BridgeEvent) => void;
-  let serverTurn: string | null = "turn-1", watermark = 0, roleReads = 0, resets = 0;
+  let serverTurn: string | null = "turn-1", watermark = 0, resets = 0;
   const feedback = createFeedbackRecorder(), healthRef = { current: health };
   const healthChanges: string[] = [], invokedMethods: string[] = [], openedRoles: string[] = [];
   const identities: { connectionId: string; epoch: string }[] = [];
@@ -65,7 +65,7 @@ async function mountLifecycle({ health = "online", initialOpen = Promise.resolve
       setHealth,
       setBridgeError: ignore, feedback: feedback.reporter, healthRef,
       setWindowMaximized: ignore, setWindowVisible: ignore, activeRoleIdRef,
-      loadRolesFromBridge: async () => { roleReads++; return store.refreshRoles(); },
+      loadRolesFromBridge: store.refreshRoles,
       openRole: async roleId => { openedRoles.push(roleId); await initialOpen; return Boolean(await store.sync(roleId)); },
       buildNavigationEntry: () => ({ view: { kind: "chat" }, activeRoleId: "mira", settingsSection: "models", settingsSubsection: "" }),
       pushNavigationEntry: ignore,
@@ -75,11 +75,12 @@ async function mountLifecycle({ health = "online", initialOpen = Promise.resolve
   await view.render(<Harness />);
   return {
     ...view, store, feedback, healthRef, healthChanges, invokedMethods, openedRoles, identities,
-    roleReads: () => roleReads, resets: () => resets, ready: () => lifecycle.ready,
+    roleReads: () => invokedMethods.filter(method => method === "roles.list").length, resets: () => resets, ready: () => lifecycle.ready,
     beginTurn: async (turnId: string) => { serverTurn = turnId; await act(async () => { await store.sync("mira"); }); },
     async emit(method: string, payload: BridgeEvent["payload"] = {}) {
-      const business = method.startsWith("chat.");
-      const body = business ? { session_key: "role:mira", turn_id: "turn-1", ...payload } : payload;
+      const business = method.startsWith("chat.") || method === "runtime.applied";
+      const body = method.startsWith("chat.") ? { session_key: "role:mira", turn_id: "turn-1", ...payload }
+        : method === "runtime.applied" ? { epoch: "test-epoch", ...payload } : payload;
       await act(async () => listener({ id: "event", type: "event", method, payload: body,
         ...(business ? { connection_id: "test-connection", epoch: "test-epoch", watermark: ++watermark } : {}) }));
     },
@@ -143,11 +144,17 @@ for (const method of ["plugins.changed", "plugins.reloaded"]) {
 
 it("trust activation preserves the shared running turn and streamed thinking", async () => {
   const view = await mountLifecycle();
+  const applied: number[] = [];
+  const off = view.store.subscribeEvents(notification => {
+    if (notification.type === "event" && notification.event.method === "runtime.applied") applied.push(notification.event.payload.generation);
+  });
   try {
     await view.beginTurn("supplement");
     await view.emit("chat.delta", { turn_id: "supplement", content_delta: "current reply", thinking_delta: "reasoning" });
     const current = view.store.readSession("mira"), beforeRoles = view.roleReads(), beforeResets = view.resets();
     await view.emit("runtime.applied", { generation: 2, changed: true });
+    await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 220)); });
+    assert.deepEqual(applied, [2]);
     assert.equal(view.roleReads(), beforeRoles + 1);
     assert.equal(view.resets(), beforeResets);
     assert.equal(view.store.readSession("mira"), current);
@@ -155,5 +162,5 @@ it("trust activation preserves the shared running turn and streamed thinking", a
     await view.emit("chat.delta", { turn_id: "supplement", content_delta: " continued", thinking_delta: " continued" });
     assert.equal(view.store.readSession("mira")?.messages.at(-1)?.content, "current reply continued");
     assert.equal(view.store.readSession("mira")?.messages.at(-1)?.reasoning_content, "reasoning continued");
-  } finally { await view.close(); }
+  } finally { off(); await view.close(); }
 });
