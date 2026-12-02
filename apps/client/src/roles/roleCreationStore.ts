@@ -181,7 +181,9 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         if (old) {
             if (!await discard([old], current)) return;
         }
-        if (current()) publish({ ...state, form: { ...state.form, avatarSource: "" } });
+        if (current() && state.form.avatarSource === old) {
+            publish({ ...state, form: { ...state.form, avatarSource: "" } });
+        }
     }
     async function previewRoleCard() {
         if (pending || state.creating || state.status !== "editing") {

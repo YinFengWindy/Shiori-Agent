@@ -125,6 +125,31 @@ test("avatar cancellation or preparation failure preserves the current draft and
     await owner.clearAvatar();
     assert.equal(owner.getSnapshot().form.avatarSource, "");
 });
+
+test("clearing an earlier avatar preserves a replacement selected while cleanup waits and submits that replacement", async () => {
+    const { services, next } = roleHarness(), cleanup = deferred<void>(), entered = deferred<void>();
+    let discards = 0;
+    const owner = createRoleCreationStore(services, avatarHost(async () => {
+        if (++discards === 1) {
+            entered.resolve();
+            await cleanup.promise;
+        }
+    }));
+    await owner.pickAvatar();
+    const clearing = owner.clearAvatar();
+    await entered.promise;
+    assert.equal(await owner.pickAvatar(), true);
+    assert.equal(owner.getSnapshot().form.avatarSource, "avatar-2");
+    cleanup.resolve();
+    assert.equal(await clearing, true);
+    assert.equal(owner.getSnapshot().form.avatarSource, "avatar-2");
+    owner.updateForm(form => ({ ...form, name: "Joye", profile: { character: { behavior_rules: "rules" } } }));
+    const creating = owner.submit(), request = await next("roles.create");
+    assert.equal(request.payload.avatar_attachment_id, "avatar-2");
+    request.ok({ role: testRole(owner.getSnapshot().targetId) });
+    assert.equal((await creating)?.id, owner.getSnapshot().targetId);
+});
+
 test("failed import cancellation keeps its token and upload until cleanup succeeds", async () => {
     const { services, next } = roleHarness(), discarded: string[][] = [];
     const owner = createRoleCreationStore(services, testHost({ selectFiles: async () => [{ id: "selection", name: "role.charx", size: 1, mime_type: "application/zip", previewUrl: null }], prepareFile: async () => ({ attachment_id: "card-upload", resource: testResource(), purpose: "role_card", expires_at: "later" }), discardAttachments: async (ids) => { discarded.push(ids); } }));
