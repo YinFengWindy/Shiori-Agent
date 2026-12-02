@@ -57,6 +57,7 @@ export function createChatSessionEvents<S extends ChatSession>(
     if (["session.updated", "chat.message", "chat.done", "chat.error", "chat.cancelled"].includes(event.method)) {
       if (["chat.done", "chat.error", "chat.cancelled"].includes(event.method) && operations.active(roleId)?.turnId === turnId) {
         const cancelling = operations.active(roleId)?.cancelling;
+        if (event.method === "chat.done") failures.delete(roleId);
         operations.turn(roleId, null);
         const ended = event.method === "chat.done" ? finishChatStream(current, {
           total_tokens: typeof p.total_tokens === "number" ? p.total_tokens : undefined,
@@ -103,8 +104,15 @@ export function createChatSessionEvents<S extends ChatSession>(
     const failure = failures.get(roleId), session = state.read(roleId);
     if (!failure || !session) return;
     const user = [...session.messages].reverse().find(message => message.role === "user");
-    if (operations.active(roleId) || !user || !(failure.userId && user.id === failure.userId
+    if (!user || !(failure.userId && user.id === failure.userId
       || failure.clientId && user.metadata?.client_message_id === failure.clientId)) { failures.delete(roleId); return; }
+    // Retry keeps the same persisted user. A newer persisted assistant result
+    // retires the old failure even when its terminal event was missed.
+    if (session.messages.slice(session.messages.lastIndexOf(user) + 1).some(message => message.role === "assistant" && message.id
+      && message.metadata?.turn_id && message.metadata.turn_id !== failure.turnId && !message.metadata.interrupted_reply)) {
+      failures.delete(roleId); return;
+    }
+    if (operations.active(roleId)) return;
     const rows = failure.rows.filter(row => !session.messages.some(message => message.role === row.role && message.metadata?.turn_id === failure.turnId));
     if (rows.length) state.write(roleId, { ...session, messages: [...session.messages, ...rows] });
   }

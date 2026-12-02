@@ -26,7 +26,11 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   let connection: { connectionId: string; epoch: string } | undefined;
   let identifying: Promise<boolean> | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-  function report(message: string, roleId = visibleRole, failure?: unknown) {
+  const errorOwners = new Map<string, { source: "read" | "action" | null }>();
+  function publishError(message: string, roleId: string, failure: unknown, source: "read" | "action") {
+    // A fresh owner also records repeated text and explicit clearing, so an old
+    // read cannot settle a later failure merely because their messages match.
+    errorOwners.set(roleId, { source: message ? source : null });
     const snapshot = state.getSnapshot();
     if ((snapshot.errors[roleId] ?? "") !== message) {
       const errors = { ...snapshot.errors };
@@ -34,6 +38,20 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       state.update({ ...snapshot, errors });
     }
     if (message) options.onError?.(message, roleId, failure instanceof BridgeError ? failure : undefined);
+  }
+  function report(message: string, roleId = visibleRole, failure?: unknown) { publishError(message, roleId, failure, "action"); }
+  function beginRead(roleId: string) {
+    const previous = errorOwners.get(roleId);
+    return {
+      failed(error: unknown) {
+        if (errorOwners.get(roleId) === previous && previous?.source !== "action") {
+          publishError(error instanceof Error ? error.message : String(error), roleId, error, "read");
+        }
+      },
+      recovered() {
+        if (previous?.source === "read" && errorOwners.get(roleId) === previous) report("", roleId);
+      },
+    };
   }
   function updateSession(roleId: string, update: (current: SessionPayload | null) => SessionPayload | null) {
     const snapshot = state.getSnapshot(), current = snapshot.sessions[roleId] ?? null, next = update(current);
@@ -65,7 +83,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     activeRole: () => visibleRole,
     roleIds: () => Object.keys(state.getSnapshot().sessions),
     activeTurn: roleId => state.getSnapshot().turns[roleId],
-    turn, report,
+    turn, report, beginRead,
     invalidateSessions: () => state.update({ ...state.getSnapshot(), sessions: {}, turns: {} }),
     accepted: operation => {
       if (options.onAccepted) options.onAccepted(operation);
@@ -80,6 +98,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       return entries.length === Object.keys(values).length ? values : Object.fromEntries(entries);
     };
     for (const id of removed) owner.invalidate(id);
+    for (const id of errorOwners.keys()) if (!ids.has(id)) errorOwners.delete(id);
     const sessions = prune(snapshot.sessions), turns = prune(snapshot.turns), errors = prune(snapshot.errors), unreadCounts = prune(snapshot.unreadCounts);
     if (sessions !== snapshot.sessions || turns !== snapshot.turns || errors !== snapshot.errors || unreadCounts !== snapshot.unreadCounts) {
       state.update({ ...snapshot, sessions, turns, errors, unreadCounts });
@@ -98,7 +117,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     // Ready may precede the asynchronous identity query. Its trusted connection
     // remains authoritative when that query establishes the scope for the first time.
     if (connection) owner.observeConnection(connection);
-    state.reset(scope);
+    errorOwners.clear(); state.reset(scope);
   }
   function identify(): Promise<boolean> {
     if (identifying) return identifying;
@@ -169,7 +188,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       disconnect(); connection = next; owner.observeConnection(next);
     },
     disconnect,
-    revoke() { const scope = state.getSnapshot().scope; disconnect(); owner.revoke(scope); state.reset(""); },
+    revoke() { const scope = state.getSnapshot().scope; disconnect(); owner.revoke(scope); errorOwners.clear(); state.reset(""); },
     observeRole, refreshRoles, sync, loadOlder, send, cancel, retry,
     receive, report, updateSession, setRoles, retainRoles,
     removeRole(roleId: string) { owner.invalidate(roleId); setRoles(roles => roles.filter(role => role.id !== roleId)); },

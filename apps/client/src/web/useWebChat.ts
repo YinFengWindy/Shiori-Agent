@@ -73,8 +73,9 @@ export function useWebChat() {
         throw new ClientApiError("连接实例已改变，请重新配对", "unauthorized", "rejected");
       }
       store.resetConnection({ connectionId: ready.connection_id, epoch: ready.epoch });
-      await store.refreshRoles();
+      const roles = await store.refreshRoles();
       if (generation !== authorization.generation) return;
+      if (roles === null) { setStatus("offline"); return; }
       if (!changed && roleRef.current) await store.sync(roleRef.current);
       if (generation === authorization.generation) setStatus("ready");
     } catch (error) {

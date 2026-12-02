@@ -38,6 +38,8 @@ export type ChatState<S extends ChatSession> = {
   activeTurn(roleId: string): { turnId: string; cancelling: boolean } | undefined;
   turn(roleId: string, value: { turnId: string; cancelling: boolean } | null): void;
   report(message: string, roleId?: string, failure?: unknown): void;
+  /** A successful read may settle only the read failure that preceded it. */
+  beginRead(roleId: string): { failed(error: unknown): void; recovered(): void };
   invalidateSessions?(): void;
   accepted?(operation: PendingOperation): void;
 };

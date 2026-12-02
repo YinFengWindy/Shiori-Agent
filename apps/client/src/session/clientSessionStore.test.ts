@@ -150,12 +150,87 @@ test("unknown send outcomes keep the journal and reuse the same IDs only on an e
     const journal = new OperationJournal(view.local);
     assert.equal(journal.list("instance:device").length, 1);
     assert.equal(view.store.readSession("joye")?.messages.length, 1);
+    const recovery = view.store.sync("joye"), read = await view.next("session.sync");
+    read.ok(snapshot());
+    const receipt = await view.next("chat.operation");
+    receipt.ok({ found: false, operation_id: first.payload.operation_id });
+    assert.ok(await recovery);
+    assert.match(view.store.getSnapshot().errors.joye ?? "", /尚未确认接纳/);
+    assert.equal(journal.list("instance:device").length, 1);
     const retrying = view.store.send("joye", request), retry = await view.next("chat.send");
     assert.deepEqual(retry.payload, first.payload);
     retry.ok({ ...accepted(retry.payload), status: "completed" });
     assert.equal(await retrying, true);
     assert.equal(journal.list("instance:device").length, 0);
     assert.deepEqual(view.store.readSession("joye")?.messages.map(message => message.id), ["user-1"]);
+  } finally { view.close(); }
+});
+
+test("successful current reads settle their old read error but preserve a newer error with the same text", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    view.store.setRoles([role("joye")]);
+    const reading = view.store.sync("joye"), failed = await view.next("session.sync");
+    failed.fail({ code: "internal_error", message: "temporary read failure" });
+    assert.equal(await reading, null);
+    assert.equal(view.store.getSnapshot().errors.joye, "temporary read failure");
+    view.store.disconnect();
+    view.store.resetConnection({ connectionId: "connection-1", epoch: "epoch-1" });
+    await view.open();
+    assert.equal(view.store.getSnapshot().errors.joye, undefined);
+
+    const failingAgain = view.store.sync("joye"), failedAgain = await view.next("session.sync");
+    failedAgain.fail({ code: "internal_error", message: "same diagnostic" });
+    await failingAgain;
+    const recovered = view.store.sync("joye"), recovery = await view.next("session.sync");
+    view.store.report("same diagnostic", "joye");
+    recovery.ok(snapshot());
+    assert.ok(await recovered);
+    assert.equal(view.store.getSnapshot().errors.joye, "same diagnostic");
+  } finally { view.close(); }
+});
+
+test("a failed turn survives rejected and uncertain retry, then retires after the same user succeeds", async () => {
+  const view = harness();
+  const user: ClientMessage = { id: "u1", seq: 1, role: "user", content: "hello" };
+  const page = { ...snapshot().page, messages: [user] };
+  try {
+    await view.open({ page, active_turn: { turn_id: "failed", status: "running" } });
+    assert.equal(view.store.receive({ method: "chat.error", connection_id: "connection-1", epoch: "epoch-1", watermark: 1,
+      payload: { session_key: "role:joye", turn_id: "failed", message: "old failure" } }), true);
+    const afterFailure = await view.next("session.sync");
+    afterFailure.ok(snapshot("joye", { page, watermark: 1, observed_watermark: 1 }));
+    await tick();
+    const errorKey = () => findRetryableChatErrorKey(view.store.readSession("joye")!.messages);
+    const rejected = view.store.retry("joye", errorKey()), rejection = await view.next("chat.retry");
+    rejection.fail({ code: "invalid_request", message: "retry rejected", details: { request_outcome: "rejected" } });
+    assert.equal(await rejected, false);
+    await view.open({ page, watermark: 1, observed_watermark: 1 });
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.content, "old failure");
+
+    const uncertain = view.store.retry("joye", errorKey()), lost = await view.next("chat.retry");
+    lost.reject(new Error("acknowledgement lost"));
+    const reconcile = await view.next("session.sync");
+    reconcile.ok(snapshot("joye", { page, watermark: 1, observed_watermark: 1 }));
+    assert.equal(await uncertain, false);
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.content, "old failure");
+    assert.match(view.store.getSnapshot().errors.joye ?? "", /重试结果尚未确认/);
+
+    const retrying = view.store.retry("joye", errorKey()), retry = await view.next("chat.retry");
+    retry.ok({ session: summary(), message: user, turn_id: retry.payload.turn_id, events: [] });
+    assert.equal(await retrying, true);
+    assert.equal(view.store.receive({ method: "chat.done", connection_id: "connection-1", epoch: "epoch-1", watermark: 2,
+      payload: { session_key: "role:joye", role_id: "joye", turn_id: retry.payload.turn_id, reply: "successful retry", thinking: null,
+        tools_used: [], total_tokens: 10, thinking_duration_ms: 0 } }), true);
+    const done = await view.next("session.sync");
+    assert.equal(typeof retry.payload.turn_id, "string");
+    const turnId = String(retry.payload.turn_id);
+    done.ok(snapshot("joye", { watermark: 2, observed_watermark: 2, page: { ...page,
+      messages: [user, { id: "a1", seq: 2, role: "assistant", content: "successful retry", metadata: { turn_id: turnId } }] } }));
+    await tick();
+    assert.deepEqual(view.store.readSession("joye")?.messages.map(message => message.role), ["user", "assistant"]);
+    assert.equal(view.pending.filter(item => item.method === "chat.send").length, 0);
   } finally { view.close(); }
 });
 

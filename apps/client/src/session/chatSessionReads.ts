@@ -20,7 +20,8 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
     if (refreshes.has(roleId)) { dirty.add(roleId); return refreshes.get(roleId)!; }
     const queued = scheduled.get(roleId);
     if (queued !== undefined) { clearTimeout(queued); scheduled.delete(roleId); }
-    const life = lifetime;
+    const life = lifetime, recovery = state.beginRead(roleId);
+    let reading = false, readGeneration = generations.get(roleId);
     const work = (async () => {
       let session: S;
       let checkedWatermark = false, passes = 0;
@@ -28,9 +29,12 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
         dirty.delete(roleId);
         invalidate(roleId);
         const generation = generations.get(roleId);
+        readGeneration = generation;
+        reading = true;
         const snapshot = await transport.sync(roleId);
         if (life !== lifetime || generation !== generations.get(roleId)) return null;
         if (acceptSnapshot && !acceptSnapshot(snapshot)) return null;
+        reading = false;
         const restarted = Boolean(epoch && epoch !== snapshot.epoch);
         if (restarted) {
           snapshots.clear();
@@ -58,9 +62,13 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
         await afterSync?.(roleId);
         if (life !== lifetime) return null;
       } while (dirty.has(roleId) && ++passes < 2);
+      recovery.recovered();
       return state.read(roleId) ?? session;
     })().catch((error: unknown) => {
-      if (life === lifetime) state.report(error instanceof Error ? error.message : String(error), roleId, error);
+      if (life === lifetime && readGeneration === generations.get(roleId)) {
+        if (reading) recovery.failed(error);
+        else state.report(error instanceof Error ? error.message : String(error), roleId, error);
+      }
       return null;
     }).finally(() => {
       if (refreshes.get(roleId) !== work) return;
@@ -77,7 +85,7 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
   async function loadOlder(roleId: string): Promise<boolean> {
     const current = state.read(roleId), page = current?.pagination;
     if (!current || !page?.has_more || page.next_before_seq == null || loading.has(roleId)) return false;
-    const life = lifetime, generation = generations.get(roleId) ?? 0;
+    const life = lifetime, generation = generations.get(roleId) ?? 0, recovery = state.beginRead(roleId);
     loading.add(roleId);
     try {
       const result = await transport.page(roleId, page.next_before_seq, page.limit);
@@ -87,8 +95,9 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
       if (!latest || latest.key !== current.key) return false;
       const messages = result.page.messages.reduce((rows, item) => mergeSessionMessage(rows, item), latest.messages);
       state.write(roleId, { ...latest, messages, pagination: getSessionPaginationState(result.page) });
+      recovery.recovered();
       return true;
-    } catch (error) { if (life === lifetime) state.report(error instanceof Error ? error.message : String(error), roleId, error); return false; }
+    } catch (error) { if (life === lifetime && generation === (generations.get(roleId) ?? 0)) recovery.failed(error); return false; }
     finally { if (life === lifetime) loading.delete(roleId); }
   }
   return {
