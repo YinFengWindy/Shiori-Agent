@@ -7,6 +7,7 @@ import { InlineError } from "../shared/feedback/InlineError";
 import { compactIconButtonClass, dialogBackdropClass } from "../shared/styles";
 import { RoleCardExportPreview } from "./RoleCardExportPreview";
 import { RoleCardExportDetails } from "./RoleCardExportDetails";
+import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
 
 const secondaryButton = cx(ghostButtonSurfaceClass, compactButtonSizeClass);
 
@@ -18,6 +19,7 @@ export function RoleCardExportDialog({ controller }: { controller: ReturnType<ty
   if (state && shown !== state) setShown(state);
   const content = state ?? shown;
   const busy = content?.status === "saving";
+  useClientOverlay(Boolean(state), { dismiss: close, canDismiss: () => !busy });
   const preview = content?.preview;
   return <Dialog.Root open={Boolean(state)} onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>

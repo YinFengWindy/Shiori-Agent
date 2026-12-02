@@ -9,12 +9,12 @@ import { SettingsSubsectionNav } from "./SettingsSubsectionNav";
 import type { SettingsSectionId } from "./SettingsSidebar";
 import { resolveSettingsSubsectionId } from "./settingsSectionMetadata";
 import type { SettingsSubsection } from "./settingsPageTypes";
-import { useSettingsPageController } from "./useSettingsPageController";
+import type { SettingsPageController } from "./useSettingsPageController";
 import { cardClass, cx } from "@yinfengwindy/shiori-sdk";
 import { InlineError } from "../shared/feedback/InlineError";
 
 type SettingsPageProps = {
-  bridgeReady: boolean;
+  controller: SettingsPageController;
   section: SettingsSectionId;
   /** Hides a plugin's section immediately once its plugin is disabled (issue #174 AC 3). */
   isSectionVisible: (sectionId: SettingsSectionId) => boolean;
@@ -42,7 +42,7 @@ type SettingsPageProps = {
  * declared subsections.
  */
 export function SettingsPage({
-  bridgeReady,
+  controller,
   section,
   isSectionVisible,
   isPluginEnabled,
@@ -75,7 +75,7 @@ export function SettingsPage({
   }
   return (
     <EditableSettingsPage
-      bridgeReady={bridgeReady}
+      controller={controller}
       currentSectionEntry={entry}
       visibleSubsections={entry?.subsections ?? []}
       currentSubsectionId={currentSubsectionId}
@@ -129,7 +129,7 @@ function StandaloneSettingsPage({ entry, currentSubsectionId, onSelect }: {
 }
 
 type EditableSettingsPageProps = {
-  bridgeReady: boolean;
+  controller: SettingsPageController;
   currentSectionEntry: EditorSettingsSectionEntry | undefined;
   visibleSubsections: SettingsSubsection[];
   currentSubsectionId: string | null;
@@ -137,14 +137,12 @@ type EditableSettingsPageProps = {
 };
 
 function EditableSettingsPage({
-  bridgeReady,
+  controller,
   currentSectionEntry,
   visibleSubsections,
   currentSubsectionId,
   onChangeSubsection,
 }: EditableSettingsPageProps) {
-  const controller = useSettingsPageController({ bridgeReady });
-
   if (controller.loadError) {
     return (
       <section className={cx(settingsPageSurfaceClass, "grid h-full place-items-center")} data-testid="settings-page">

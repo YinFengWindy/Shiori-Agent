@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { act } from "react";
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 
 type Request = { method: string; payload: Record<string, unknown> };
 

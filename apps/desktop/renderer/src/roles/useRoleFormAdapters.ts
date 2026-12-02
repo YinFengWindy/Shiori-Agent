@@ -1,4 +1,5 @@
 import type React from "react";
+import { useState } from "react";
 import type { RoleFormState } from "../shared/types";
 
 type MutableValue<T> = { current: T };
@@ -13,11 +14,18 @@ export function useRoleFormAdapters({
   roleFormRef,
   setRoleForm,
 }: UseRoleFormAdaptersArgs) {
+  const [editorLifetime, setEditorLifetime] = useState(0);
   function updateRoleForm(next: React.SetStateAction<RoleFormState>): void {
     const resolved = typeof next === "function" ? next(roleFormRef.current) : next;
     roleFormRef.current = resolved;
     setRoleForm(resolved);
   }
 
-  return { updateRoleForm };
+  /** Accepts a fresh persisted baseline or explicit reset, invalidating old confirmations. */
+  function replaceRoleForm(next: RoleFormState): void {
+    updateRoleForm(next);
+    setEditorLifetime(value => value + 1);
+  }
+
+  return { updateRoleForm, replaceRoleForm, editorLifetime };
 }

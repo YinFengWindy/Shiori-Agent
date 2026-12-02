@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
 
 import { CloseIcon, DocumentIcon } from "../shared/icons";
 import {
@@ -61,17 +62,13 @@ export function RoleCardImportPreviewDialog({
   selections,
   onSelectEmotion,
 }: RoleCardImportPreviewDialogProps) {
+  useClientOverlay(open, { dismiss: onClose });
   useEffect(() => {
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", closeOnEscape);
     };
   }, [onClose, open]);
 

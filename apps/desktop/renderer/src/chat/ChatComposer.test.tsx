@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { changeInputValue } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent, TestClientNavigation } from "../shared/testing/clientNavigation";
 import { ChatComposer } from "./ChatComposer";
 import { getChatDraft, getChatDraftKey, updateChatDraft } from "./chatDraftStore";
 import { getFeedbackSnapshot, resetFeedback } from "../shared/feedback/feedbackStore";
@@ -94,7 +95,7 @@ function renderChatComposer({
   cancelling = false,
 }: { sending?: boolean; cancelling?: boolean } = {}): string {
   return renderToStaticMarkup(
-    <ChatComposer
+    <TestClientNavigation><ChatComposer
       activeRoleId="mira"
       sessionKey="role:mira"
       bridgeReady
@@ -103,7 +104,7 @@ function renderChatComposer({
       onSendMessage={async () => true}
       onCancelChat={() => undefined}
       onJumpToMessage={() => undefined}
-    />,
+    /></TestClientNavigation>,
   );
 }
 

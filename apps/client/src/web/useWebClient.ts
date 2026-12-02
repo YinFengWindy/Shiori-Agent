@@ -1,22 +1,21 @@
 import { createWebFiles } from "./webFiles";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
-import type { ChatSendRequest } from "../shared/types";
 import { isRecord } from "../shared/isRecord";
 import { WebConnection, publicJson } from "./connection";
 import { ClientApiError, createClientApi } from "../api/clientApi";
 import { createClientSessionStore } from "../session/clientSessionStore";
-import { useClientSessionSnapshot } from "../session/useClientSessionSnapshot";
 import { clearChatDraftScope } from "../chat/chatDraftStore";
 import { clearChatAttachmentScope } from "../chat/chatAttachmentPreparation";
 import { createWebAuthorization } from "./webAuthorization";
 
-/** Authentication, device resources and navigation; the shared store owns business state. */
-export function useWebChat() {
+/** Owns the browser connection and authorization; route changes never replace business owners. */
+export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: string; onAuthorizationChanged(): void }) {
   const [status, setStatus] = useState<"connecting" | "pairing" | "ready" | "offline">("connecting");
   const [authError, setAuthError] = useState("");
-  const [roleId, setRoleId] = useState("");
+  const [lifetime, setLifetime] = useState(() => crypto.randomUUID());
   const roleRef = useLatestRef(roleId);
+  const resetRoute = useLatestRef(onAuthorizationChanged);
   const [identity, setIdentity] = useState({ instanceId: "", deviceId: "" });
   const authorization = useMemo(() => createWebAuthorization(), []);
   const media = authorization.media;
@@ -36,26 +35,21 @@ export function useWebChat() {
     onMedia: authorization.registerMedia,
   }), [api, authorization]);
   const files = useMemo(() => createWebFiles(api.request, media), [api, media]);
-  const snapshot = useClientSessionSnapshot(store);
+  const services = useMemo(() => ({ request: api.request, sessions: store, resources: media }), [api, store, media]);
   function clearAuthorization() {
     if (authorization.scope) {
       clearChatDraftScope(authorization.scope);
       clearChatAttachmentScope(authorization.scope);
     }
     store.revoke(); authorization.clear(); connection.close();
-    setRoleId(""); setIdentity({ instanceId: "", deviceId: "" });
+    resetRoute.current();
+    setLifetime(crypto.randomUUID()); setIdentity({ instanceId: "", deviceId: "" });
   }
   function report(error: unknown) { setAuthError(error instanceof Error ? error.message : String(error)); }
   useEffect(() => {
     const off = connection.subscribe(store.receive);
     return () => { off(); store.disconnect(); connection.close(); };
   }, [connection, store]);
-  useEffect(() => {
-    const observe = () => store.observeRole(roleId, document.visibilityState !== "hidden");
-    observe();
-    document.addEventListener("visibilitychange", observe);
-    return () => document.removeEventListener("visibilitychange", observe);
-  }, [roleId, store]);
   async function connect() {
     const generation = authorization.advance();
     store.disconnect(); connection.close(); setStatus("connecting"); setAuthError("");
@@ -105,22 +99,11 @@ export function useWebChat() {
       await connect();
     } catch (error) { report(error); }
   }
-  async function openRole(id: string) {
-    setRoleId(id); store.observeRole(id, document.visibilityState !== "hidden");
-    await store.sync(id);
-  }
-  async function send(request: ChatSendRequest) { return status === "ready" && roleId ? store.send(roleId, request) : false; }
-  async function cancel() { if (status === "ready" && roleId) await store.cancel(roleId); }
-  async function retry(errorKey: string) { if (status === "ready" && roleId) await store.retry(roleId, errorKey); }
-  async function loadOlder() { return status === "ready" && roleId ? store.loadOlder(roleId) : false; }
-  async function refreshSession(): Promise<void> { if (status === "ready" && roleId) await store.sync(roleId); }
-  const active = snapshot.turns[roleId];
   return {
-    status, error: authError || snapshot.errors[roleId] || snapshot.errors[""] || "",
-    setError: (message: string) => store.report(message, roleId),
-    roles: snapshot.roles, roleId, session: snapshot.sessions[roleId] ?? null,
-    api, files, ...identity, draftScope: snapshot.scope, media, pairToken, pair, connect, openRole,
-    back: () => { store.observeRole(""); setRoleId(""); }, send, cancel, retry, loadOlder, refreshSession,
-    sending: Boolean(active), cancelling: active?.cancelling ?? false, unreadCounts: snapshot.unreadCounts,
+    status, authError, services, files, ...identity, media, pairToken, pair, connect, lifetime,
+    authorization,
   };
 }
+
+/** The browser adapter keeps its existing owners alive across navigation. */
+export type WebClient = ReturnType<typeof useWebClient>;

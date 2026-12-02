@@ -29,7 +29,6 @@ export type ClientHost = {
   draftScope?: string;
   enterToSend?: boolean;
   isAuthorized?: () => boolean;
-  registerOverlay?: (dismiss: () => void) => () => void;
   refreshMedia?: (references?: string[]) => Promise<void>;
 };
 

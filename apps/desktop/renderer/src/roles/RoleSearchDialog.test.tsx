@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { appearancePrefsStorageKey } from "../shared/appearancePrefs";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { resetAppearancePrefsCache } from "../shared/useAppearancePrefs";
 import { RoleSearchDialog } from "./RoleSearchDialog";
 

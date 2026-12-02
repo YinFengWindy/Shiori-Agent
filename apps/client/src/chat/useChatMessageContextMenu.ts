@@ -6,6 +6,7 @@ import {
   getKeyboardChatMessageContextMenuPoint,
 } from "./chatMessageContextMenuPlacement";
 import type { SessionMessage } from "@yinfengwindy/shiori-sdk";
+import { useClientOverlay } from "../navigation/ClientNavigation";
 
 /**
  * Owns the chat message context menu: where it opens and every way it closes.
@@ -35,6 +36,7 @@ export function useChatMessageContextMenu() {
     setMenu(null);
     if (origin?.isConnected) origin.focus({ preventScroll: true });
   }, []);
+  useClientOverlay(Boolean(menu), { dismiss: close });
 
   useEffect(() => {
     if (!menu) return undefined;
@@ -43,18 +45,13 @@ export function useChatMessageContextMenu() {
       if (panel && event.target instanceof Node && panel.contains(event.target)) return;
       dismiss();
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
     window.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("scroll", dismiss, true);
     window.addEventListener("resize", dismiss);
-    window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
-      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [close, dismiss, menu]);
 

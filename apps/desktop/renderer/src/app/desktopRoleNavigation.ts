@@ -66,10 +66,5 @@ export function createDesktopRoleNavigation({
     }
   }
 
-  async function refreshSession(): Promise<void> {
-    if (!activeRoleIdRef.current) return;
-    if (await openRole(activeRoleIdRef.current, null, { recordHistory: false })) feedback.success("对话已重新载入");
-  }
-
-  return { openRole, refreshSession, invalidatePendingNavigation: () => { openRoleRequestIdRef.current++; } };
+  return { openRole, invalidatePendingNavigation: () => { openRoleRequestIdRef.current++; } };
 }

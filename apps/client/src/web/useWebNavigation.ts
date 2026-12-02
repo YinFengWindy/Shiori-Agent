@@ -1,0 +1,42 @@
+import { useEffect, useRef } from "react";
+import { useLatestRef } from "@yinfengwindy/shiori-sdk";
+import type { ClientNavigation } from "../navigation/ClientNavigation";
+import { createWebHistory, type WebViewState } from "./webHistory";
+
+/** Bind browser events to the shell's history transaction, without owning a second route. */
+export function useWebNavigation(options: {
+  lifetime: string;
+  view: WebViewState;
+  navigation: ClientNavigation;
+  commit(view: WebViewState): void;
+  report(error: unknown): void;
+  /** Only the currently active editor can declare unload would lose changes. */
+  hasUnsavedChanges?: boolean;
+}) {
+  const latest = useLatestRef(options);
+  const owner = useRef<ReturnType<typeof createWebHistory> | null>(null);
+  useEffect(() => {
+    const controller = createWebHistory({
+      lifetime: options.lifetime, isCurrent: () => latest.current.lifetime === options.lifetime, history: window.history, url: () => location.href,
+      navigation: () => latest.current.navigation, view: () => latest.current.view,
+      commit: view => latest.current.commit(view), report: error => latest.current.report(error),
+    });
+    owner.current = controller;
+    const pop = (event: PopStateEvent) => controller.pop(event.state);
+    window.addEventListener("popstate", pop);
+    return () => { window.removeEventListener("popstate", pop); controller.dispose(); if (owner.current === controller) owner.current = null; };
+  }, [options.lifetime, options.navigation.overlays, latest]);
+  useEffect(() => {
+    if (!options.hasUnsavedChanges) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [options.hasUnsavedChanges]);
+  return {
+    openRole: (id: string) => { void owner.current?.openRole(id).catch(error => latest.current.report(error)); },
+    backToRoles: () => owner.current?.backToRoles(),
+    openImage: (key: string) => owner.current?.openImage(key),
+    closeImage: () => owner.current?.closeImage(),
+    goBack: () => owner.current?.goBack(),
+  };
+}

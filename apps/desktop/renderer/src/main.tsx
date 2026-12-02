@@ -1,8 +1,11 @@
 import {ClientHostProvider} from "../../../client/src/platform/ClientHost";
-import {desktopClientHost} from "./client/desktopClientHost";
+import {desktopClientHost, desktopResources} from "./client/desktopClientHost";
+import { ClientApplicationProvider } from "../../../client/src/application/ClientApplication";
+import { ClientNavigationProvider, useClientNavigation } from "../../../client/src/navigation/ClientNavigation";
+import { createDesktopClientApi } from "./client/desktopClientApi";
 import { DesktopPluginChatImageActions as PluginChatImageActions } from "./plugins/DesktopPluginChatImageActions";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { DesktopAppFrame } from "./app/DesktopAppFrame";
@@ -27,7 +30,6 @@ import { useDesktopUiEffects } from "./app/useDesktopUiEffects";
 import { useChatImageState } from "./app/useChatImageState";
 import { useChatInteractions } from "./app/useChatInteractions";
 import { useNavigationHistory } from "./app/useNavigationHistory";
-import { shouldGuardRoleEditorLeave, useLeaveGuard } from "./app/useLeaveGuard";
 import { useRoleManagement } from "./app/useRoleManagement";
 import { useRoleCreationController } from "./app/useRoleCreationController";
 import { useRoleSearch } from "./app/roleSearch";
@@ -56,6 +58,8 @@ import { type RoleWorkspaceSectionId } from "./roles/RoleWorkspaceSidebar";
 import { useRoleFormAdapters } from "./roles/useRoleFormAdapters";
 import { type SettingsSectionId } from "./settings/SettingsSidebar";
 import { useSettingsSubsectionMemory } from "./settings/useSettingsSubsectionMemory";
+import { useSettingsPageController } from "./settings/useSettingsPageController";
+import { pluginUiRegistry } from "./plugins/pluginUiRegistry";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { setInFlightChatTurns } from "./shared/chatTurnActivity";
 import { useLeftSidebarState } from "./shared/useLeftSidebarState";
@@ -81,7 +85,9 @@ function App(): React.ReactElement {
   const mascotEnabled = useMascotEnabled();
   const [bridgeError, setBridgeError] = useState("");
   const [activeRoleId, setActiveRoleId] = useState("");
-  const clientSession = useSharedChatSession(reportSendFailure);
+  const [request] = useState(() => createDesktopClientApi().request);
+  const clientSession = useSharedChatSession({ request, reportSendFailure });
+  const services = useMemo(() => ({ request, sessions: clientSession, resources: desktopResources }), [request, clientSession]);
   const clientSnapshot = useClientSessionSnapshot(clientSession);
   const { roles, unreadCounts } = clientSnapshot;
   const setRoles = clientSession.setRoles;
@@ -145,10 +151,6 @@ function App(): React.ReactElement {
   const activeSessionUpdatedAtForImages = activeSession?.updated_at ?? "";
   const lastNonSettingsViewRef = useDesktopViewSynchronization({
     mainView,
-    activeRoleId,
-    sessionLoaded: activeSession !== null,
-    windowVisible,
-    store: clientSession,
   });
 
   const roleWorkspaceViewActive =
@@ -164,7 +166,7 @@ function App(): React.ReactElement {
         : mainView.kind === "role-detail"
         ? "role-detail"
         : "roles-list";
-  const { updateRoleForm } = useRoleFormAdapters({
+  const { updateRoleForm, replaceRoleForm, editorLifetime } = useRoleFormAdapters({
     roleFormRef,
     setRoleForm,
   });
@@ -225,7 +227,7 @@ function App(): React.ReactElement {
     setActiveIllustration,
     setSelectedAvatarAsset,
     setSelectedChatBackground,
-    updateRoleForm,
+    updateRoleForm: replaceRoleForm,
   });
 
   const {
@@ -239,6 +241,7 @@ function App(): React.ReactElement {
     openRoleWorkspace,
     openPluginPage,
     navigateHistory,
+    peekHistory,
     pushNavigationEntry,
   } = useNavigationHistory({
     mainView,
@@ -258,7 +261,7 @@ function App(): React.ReactElement {
       detail: typeof failure.details?.detail === "string" ? failure.details.detail : undefined,
       action: chatSendFailureAction(failure, {
         chooseRoleModel: requestChatModelMenu,
-        openModelSettings: () => openSettingsWorkspace("models"),
+        openModelSettings: () => guardLeave(() => openSettingsWorkspace("models")),
       }),
       persona: chatSendFailurePersona(failure),
     });
@@ -267,12 +270,7 @@ function App(): React.ReactElement {
   const {
     removeCachedRoleSession,
     loadRolesFromBridge,
-    refreshSession,
-    cancelChatTurn,
-    retryFailedChatTurn,
     openRole,
-    sendMessage,
-    loadOlderMessages,
     loadMessagesAround,
     updateCommittedActiveSession,
     receiveChatEvent,
@@ -375,8 +373,6 @@ function App(): React.ReactElement {
     roleSelfView,
     visibleIllustrationUrl,
     activeSessionKey,
-    isVisibleChatSending,
-    isVisibleChatCancelling,
     headerTitle,
     chatImageHistory,
     resolvedChatImageRef,
@@ -500,13 +496,26 @@ function App(): React.ReactElement {
 
   // Every navigation intent below that can leave the role editor goes through
   // `guardLeave`, so unsaved role edits are never dropped silently.
-  const leaveGuard = useLeaveGuard({
-    active: shouldGuardRoleEditorLeave(mainView, roleFormDirty),
-    onDiscard: () => {
-      if (detailRole) updateRoleForm(createRoleFormFromRole(detailRole));
-    },
+  const navigation = useClientNavigation({
+    lifetime: `${clientSnapshot.scope}:${desktopResources.generation}`,
+    editor: (mainView.kind === "role-detail" || mainView.kind === "role-assets") && detailRole ? {
+      key: `role:${detailRole.id}:edit`, lifetime: editorLifetime, label: detailRole.name, dirty: roleFormDirty,
+      discard: () => updateRoleForm(createRoleFormFromRole(detailRole)),
+    } : null,
   });
-  const guardLeave = leaveGuard.guard;
+  function guardLeave(commit: () => void | Promise<void>, nextDraftKey: string | null = null): void {
+    void navigation.request({ nextDraftKey, commit }).catch(error => feedback.error(String(error)));
+  }
+  function navigateShellHistory(direction: "back" | "forward"): void {
+    const target = peekHistory(direction);
+    const targetView = target?.view;
+    const intent = target ? {
+      nextDraftKey: targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? `role:${targetView.roleId}:edit` : null,
+      commit: () => navigateHistory(direction, openRole),
+    } : null;
+    const action = direction === "back" ? navigation.requestBack(intent) : intent ? navigation.request(intent) : Promise.resolve(false);
+    void action.catch(error => feedback.error(String(error)));
+  }
   useDesktopNotificationNavigation({
     ready: bridgeLifecycle.ready && health === "online",
     guardNavigation: guardLeave,
@@ -554,19 +563,26 @@ function App(): React.ReactElement {
 
   async function resetRoleForm(): Promise<void> {
     if (!detailRole) return;
-    updateRoleForm(createRoleFormFromRole(detailRole));
+    replaceRoleForm(createRoleFormFromRole(detailRole));
     feedback.success("已重置角色表单");
   }
 
   const onboarding = useOnboardingController(openRole, bridgeLifecycle);
+  const settingsController = useSettingsPageController({
+    bridgeReady,
+    activate: onboarding.visible ? onboarding.settingsOpen : mainView.kind === "settings"
+      && pluginUiRegistry.getSettingsSection(settingsSection)?.kind === "editor",
+  });
   // The startup splash is the workspace's; the first-run guide has its own scene.
   const startupSplash = useStartupSplash(health, mascotEnabled && !onboarding.visible);
   if (onboarding.visible) {
-    return <OnboardingPage controller={onboarding} windowMaximized={windowMaximized} />;
+    return <ClientApplicationProvider services={services}><ClientNavigationProvider navigation={navigation}>
+      <OnboardingPage controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
+    </ClientNavigationProvider></ClientApplicationProvider>;
   }
 
   return (
-    <>
+    <ClientApplicationProvider services={services}><ClientNavigationProvider navigation={navigation}>
       <DesktopAppFrame
         sidebarCollapsed={leftSidebar.collapsed}
         windowMaximized={windowMaximized}
@@ -574,9 +590,9 @@ function App(): React.ReactElement {
         canGoForward={canGoForward}
         canRefreshSession={mainView.kind === "chat" && Boolean(activeRoleId)}
         onToggleSidebar={leftSidebar.toggle}
-        onGoBack={() => guardLeave(() => void navigateHistory("back", openRole))}
-        onGoForward={() => guardLeave(() => void navigateHistory("forward", openRole))}
-        onRefreshSession={() => void refreshSession()}
+        onGoBack={() => navigateShellHistory("back")}
+        onGoForward={() => navigateShellHistory("forward")}
+        onRefreshSession={() => void clientSession.sync(activeRoleId)}
         onOpenSettings={() => guardLeave(() => openSettingsWorkspace())}
         shellResizing={leftSidebar.resizing || chatLatestImageSidebar.resizing}
         sidebarState={{
@@ -590,6 +606,7 @@ function App(): React.ReactElement {
         }}
         mainView={mainView}
         settingsSection={settingsSection}
+        settingsController={settingsController}
         activeSettingsSubsections={settingsSubsectionMemory.activeSubsections}
         onChangeSettingsSubsection={updateSettingsSubsection}
         onBackToChat={() => guardLeave(() => openChatView())}
@@ -619,7 +636,6 @@ function App(): React.ReactElement {
         health={health}
         bridgeError={bridgeError}
         onRestartBridge={bridgeLifecycle.restartBridge}
-        activeRole={activeRole}
         activeSession={activeSession}
         chatLatestImagePath={resolvedChatImageRef}
         chatLatestImagePosition={selectedChatImagePosition}
@@ -633,25 +649,19 @@ function App(): React.ReactElement {
         headerTitle={headerTitle}
         highlightedMessageKey={highlightedMessageKey}
         onMessageNavigationTargetMounted={handleMessageNavigationTargetMounted}
-        isVisibleChatSending={isVisibleChatSending}
-        isVisibleChatCancelling={isVisibleChatCancelling}
         visibleIllustrationUrl={visibleIllustrationUrl}
         windowVisible={windowVisible}
         onGoToNextChatImage={selectNextChatImage}
         onGoToPreviousChatImage={selectPreviousChatImage}
         onOpenChatImageLightbox={openSelectedChatImageLightbox}
         onOpenChatImagePreview={openChatImagePreview}
-        onOpenRoleDetail={() => void openRoleDetail(activeRoleId)}
+        onOpenRoleDetail={() => guardLeave(() => openRoleDetail(activeRoleId), `role:${activeRoleId}:edit`)}
         onJumpToMessage={jumpToChatMessage}
         onBeginAttachmentDrag={beginAttachmentDrag}
         onCopyMessage={(content) => void copyChatMessage(content)}
-        onSendMessage={sendMessage}
-        onCancelChat={() => void cancelChatTurn(activeSessionKey, activeRoleId)}
-        onRetryFailedTurn={(errorKey) => void retryFailedChatTurn(errorKey)}
-        onLoadOlderMessages={loadOlderMessages}
         detailRole={detailRole}
         pendingRoleCardAction={pendingRoleCardAction}
-        onOpenRoleManagementDetail={(roleId) => guardLeave(() => void openRoleDetailWithTransition(roleId, () => void openRoleDetail(roleId)))}
+        onOpenRoleManagementDetail={(roleId) => guardLeave(() => void openRoleDetailWithTransition(roleId, () => void openRoleDetail(roleId)), `role:${roleId}:edit`)}
         onGoToRoleChat={(roleId) => guardLeave(() => {
           openChatView({ recordHistory: false });
           void openRole(roleId, null, { recordHistory: true });
@@ -675,7 +685,7 @@ function App(): React.ReactElement {
         roleForm={roleForm}
         roleFormDirty={roleFormDirty}
         savingRole={savingRole}
-        onOpenAssetsPage={() => void openRoleAssets(detailRoleId)}
+        onOpenAssetsPage={() => guardLeave(() => openRoleAssets(detailRoleId), `role:${detailRoleId}:edit`)}
         onOpenPluginSettings={(pluginId) => guardLeave(() => openSettingsWorkspace("plugins", { subsectionId: pluginId ?? undefined }))}
         onRoleModelChanged={() => void loadRolesFromBridge()}
         onUpdateRoleForm={updateRoleForm}
@@ -684,7 +694,7 @@ function App(): React.ReactElement {
         savingRoleAssets={savingRoleAssets}
         selectedAvatarAsset={selectedAvatarAsset}
         selectedChatBackground={selectedChatBackground}
-        onBackToRoleDetail={() => openRoleWorkspace({ kind: "role-detail", roleId: detailRoleId })}
+        onBackToRoleDetail={() => guardLeave(() => openRoleWorkspace({ kind: "role-detail", roleId: detailRoleId }), `role:${detailRoleId}:edit`)}
         onPickRoleAssets={(categoryId) => void pickRoleAssets(categoryId)}
         onUpdateRoleAssetOrganization={(categories, bindings, removedIllustrations) => updateRoleAssetOrganization(categories, bindings, removedIllustrations)}
         onRemoveRoleAsset={(path) => void removeRoleAsset(path)}
@@ -722,16 +732,18 @@ function App(): React.ReactElement {
         onAddSelectedChatImageToAssetLibrary={() => void addSelectedChatImageToAssetLibrary()}
         onCloseSelectedChatImageLightbox={closeSelectedChatImageLightbox}
         onLocateSelectedChatImageMessage={locateSelectedChatImageMessage}
-        leaveConfirmOpen={leaveGuard.confirming}
-        leaveRoleName={detailRole?.name ?? ""}
-        onConfirmLeave={leaveGuard.confirmLeave}
-        onCancelLeave={leaveGuard.cancelLeave}
+        leaveConfirmOpen={Boolean(navigation.confirmation)}
+        leaveRoleName={navigation.confirmation?.label ?? ""}
+        leaveBusy={navigation.confirmation?.busy ?? false}
+        leaveError={navigation.confirmation?.error ?? ""}
+        onConfirmLeave={() => { void navigation.confirmLeave().catch(error => feedback.error(String(error))); }}
+        onCancelLeave={navigation.cancelLeave}
       />
       {startupSplash.phase ? (
         <StartupSplash phase={startupSplash.phase} leaving={startupSplash.leaving} windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
       ) : null}
       <PluginTrustHost ready={health === "online" && !startupSplash.phase} />
-    </>
+    </ClientNavigationProvider></ClientApplicationProvider>
   );
 }
 

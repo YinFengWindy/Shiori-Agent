@@ -9,6 +9,7 @@ import { useClientSessionSnapshot } from "../../../../client/src/session/useClie
 import { createFeedbackRecorder } from "../shared/testing/feedbackRecorder";
 import { useSharedChatSession } from "./useSharedChatSession";
 import { useDesktopSessionState } from "./useDesktopSessionState";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 
 function role(id: string): ClientRole {
   return { id, name: id, description: "", system_prompt: "", background: "",
@@ -48,7 +49,8 @@ async function mountSession() {
   let selected = "", visibleSession: SessionPayload | null = null;
   function Harness() {
     const [activeRoleId, setActiveRoleId] = useState("mira");
-    store = useSharedChatSession(failure => feedback.reporter.error(failure.message));
+    const [request] = useState(() => createDesktopClientApi().request);
+    store = useSharedChatSession({ request, reportSendFailure: failure => feedback.reporter.error(failure.message) });
     const state = useClientSessionSnapshot(store);
     const activeRoleIdRef = useLatestRef(activeRoleId);
     selected = activeRoleId;

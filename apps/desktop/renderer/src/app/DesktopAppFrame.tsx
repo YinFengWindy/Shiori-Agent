@@ -1,4 +1,6 @@
 import type React from "react";
+import { useSyncExternalStore } from "react";
+import { useClientOverlay, useClientNavigationContext } from "../../../../client/src/navigation/ClientNavigation";
 import { ChatImageLightbox } from "../chat/ChatImageLightbox";
 import { ChatSurface } from "../chat/ChatSurface";
 import { roleDeletionDescription } from "../accounts/accountPresentation";
@@ -21,6 +23,7 @@ import { SidebarTrackContent, type SidebarViewState } from "./SidebarTrackConten
 import { previewFromSessionMessages } from "../roles/roleChatPreview";
 import { usePluginUiVisibility } from "./usePluginUiVisibility";
 import { SettingsPage } from "../settings/SettingsPage";
+import type { SettingsPageController } from "../settings/useSettingsPageController";
 import { type SettingsSectionId } from "../settings/SettingsSidebar";
 import { cx, ghostButtonClass, type RoleAssetCategory, type RoleRecord, type SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { sidebarTrackMotionClass } from "../shared/styles";
@@ -28,7 +31,6 @@ import { buildNavRailViews, NavRail, pluginNavRailViewId, type NavRailViewId } f
 import { useGlobalShortcuts } from "../shell/useGlobalShortcuts";
 import type {
   AppMainView,
-  ChatSendRequest,
   NewRoleFormState,
   PendingRoleCardAction,
   RoleFormState,
@@ -61,6 +63,7 @@ type DesktopAppFrameProps = {
   sidebarState: SidebarViewState;
   mainView: AppMainView;
   settingsSection: SettingsSectionId;
+  settingsController: SettingsPageController;
   /** The last active subtab per settings section id (issue #230 AC 4) — see `useNavigationHistory`. */
   activeSettingsSubsections: Record<string, string>;
   onChangeSettingsSubsection: (sectionId: string, subsectionId: string) => void;
@@ -81,7 +84,6 @@ type DesktopAppFrameProps = {
   health: string;
   bridgeError: string;
   onRestartBridge: () => Promise<void>;
-  activeRole: RoleRecord | null;
   activeSession: SessionPayload | null;
   chatLatestImagePath: string;
   chatLatestImagePosition: number;
@@ -100,8 +102,6 @@ type DesktopAppFrameProps = {
     target: HTMLElement,
     scrollToMessage: ChatMessageNavigationScroller,
   ) => void;
-  isVisibleChatSending: boolean;
-  isVisibleChatCancelling: boolean;
   visibleIllustrationUrl: string;
   windowVisible: boolean;
   onGoToNextChatImage: () => void;
@@ -112,11 +112,6 @@ type DesktopAppFrameProps = {
   onJumpToMessage: (messageKey: string) => void;
   onBeginAttachmentDrag: (path: string) => void;
   onCopyMessage: (content: string) => void;
-  onSendMessage: (request: ChatSendRequest) => Promise<boolean>;
-  onCancelChat: () => void;
-  /** Re-sends the user message of the failed turn ending in this error row. */
-  onRetryFailedTurn: (errorKey: string) => void;
-  onLoadOlderMessages: (sessionKey: string) => Promise<boolean>;
   detailRole: RoleRecord | null;
   pendingRoleCardAction: PendingRoleCardAction;
   onOpenRoleManagementDetail: (roleId: string) => void;
@@ -179,9 +174,11 @@ type DesktopAppFrameProps = {
   onAddSelectedChatImageToAssetLibrary: () => void;
   onCloseSelectedChatImageLightbox: () => void;
   onLocateSelectedChatImageMessage: () => void;
-  /** Unsaved-role-edits guard (see `useLeaveGuard`): a held-back navigation waiting for the user. */
+  /** Shared leave guard retains the whole pending desktop navigation intent. */
   leaveConfirmOpen: boolean;
   leaveRoleName: string;
+  leaveBusy: boolean;
+  leaveError: string;
   onConfirmLeave: () => void;
   onCancelLeave: () => void;
 };
@@ -202,6 +199,7 @@ export function DesktopAppFrame({
   sidebarState,
   mainView,
   settingsSection,
+  settingsController,
   activeSettingsSubsections,
   onChangeSettingsSubsection,
   onBackToChat,
@@ -220,7 +218,6 @@ export function DesktopAppFrame({
   health,
   bridgeError,
   onRestartBridge,
-  activeRole,
   activeSession,
   chatLatestImagePath,
   chatLatestImagePosition,
@@ -234,8 +231,6 @@ export function DesktopAppFrame({
   headerTitle,
   highlightedMessageKey,
   onMessageNavigationTargetMounted,
-  isVisibleChatSending,
-  isVisibleChatCancelling,
   visibleIllustrationUrl,
   windowVisible,
   onGoToNextChatImage,
@@ -246,10 +241,6 @@ export function DesktopAppFrame({
   onJumpToMessage,
   onBeginAttachmentDrag,
   onCopyMessage,
-  onSendMessage,
-  onCancelChat,
-  onRetryFailedTurn,
-  onLoadOlderMessages,
   detailRole,
   pendingRoleCardAction,
   onOpenRoleManagementDetail,
@@ -310,9 +301,13 @@ export function DesktopAppFrame({
   onLocateSelectedChatImageMessage,
   leaveConfirmOpen,
   leaveRoleName,
+  leaveBusy,
+  leaveError,
   onConfirmLeave,
   onCancelLeave,
 }: DesktopAppFrameProps) {
+  const { overlays } = useClientNavigationContext();
+  const overlayTokens = useSyncExternalStore(overlays.subscribe, overlays.getSnapshot, overlays.getSnapshot);
   const navRailActiveView: NavRailViewId | null = mainView.kind === "chat"
     ? "messages"
     : roleWorkspaceViewActive
@@ -337,6 +332,7 @@ export function DesktopAppFrame({
   // Shared by the role sidebar and the empty role grid: an import needs the bridge and no import/create in flight.
   const canImportRoleCard = bridgeReady && !creating && roleCardImport.status === "idle";
   const roleCardExport = useRoleCardExport();
+  useClientOverlay(sidebarState.compact && !sidebarState.collapsed, { dismiss: sidebarState.onDismissOverlay });
   const navRailViews = buildNavRailViews({
     onBackToChat,
     onOpenRolesWorkspace,
@@ -364,7 +360,7 @@ export function DesktopAppFrame({
       <TitleBar
         sidebarCollapsed={sidebarCollapsed}
         windowMaximized={windowMaximized}
-        canGoBack={canGoBack}
+        canGoBack={canGoBack || overlayTokens.length > 0}
         canGoForward={canGoForward}
         canRefreshSession={canRefreshSession}
         onToggleSidebar={onToggleSidebar}
@@ -461,9 +457,7 @@ export function DesktopAppFrame({
           ) : null}
           {mainView.kind === "chat" ? (
             <ChatSurface
-              activeRole={activeRole}
               activeRoleId={activeRoleId}
-              activeSession={activeSession}
               bridgeReady={bridgeReady}
               chatLatestImagePath={chatLatestImagePath}
               chatLatestImagePosition={chatLatestImagePosition}
@@ -480,8 +474,6 @@ export function DesktopAppFrame({
               headerTitle={headerTitle}
               highlightedMessageKey={highlightedMessageKey}
               onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
-              sending={isVisibleChatSending}
-              cancelling={isVisibleChatCancelling}
               visibleIllustrationUrl={visibleIllustrationUrl}
               windowVisible={windowVisible}
               onBeginChatLatestImageSidebarResize={chatLatestImageSidebar.beginResize}
@@ -493,10 +485,6 @@ export function DesktopAppFrame({
               onJumpToMessage={onJumpToMessage}
               onBeginAttachmentDrag={onBeginAttachmentDrag}
               onCopyMessage={onCopyMessage}
-              onSendMessage={onSendMessage}
-              onCancelChat={onCancelChat}
-              onRetryFailedTurn={onRetryFailedTurn}
-              onLoadOlderMessages={onLoadOlderMessages}
               onToggleChatLatestImageSidebar={chatLatestImageSidebar.toggle}
             />
           ) : null}
@@ -570,7 +558,7 @@ export function DesktopAppFrame({
           ) : null}
           {mainView.kind === "settings" ? (
             <SettingsPage
-              bridgeReady={bridgeReady}
+              controller={settingsController}
               section={settingsSection}
               isSectionVisible={isSectionVisible}
               isPluginEnabled={isPluginEnabled}
@@ -618,19 +606,19 @@ export function DesktopAppFrame({
         description={`对“${leaveRoleName || "角色"}”的修改还没有保存，离开后会丢失。`}
         confirmLabel="放弃修改"
         cancelLabel="继续编辑"
+        busy={leaveBusy}
+        error={leaveError}
         onClose={onCancelLeave}
         onConfirm={onConfirmLeave}
       />
       <ChatImageLightbox
-        canAddToAssetLibrary={canAddToAssetLibrary}
+        addToLibrary={{ enabled: canAddToAssetLibrary, busy: addingChatImageToAssetLibrary, run: onAddSelectedChatImageToAssetLibrary }}
         canGoToNext={canGoToNextLightboxImage}
         canGoToPrevious={canGoToPreviousLightboxImage}
         canLocateMessage={canLocateLightboxMessage}
         pluginActions={chatImageActions}
         imagePath={chatLatestImagePath}
-        addingToAssetLibrary={addingChatImageToAssetLibrary}
         open={chatImageLightboxOpen}
-        onAddToAssetLibrary={onAddSelectedChatImageToAssetLibrary}
         onClose={onCloseSelectedChatImageLightbox}
         onGoToNext={onGoToNextChatImage}
         onGoToPrevious={onGoToPreviousChatImage}

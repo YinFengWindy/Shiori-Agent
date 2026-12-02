@@ -13,7 +13,7 @@ type UseRolePresentationArgs = {
   setActiveIllustration: React.Dispatch<React.SetStateAction<string>>;
   setSelectedAvatarAsset: React.Dispatch<React.SetStateAction<string>>;
   setSelectedChatBackground: React.Dispatch<React.SetStateAction<string>>;
-  updateRoleForm: (next: React.SetStateAction<RoleFormState>) => void;
+  updateRoleForm: (next: RoleFormState) => void;
 };
 
 /** Selects a valid illustration using session, persisted fallback, then role background priority. */

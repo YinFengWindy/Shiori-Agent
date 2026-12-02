@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { ClientNavigationProvider, useClientNavigation } from "../../../../client/src/navigation/ClientNavigation";
 import { usePluginRpcScope } from "../plugins/usePluginRpcClient";
 import { SurfaceFailure } from "./SurfaceFailure";
 import { SurfaceErrorBoundary } from "./SurfaceErrorBoundary";
@@ -45,7 +46,8 @@ export function SurfaceRoot(props: {
 
 function BoundSurface({ pluginId, Component, ...props }: Omit<PluginSurfaceComponentProps, "client"> & { pluginId: string; Component: ComponentType<PluginSurfaceComponentProps> }) {
   const { client, generation } = usePluginRpcScope(pluginId);
-  return <SurfaceErrorBoundary key={generation} surface={props.surface}>
+  const navigation = useClientNavigation({ lifetime: `${pluginId}:${generation}`, editor: null });
+  return <ClientNavigationProvider navigation={navigation}><SurfaceErrorBoundary key={generation} surface={props.surface}>
     <Component {...props} client={client} />
-  </SurfaceErrorBoundary>;
+  </SurfaceErrorBoundary></ClientNavigationProvider>;
 }

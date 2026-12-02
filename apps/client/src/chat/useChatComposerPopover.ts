@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import type React from "react";
+import { useClientOverlay } from "../navigation/ClientNavigation";
 import {
   getChatComposerPopoverPosition,
   type ChatComposerPopoverAlign,
@@ -39,6 +40,7 @@ export function useChatComposerPopover({
 }: UseChatComposerPopoverOptions) {
   const [position, setPosition] = useState<ChatComposerPopoverPosition | null>(null);
   const close = useEffectEvent(onClose);
+  useClientOverlay(open, { dismiss: () => { onClose(); triggerRef.current?.focus(); } });
 
   useEffect(() => {
     if (!open) return undefined;
@@ -47,16 +49,9 @@ export function useChatComposerPopover({
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
       close();
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      close();
-      triggerRef.current?.focus();
-    };
     window.addEventListener("pointerdown", closeOnOutsidePointer, true);
-    window.addEventListener("keydown", closeOnEscape);
     return () => {
       window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
-      window.removeEventListener("keydown", closeOnEscape);
     };
   }, [open, popoverRef, triggerRef]);
 

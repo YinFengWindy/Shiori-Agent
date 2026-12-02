@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { TitleBar } from "../shell/TitleBar";
 import { SettingsPage } from "../settings/SettingsPage";
+import type { SettingsPageController } from "../settings/useSettingsPageController";
 import { useSettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
 import { MascotOnStage } from "../shared/mascot/MascotOnStage";
 import { SceneBackdrop } from "../shared/scene/SceneBackdrop";
@@ -18,9 +19,10 @@ const alwaysVisible = () => true;
  * dismissal. Wiring only: the scene is `OnboardingStage`; the settings detour
  * reuses the real 设置 › 模型 page, laid over the paused scene.
  */
-export function OnboardingPage({ controller, windowMaximized }: {
+export function OnboardingPage({ controller, settingsController, windowMaximized }: {
   controller: ReturnType<typeof useOnboardingController>;
   windowMaximized: boolean;
+  settingsController: SettingsPageController;
 }) {
   // Read once: a guide that crosses a phase boundary keeps its scene.
   const [scenePhase] = useState(() => scenePhaseAt(new Date()));
@@ -51,7 +53,7 @@ export function OnboardingPage({ controller, windowMaximized }: {
               </div>
               <div className="min-h-0 flex-1">
                 <SettingsPage
-                  bridgeReady={Boolean(controller.data)}
+                  controller={settingsController}
                   section="models"
                   isSectionVisible={alwaysVisible}
                   isPluginEnabled={alwaysVisible}

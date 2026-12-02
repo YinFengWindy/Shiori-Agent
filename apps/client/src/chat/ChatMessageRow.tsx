@@ -28,7 +28,7 @@ export type ChatMessageRowProps = {
   sending: boolean;
   /** This is the latest failed turn and can be retried. */
   retryable: boolean;
-  onBeginAttachmentDrag: (path: string) => void;
+  onBeginAttachmentDrag?: (path: string) => void;
   onJumpToMessage: (messageKey: string) => void;
   onMeasureElement?: (message: SessionMessage, index: number, element: HTMLElement | null) => void;
   /**
