@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { deviceFixture, mobileAccessTestHost, mobileButton } from "./mobileAccessTestFixtures";
 
 async function loadSection() {

@@ -16,15 +16,8 @@ import {
 import { findRetryableChatErrorKey } from "./chatFailedTurn";
 import { getChatMessageReactKey } from "./chatMessageIdentity";
 import type { ReactNode } from "react";
-export type ChatSidebarMode = "status" | "images" | "tasks";
-import { ChatPanelToggle, ChatPanelSegments } from "./ChatPanelControls";
-import {
-  clearViewedChatPanelBadge,
-  emptyChatPanelBadges,
-  markChatPanelUpdates,
-  shouldBadgeChatPanelToggle,
-  type ChatPanelBadges,
-} from "./chatPanelBadges";
+import { useChatSidebar, type ChatSidebarComposition } from "./useChatSidebar";
+export type { ChatSidebarComposition, ChatSidebarMode } from "./useChatSidebar";
 import {
   shouldAutoScrollOnNewMessage,
 } from "./chatAutoScroll";
@@ -42,12 +35,9 @@ import {
   useChatScrollController,
 } from "./useChatScrollController";
 import {
-  cx,
-  sidebarContentMotionClass,
   useLatestRef,
   type SessionMessage
 } from "@yinfengwindy/shiori-sdk";
-import { sidebarTrackMotionClass } from "../shared/styles";
 import { useWindowActivity } from "../shared/useWindowActivity";
 import type { ChatSendRequest } from "../shared/types";
 
@@ -57,23 +47,11 @@ export type ChatSurfaceProps = {
   composerLeading?: ReactNode;
   composerTrailing?: ReactNode;
   onComposerCommand?: (content: string) => Promise<boolean>;
-  renderSidebar?: (mode: ChatSidebarMode, visualsActive: boolean) => ReactNode;
+  sidebar?: ChatSidebarComposition;
   activeRole: ChatRole | null;
   activeRoleId: string;
   activeSession: ChatSession | null;
   bridgeReady: boolean;
-  chatLatestImagePath: string;
-  chatLatestImagePosition: number;
-  chatLatestImageSidebarAnimating: boolean;
-  chatLatestImageSidebarResizing: boolean;
-  chatLatestImageSidebarCollapsed: boolean;
-  chatLatestImageSidebarCount: number;
-  chatLatestImageSidebarWidth: number;
-  currentMood: string;
-  moodIllustrationUrl: string;
-  /** When the session last set the mood (`current_mood_updated_at`). */
-  moodUpdatedAt: string;
-  roleSelfView: string;
   conversationEndRef: React.RefObject<HTMLDivElement | null>;
   headerTitle: string;
   highlightedMessageKey: string;
@@ -86,21 +64,16 @@ export type ChatSurfaceProps = {
   cancelling: boolean;
   visibleIllustrationUrl: string;
   windowVisible: boolean;
-  onBeginChatLatestImageSidebarResize: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onGoToNextChatImage: () => void;
-  onGoToPreviousChatImage: () => void;
-  onOpenChatImageLightbox: () => void;
   onOpenChatImagePreview: (target: { historyKey: string }) => void;
   onOpenRoleDetail?: () => void;
   onJumpToMessage: (messageKey: string) => void;
-  onBeginAttachmentDrag: (path: string) => void;
+  onBeginAttachmentDrag?: (path: string) => void;
   onCopyMessage: (content: string) => void;
   onSendMessage: (request: ChatSendRequest) => Promise<boolean>;
   onCancelChat: () => void;
   /** Re-sends the user message of the failed turn ending in this error row (render key). */
-  onRetryFailedTurn?: (errorKey: string) => void;
-  onLoadOlderMessages?: (sessionKey: string) => Promise<boolean>;
-  onToggleChatLatestImageSidebar: () => void;
+  onRetryFailedTurn: (errorKey: string) => void;
+  onLoadOlderMessages: (sessionKey: string) => Promise<boolean>;
 };
 
 const emptySessionMessages: SessionMessage[] = [];
@@ -110,18 +83,11 @@ const composerClearanceGapPx = 24;
 
 /** Renders the active role chat header, conversation messages, and composer. */
 export function ChatSurface({
-  headerActions, overlay, composerLeading, composerTrailing, onComposerCommand, renderSidebar,
+  headerActions, overlay, composerLeading, composerTrailing, onComposerCommand, sidebar,
   activeRole,
   activeRoleId,
   activeSession,
   bridgeReady,
-  chatLatestImageSidebarAnimating,
-  chatLatestImageSidebarResizing,
-  chatLatestImageSidebarCollapsed,
-  chatLatestImageSidebarCount,
-  chatLatestImageSidebarWidth,
-  moodIllustrationUrl,
-  roleSelfView,
   conversationEndRef,
   headerTitle,
   highlightedMessageKey,
@@ -130,7 +96,6 @@ export function ChatSurface({
   cancelling,
   visibleIllustrationUrl,
   windowVisible,
-  onBeginChatLatestImageSidebarResize,
   onOpenChatImagePreview,
   onOpenRoleDetail,
   onJumpToMessage,
@@ -138,9 +103,8 @@ export function ChatSurface({
   onCopyMessage,
   onSendMessage,
   onCancelChat,
-  onRetryFailedTurn = () => undefined,
-  onLoadOlderMessages = async () => false,
-  onToggleChatLatestImageSidebar,
+  onRetryFailedTurn,
+  onLoadOlderMessages,
 }: ChatSurfaceProps) {
   const { visible: visualsActive, focused: windowFocused } = useWindowActivity();
   const chatColumnRef = useRef<HTMLDivElement | null>(null);
@@ -148,26 +112,11 @@ export function ChatSurface({
   const conversationListRef = useRef<HTMLDivElement | null>(null);
   const previousMessageCountRef = useRef(0);
   const previousLastMessageContentRef = useRef("");
-  const previousChatImageCountRef = useRef(0);
-  const previousRoleSelfViewRef = useRef(roleSelfView);
-  const [panelBadges, setPanelBadges] = useState<ChatPanelBadges>(emptyChatPanelBadges);
   const highlightedMessageKeyRef = useLatestRef(highlightedMessageKey);
-  const [chatLatestImageSidebarMounted, setChatLatestImageSidebarMounted] = useState(!chatLatestImageSidebarCollapsed);
   const messageContextMenu = useChatMessageContextMenu();
   const host = useClientHost();
   const draftKey = getChatDraftKey(activeRoleId, host.draftScope);
-  const registerOverlay = host.registerOverlay;
-  const messageMenuOpen = Boolean(messageContextMenu.menu);
-  useEffect(() => {
-    if (!messageMenuOpen) return;
-    return registerOverlay?.(messageContextMenu.close);
-  }, [messageMenuOpen, registerOverlay, messageContextMenu.close]);
   const [conversationPaneHeight, setConversationPaneHeight] = useState(0);
-  const hasStatusIllustration = Boolean(moodIllustrationUrl);
-  const hasStatusContent = hasStatusIllustration || Boolean(roleSelfView);
-  const [sidebarMode, setSidebarMode] = useState<ChatSidebarMode>(
-    hasStatusContent ? "status" : "images",
-  );
   const sessionMessages = activeSession?.messages ?? emptySessionMessages;
   const currentLastMessageContent = sessionMessages.at(-1)?.content ?? "";
   const enteringMessageKeys = useChatMessageEnterKeys(activeSession?.key ?? "", sessionMessages);
@@ -209,9 +158,6 @@ export function ChatSurface({
     const sessionKey = activeSession?.key ?? "";
     previousMessageCountRef.current = activeSession?.messages.length ?? 0;
     previousLastMessageContentRef.current = activeSession?.messages.at(-1)?.content ?? "";
-    previousChatImageCountRef.current = chatLatestImageSidebarCount;
-    previousRoleSelfViewRef.current = roleSelfView;
-    setPanelBadges(emptyChatPanelBadges);
     const hasPendingMessageNavigation = Boolean(highlightedMessageKeyRef.current);
     const container = conversationListRef.current;
     if (hasPendingMessageNavigation) {
@@ -236,22 +182,6 @@ export function ChatSurface({
     scrollConversationToBottom("auto");
   });
 
-  useEffect(() => {
-    if (!chatLatestImageSidebarCollapsed) {
-      setChatLatestImageSidebarMounted(true);
-      return undefined;
-    }
-    const timer = window.setTimeout(() => setChatLatestImageSidebarMounted(false), 240);
-    return () => window.clearTimeout(timer);
-  }, [chatLatestImageSidebarCollapsed]);
-
-  useEffect(() => {
-    if (hasStatusContent || sidebarMode !== "status") {
-      return;
-    }
-    setSidebarMode("images");
-  }, [hasStatusContent, sidebarMode]);
-
   // The composer's max height follows the pane it floats in.
   useEffect(() => {
     const panel = conversationPanelRef.current;
@@ -266,26 +196,6 @@ export function ChatSurface({
   useLayoutEffect(() => {
     resetConversationForSession();
   }, [activeSession?.key]);
-
-  // New images / a new thought mark their segment instead of opening the
-  // panel or switching its segment under the user.
-  const panelOpen = !chatLatestImageSidebarCollapsed;
-  useEffect(() => {
-    const previousImageCount = previousChatImageCountRef.current;
-    const previousRoleSelfView = previousRoleSelfViewRef.current;
-    previousChatImageCountRef.current = chatLatestImageSidebarCount;
-    previousRoleSelfViewRef.current = roleSelfView;
-    const update = {
-      newImage: chatLatestImageSidebarCount > previousImageCount,
-      newThought: Boolean(roleSelfView) && roleSelfView !== previousRoleSelfView,
-    };
-    if (!update.newImage && !update.newThought) return;
-    setPanelBadges((current) => markChatPanelUpdates(current, update, { open: panelOpen, mode: sidebarMode }));
-  }, [chatLatestImageSidebarCount, panelOpen, roleSelfView, sidebarMode]);
-
-  useEffect(() => {
-    setPanelBadges((current) => clearViewedChatPanelBadge(current, { open: panelOpen, mode: sidebarMode }));
-  }, [panelOpen, sidebarMode]);
 
   useEffect(() => {
     const currentMessageCount = activeSession?.messages.length ?? 0;
@@ -308,6 +218,8 @@ export function ChatSurface({
   }, [activeSession?.messages.length, currentLastMessageContent, highlightedMessageKey, scrollConversationToBottom, sending, stickToBottomRef]);
 
   const renderHeavyVisuals = visualsActive && windowVisible;
+  const sidebarView = useChatSidebar(sidebar, activeSession?.key ?? "", renderHeavyVisuals);
+  const showSidebarImages = sidebarView.showImages;
   const hasIllustration = Boolean(visibleIllustrationUrl) && renderHeavyVisuals;
   const backdropMotion = useChatBackdropMotion({
     surfaceRef: chatColumnRef,
@@ -326,9 +238,9 @@ export function ChatSurface({
   };
 
   const handleOpenChatImagePreview = useCallback((historyKey: string) => {
-    setSidebarMode("images");
+    showSidebarImages();
     onOpenChatImagePreview({ historyKey });
-  }, [onOpenChatImagePreview]);
+  }, [onOpenChatImagePreview, showSidebarImages]);
 
   const handleOpenRoleDetail = useCallback(() => {
     if (!canOpenRoleDetail) return;
@@ -374,11 +286,7 @@ export function ChatSurface({
 
   return (
     <section className="chat-surface relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)_auto] overflow-hidden bg-gradient-app bg-fixed">
-      {renderSidebar ? <ChatPanelToggle
-        open={panelOpen}
-        badged={shouldBadgeChatPanelToggle(panelBadges, panelOpen)}
-        onToggle={onToggleChatLatestImageSidebar}
-      /> : null}
+      {sidebarView.toggle}
       {contextMenuState ? (
         <ChatMessageContextMenu
           menu={contextMenuState}
@@ -462,41 +370,7 @@ export function ChatSurface({
       </section>
       {overlay}
       </div>
-      <div
-        className={cx(
-          "relative h-full overflow-hidden border-l border-line-soft bg-gradient-app bg-fixed",
-          chatLatestImageSidebarAnimating && sidebarTrackMotionClass,
-          chatLatestImageSidebarResizing && !chatLatestImageSidebarAnimating && "transition-[width] duration-100 ease-out",
-        )}
-        style={{ width: chatLatestImageSidebarCollapsed ? 0 : chatLatestImageSidebarWidth }}
-      >
-        {!chatLatestImageSidebarCollapsed ? (
-          <div
-            className="absolute inset-y-0 left-0 z-[3] w-3 -translate-x-1/2 cursor-col-resize before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-line-soft before:content-['']"
-            onPointerDown={onBeginChatLatestImageSidebarResize}
-          />
-        ) : null}
-        {chatLatestImageSidebarMounted ? (
-          <div
-            className={cx(
-              "chat-sidebar-density h-full min-h-0 py-2",
-              sidebarContentMotionClass,
-              chatLatestImageSidebarWidth <= 200 && "chat-sidebar-narrow",
-              chatLatestImageSidebarCollapsed ? "pointer-events-none translate-x-8 pl-0 pr-0 opacity-0" : "translate-x-0 pl-2 pr-2 opacity-100",
-            )}
-          >
-            <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-2">
-              {renderSidebar?.(sidebarMode, renderHeavyVisuals)}
-              <ChatPanelSegments
-                mode={sidebarMode}
-                badges={panelBadges}
-                statusAvailable={hasStatusContent}
-                onSelect={setSidebarMode}
-              />
-            </div>
-          </div>
-        ) : null}
-      </div>
+      {sidebarView.panel}
     </section>
   );
 }

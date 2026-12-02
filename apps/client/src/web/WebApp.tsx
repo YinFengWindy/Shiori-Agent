@@ -1,130 +1,72 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Images, ArrowClockwise } from "@phosphor-icons/react";
-import { cx, iconButtonClass, inputClass, cardClass, useLatestRef } from "@yinfengwindy/shiori-sdk";
+import { cx, iconButtonClass, inputClass, cardClass } from "@yinfengwindy/shiori-sdk";
 import { ChatSurface } from "../chat/ChatSurface";
 import { ChatImageLightbox } from "../chat/ChatImageLightbox";
 import { collectChatImageHistoryFromMessages, findChatImageHistoryIndex } from "../chat/chatImageHistory";
-import { ClientHostProvider, type ClientHost } from "../platform/ClientHost";
+import { ClientHostProvider } from "../platform/ClientHost";
 import { RoleList } from "../roles/RoleList";
 import { copyTextToClipboard } from "../shared/clipboard";
 import { primaryButtonClass } from "../shared/styles";
-import { useWebChat } from "./useWebChat";
+import { useWebClient, type WebClient } from "./useWebClient";
+import { useWebClientHost } from "./useWebClientHost";
+import { useWebNavigation } from "./useWebNavigation";
+import type { WebViewState } from "./webHistory";
+import { ClientApplicationProvider } from "../application/ClientApplication";
+import { useClientConversation } from "../application/useClientConversation";
+import { ClientNavigationProvider, useClientNavigation } from "../navigation/ClientNavigation";
+import { useClientSessionSnapshot } from "../session/useClientSessionSnapshot";
+import { useWindowActivity } from "../shared/useWindowActivity";
+import { ClientNotice } from "../feedback/ClientNotice";
 import { useWebMessageNavigation } from "./useWebMessageNavigation";
 
-type NavigationState = { shioriClient: true; roleId: string; imageKey: string; overlay?: string };
-
-function navigationState(): NavigationState | null {
-  const state: unknown = history.state;
-  if (!state || typeof state !== "object" || !("shioriClient" in state) || state.shioriClient !== true
-    || !("roleId" in state) || typeof state.roleId !== "string"
-    || !("imageKey" in state) || typeof state.imageKey !== "string") return null;
-  return { shioriClient: true, roleId: state.roleId, imageKey: state.imageKey,
-    ...("overlay" in state && typeof state.overlay === "string" ? { overlay: state.overlay } : {}) };
-}
-
-/** Public shell: shared chat owns its rendering; browser history owns navigation. */
+/** The shell owns routes; shared services remain outside navigable content. */
 export function WebApp() {
-  const chat = useWebChat();
-  const chatRef = useLatestRef(chat);
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const overlays = useRef(new Map<string, () => void>());
-  const [name, setName] = useState("我的手机");
-  const [imageKey, setImageKey] = useState("");
-  const [pairing, setPairing] = useState(false);
-  const role = chat.roles.find(item => item.id === chat.roleId) ?? null;
-  const images = collectChatImageHistoryFromMessages(
-    chat.session?.messages ?? [],
-  );
-  // The accepted message can replace an optimistic row while its image is open.
-  const imageIndex = imageKey ? findChatImageHistoryIndex(images, imageKey) : -1;
-  const image = images[imageIndex];
-  // The authenticated hook supplies the device namespace after session discovery.
-  const draftScope = chat.draftScope;
-  const scopeRef = useLatestRef(draftScope);
-  const { highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
-    useWebMessageNavigation(draftScope, chat.roleId, chat.session);
-
-  const host = useMemo<ClientHost>(() => ({
-    draftScope,
-    enterToSend: false,
-    assetUrl: chat.media.url,
-    mediaInfo: chat.media.get,
-    subscribeResources: chat.media.subscribe,
-    resourceSnapshot: chat.media.getSnapshot,
-    registerAttachment: chat.media.registerAttachment,
-    ...chat.files,
-    isAuthorized: () => scopeRef.current === draftScope && chatRef.current.status !== "pairing",
-    refreshMedia: async references => {
-      const lifetime = chat.media.generation;
-      const refs = references?.map(ref => chat.media.get(ref)?.id).filter((id): id is string => Boolean(id)) ?? chat.media.ids();
-      if (!refs.length) return;
-      for (let offset = 0; offset < refs.length; offset += 32) {
-        const result = await chat.api.request("resources.describe", { refs: refs.slice(offset, offset + 32) });
-        if (lifetime !== chat.media.generation) return;
-        result.resources.forEach(chat.media.register);
-      }
+  const [view, setView] = useState<WebViewState>({ roleId: "", imageKey: "" });
+  const client = useWebClient({ roleId: view.roleId, onAuthorizationChanged: () => setView({ roleId: "", imageKey: "" }) });
+  const snapshot = useClientSessionSnapshot(client.services.sessions);
+  const host = useWebClientHost(client, snapshot.scope, view.roleId);
+  const navigation = useClientNavigation({ lifetime: client.lifetime, editor: null });
+  const routes = useWebNavigation({
+    lifetime: client.lifetime, view, navigation,
+    commit: next => {
+      setView(next);
+      if (next.roleId && next.roleId !== view.roleId && client.status === "ready") void client.services.sessions.sync(next.roleId);
     },
-    registerOverlay: dismiss => {
-      const id = crypto.randomUUID();
-      overlays.current.set(id, dismiss);
-      const state = navigationState() ?? { shioriClient: true, roleId: chat.roleId, imageKey: "" };
-      history.pushState({ ...state, overlay: id }, "", location.href);
-      return () => {
-        overlays.current.delete(id);
-        if (navigationState()?.overlay === id) history.back();
-      };
-    },
-    openExternal: async url => { window.open(url, "_blank", "noopener,noreferrer"); },
-    reportError: chat.setError,
-  }), [chat.roleId, chat.media, chat.files, chat.api, chat.setError, chatRef, draftScope, overlays, scopeRef]);
-
+    report: error => client.services.sessions.report(String(error), view.roleId),
+  });
   useEffect(() => {
-    const update = () => document.documentElement.style.setProperty(
-      "--client-height", (window.visualViewport?.height ?? window.innerHeight) + "px",
-    );
-    update();
-    window.visualViewport?.addEventListener("resize", update);
+    const update = () => document.documentElement.style.setProperty("--client-height", (window.visualViewport?.height ?? window.innerHeight) + "px");
+    update(); window.visualViewport?.addEventListener("resize", update);
     return () => window.visualViewport?.removeEventListener("resize", update);
   }, []);
+  return <ClientApplicationProvider services={client.services}>
+    <ClientHostProvider host={host}>
+      <ClientNavigationProvider navigation={navigation}>
+        <WebWorkspace client={client} view={view} routes={routes} />
+      </ClientNavigationProvider>
+    </ClientHostProvider>
+  </ClientApplicationProvider>;
+}
 
-  useEffect(() => {
-    history.replaceState({ shioriClient: true, roleId: "", imageKey: "" }, "", location.href);
-    const restore = () => {
-      const state = navigationState();
-      for (const [id, dismiss] of overlays.current) {
-        if (id !== state?.overlay) { overlays.current.delete(id); dismiss(); }
-      }
-      setImageKey(state?.imageKey ?? "");
-      const current = chatRef.current;
-      if (!state?.roleId) current.back();
-      else if (current.roleId !== state.roleId) void current.openRole(state.roleId);
-    };
-    window.addEventListener("popstate", restore);
-    return () => window.removeEventListener("popstate", restore);
-  }, [chatRef, overlays]);
-
-  function openRole(id: string) {
-    const state: NavigationState = { shioriClient: true, roleId: id, imageKey: "" };
-    if (chat.roleId) history.replaceState(state, "", location.href);
-    else history.pushState(state, "", location.href);
-    setImageKey("");
-    void chat.openRole(id);
-  }
-  function backToRoles() {
-    if (navigationState()?.roleId) history.back();
-    else chat.back();
-  }
-  function openImage(key: string) {
-    if (!key) return;
-    const state: NavigationState = { shioriClient: true, roleId: chat.roleId, imageKey: key };
-    if (navigationState()?.imageKey) history.replaceState(state, "", location.href);
-    else history.pushState(state, "", location.href);
-    setImageKey(key);
-  }
-  function closeImage() {
-    if (navigationState()?.imageKey) history.back();
-    else setImageKey("");
-  }
+function WebWorkspace({ client, view, routes }: {
+  client: WebClient; view: WebViewState; routes: ReturnType<typeof useWebNavigation>;
+}) {
+  const activity = useWindowActivity();
+  const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible });
+  const snapshot = useClientSessionSnapshot(client.services.sessions);
+  const chat = { ...client, ...conversation, roles: snapshot.roles, unreadCounts: snapshot.unreadCounts, roleId: view.roleId };
+  const setError = (message: string) => client.services.sessions.report(message, view.roleId);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const [name, setName] = useState("我的手机");
+  const [pairing, setPairing] = useState(false);
+  const role = conversation.role;
+  const images = collectChatImageHistoryFromMessages(conversation.session?.messages ?? []);
+  const imageIndex = view.imageKey ? findChatImageHistoryIndex(images, view.imageKey) : -1;
+  const image = images[imageIndex];
+  const { highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
+    useWebMessageNavigation(snapshot.scope, view.roleId, conversation.session);
+  const { openRole, backToRoles, openImage, closeImage } = routes;
   async function pair() {
     if (pairing) return;
     setPairing(true);
@@ -132,16 +74,12 @@ export function WebApp() {
   }
 
   return (
-    <ClientHostProvider host={host}>
       <main className="client-app bg-gradient-app text-ink">
-        {chat.error ? (
-          <div className="client-notice bg-danger-soft text-danger-text" role="alert">
-            <span>{chat.error}</span>
-            <button type="button" className={iconButtonClass} aria-label="重新连接" onClick={() => void chat.connect()}>
-              <ArrowClockwise />
-            </button>
-          </div>
+        {client.authError || client.status === "offline" ? (
+          <ClientNotice tone="error" message={client.authError || "连接已断开"}
+            action={{ label: "重新连接", busy: client.status === "connecting", run: client.connect }} />
         ) : null}
+        <ClientNotice tone="error" message={conversation.error || snapshot.errors[""] || ""} />
         {chat.status === "pairing" ? (
           <form className={cx(cardClass, "m-auto grid w-full max-w-sm gap-4 p-6")}
             onSubmit={event => { event.preventDefault(); void pair(); }}>
@@ -192,19 +130,11 @@ export function WebApp() {
                     highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
                     onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
                     visibleIllustrationUrl={role.chat_background_resource?.url ?? ""} windowVisible
-                    chatLatestImagePath="" chatLatestImagePosition={0} chatLatestImageSidebarAnimating={false}
-                    chatLatestImageSidebarResizing={false} chatLatestImageSidebarCollapsed
-                    chatLatestImageSidebarCount={images.length} chatLatestImageSidebarWidth={0}
-                    currentMood="" moodIllustrationUrl="" moodUpdatedAt="" roleSelfView=""
-                    onBeginChatLatestImageSidebarResize={() => {}}
-                    onGoToNextChatImage={() => {}} onGoToPreviousChatImage={() => {}}
-                    onOpenChatImageLightbox={() => openImage(images.at(-1)?.historyKey ?? "")}
                     onOpenChatImagePreview={({ historyKey }) => openImage(historyKey)}
-                    onJumpToMessage={jumpToMessage} onBeginAttachmentDrag={() => {}}
-                    onCopyMessage={text => void copyTextToClipboard(text).catch(error => chat.setError(String(error)))}
+                    onJumpToMessage={jumpToMessage}
+                    onCopyMessage={text => void copyTextToClipboard(text).catch(error => setError(String(error)))}
                     onSendMessage={chat.send} onCancelChat={() => void chat.cancel()} onLoadOlderMessages={chat.loadOlder}
                     onRetryFailedTurn={errorKey => void chat.retry(errorKey)}
-                    onToggleChatLatestImageSidebar={() => openImage(images.at(-1)?.historyKey ?? "")}
                   />
                 </>
               ) : <div className="grid h-full place-items-center text-ink-muted">选择一个角色</div>}
@@ -212,7 +142,7 @@ export function WebApp() {
           </div>
         )}
         <ChatImageLightbox
-          open={Boolean(image)} imagePath={image?.resourceId ?? ""} canAddToAssetLibrary={false} addingToAssetLibrary={false}
+          open={Boolean(image)} imagePath={image?.resourceId ?? ""}
           canGoToNext={imageIndex >= 0 && imageIndex < images.length - 1} canGoToPrevious={imageIndex > 0}
           canLocateMessage={Boolean(image)} onClose={closeImage}
           onGoToNext={() => openImage(images[imageIndex + 1]!.historyKey)}
@@ -220,6 +150,5 @@ export function WebApp() {
           onLocateMessage={() => { closeImage(); if (image) jumpToMessage(image.messageId); }}
         />
       </main>
-    </ClientHostProvider>
   );
 }

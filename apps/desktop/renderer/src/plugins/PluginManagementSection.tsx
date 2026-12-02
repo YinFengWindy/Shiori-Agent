@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
 import { Dialog } from "@base-ui/react/dialog";
 import {
   type StandaloneSettingsSectionProps,
@@ -37,6 +38,7 @@ export function PluginManagementSection({ onSelectSubsection }: Partial<Standalo
   const details = pluginDetailsCandidate(plugins, detailsCandidateId);
   const dialogError = error ? [error, errorDetail].filter(Boolean).join("\n") : "";
   const busy = packages.busy || pendingIds.size > 0;
+  useClientOverlay(details !== null, { dismiss: () => setDetailsCandidateId(null), canDismiss: () => !busy });
 
   if (error && !plugins) {
     return (

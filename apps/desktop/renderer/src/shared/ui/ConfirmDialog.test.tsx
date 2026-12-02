@@ -1,13 +1,40 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { act } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { act, useState } from "react";
+import { useClientNavigationContext } from "../../../../../client/src/navigation/ClientNavigation";
+import { RoleSearchDialog } from "../../roles/RoleSearchDialog";
+import { mountWithClientNavigation as mountTestComponent } from "../testing/clientNavigation";
 
 let ConfirmDialog: typeof import("./ConfirmDialog").ConfirmDialog;
 before(async () => {
   const view = await mountTestComponent(null);
   ({ ConfirmDialog } = await import("./ConfirmDialog"));
   await view.cleanup();
+});
+
+test("desktop Back and Escape consume only the top actual dialog before page navigation", async () => {
+  let pageMoves = 0;
+  function Stack() {
+    const navigation = useClientNavigationContext();
+    const [search, setSearch] = useState(true);
+    const [confirm, setConfirm] = useState(true);
+    return <>
+      <button data-testid="back" onClick={() => void navigation.requestBack({ nextDraftKey: null, commit: () => { pageMoves++; } })}>Back</button>
+      <RoleSearchDialog open={search} query="draft" searching={false} results={[]} onClose={() => setSearch(false)} onSelectResult={() => {}} onUpdateQuery={() => {}} />
+      <ConfirmDialog open={confirm} title="Discard?" description="Unsaved role" confirmLabel="Discard" onClose={() => setConfirm(false)} onConfirm={() => setConfirm(false)} />
+    </>;
+  }
+  const view = await mountTestComponent(<Stack />);
+  try {
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="back"]')!.click());
+    assert.equal(pageMoves, 0);
+    assert.ok(view.container.querySelector('[aria-label="搜索"]'));
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(view.container.querySelector('[aria-label="搜索"]'), null);
+    assert.equal(pageMoves, 0);
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="back"]')!.click());
+    assert.equal(pageMoves, 1);
+  } finally { await view.cleanup(); }
 });
 
 test("confirmation exposes its title/description, content and explicit actions", async () => {

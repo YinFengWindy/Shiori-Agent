@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
 import { RoleAssetCategoryGroups } from "./RoleAssetCategoryGroups";
+import { TestClientNavigation } from "../shared/testing/clientNavigation";
 
 function createRole(): RoleRecord {
   return {
@@ -27,7 +28,7 @@ function createRole(): RoleRecord {
 
 function render(focusedAssetPath = "") {
   return renderToStaticMarkup(
-    <RoleAssetCategoryGroups
+    <TestClientNavigation><RoleAssetCategoryGroups
       role={createRole()}
       bridgeReady
       saving={false}
@@ -35,7 +36,7 @@ function render(focusedAssetPath = "") {
       onPickAssets={() => undefined}
       onFocusAsset={() => undefined}
       onUpdateOrganization={async () => true}
-    />,
+    /></TestClientNavigation>,
   );
 }
 

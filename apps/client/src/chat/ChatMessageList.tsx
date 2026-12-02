@@ -21,7 +21,7 @@ type ChatMessageListProps = {
   /** Render key of the latest failed turn's error row, when it can be retried. */
   retryableKey?: string;
   sending?: boolean;
-  onBeginAttachmentDrag: (path: string) => void;
+  onBeginAttachmentDrag?: (path: string) => void;
   onContentSizeChange?: () => void;
   onJumpToMessage: (messageKey: string) => void;
   onOpenContextMenu: ChatMessageRowProps["onOpenContextMenu"];

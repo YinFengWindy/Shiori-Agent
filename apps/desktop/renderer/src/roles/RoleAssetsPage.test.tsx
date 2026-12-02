@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { act } from "react";
 import { createEmptyRoleForm } from "../app/appState";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
 
 // Created with an avatar: it lives next to the library, not in it.

@@ -26,7 +26,7 @@ export function ChatFileChipContent({ name }: { name: string }) {
 type ChatMessageAttachmentsProps = {
   messageKey: string;
   message: { media?: string[] };
-  onBeginAttachmentDrag: (path: string) => void;
+  onBeginAttachmentDrag?: (path: string) => void;
   onOpenImagePreview: (historyKey: string) => void;
 };
 
@@ -46,7 +46,7 @@ export function ChatMessageAttachments({
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.effectAllowed = "copy";
-    onBeginAttachmentDrag(path);
+    onBeginAttachmentDrag?.(path);
   }
 
   return (
@@ -55,9 +55,9 @@ export function ChatMessageAttachments({
         (mediaInfo(item)?.kind === "image") ? (
           <button
             key={`${messageKey}:${mediaIndex}`}
-            className="block w-fit max-w-full cursor-grab overflow-hidden rounded-md border border-line-soft bg-white/70 p-0 text-left transition hover:bg-white active:cursor-grabbing focus:outline-none"
+            className={cx("block w-fit max-w-full overflow-hidden rounded-md border border-line-soft bg-white/70 p-0 text-left transition hover:bg-white", onBeginAttachmentDrag && "cursor-grab active:cursor-grabbing")}
             type="button"
-            draggable
+            draggable={Boolean(onBeginAttachmentDrag)}
             onDragStart={(event) => handleAttachmentDragStart(event, item)}
             onClick={() => onOpenImagePreview(buildChatImageHistoryKey(messageKey, mediaIndex))}
           >
@@ -70,8 +70,8 @@ export function ChatMessageAttachments({
             onClick={event => { event.preventDefault(); void openResource(item).catch(error => reportError(String(error))); }}
             target="_blank"
             rel="noreferrer"
-            className={cx(chatFileChipClass, "max-w-[280px] cursor-grab transition hover:bg-white active:cursor-grabbing focus:outline-none")}
-            draggable
+            className={cx(chatFileChipClass, "max-w-[280px] transition hover:bg-white", onBeginAttachmentDrag && "cursor-grab active:cursor-grabbing")}
+            draggable={Boolean(onBeginAttachmentDrag)}
             onDragStart={(event) => handleAttachmentDragStart(event, item)}
           >
             <ChatFileChipContent name={mediaInfo(item)?.name ?? "附件不可用"} />

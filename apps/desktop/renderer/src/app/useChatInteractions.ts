@@ -35,11 +35,13 @@ export function useChatInteractions({
 }: UseChatInteractionsArgs) {
   async function openRoleDetail(roleId: string): Promise<void> {
     const role = roles.find((item) => item.id === roleId) ?? null;
-    if (role) {
+    const current = mainViewRef.current;
+    const sameWorkspace = (current.kind === "role-detail" || current.kind === "role-assets") && current.roleId === roleId;
+    if (role && !sameWorkspace) {
       applyRoleSnapshot(role);
     }
     openRoleWorkspace({ kind: "role-detail", roleId });
-    void openRole(roleId, role, { recordHistory: false });
+    if (!sameWorkspace) await openRole(roleId, role, { recordHistory: false });
   }
 
   async function openRoleAssets(roleId: string): Promise<void> {

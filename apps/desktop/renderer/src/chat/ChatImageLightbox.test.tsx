@@ -4,24 +4,23 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatImageLightbox } from "./ChatImageLightbox";
+import { TestClientNavigation } from "../shared/testing/clientNavigation";
 
 function renderLightbox(withPluginAction: boolean): string {
   return renderToStaticMarkup(
-    <ChatImageLightbox
-      canAddToAssetLibrary
+    <TestClientNavigation><ChatImageLightbox
+      addToLibrary={{ enabled: true, busy: false, run: () => undefined }}
       canGoToNext={false}
       canGoToPrevious={false}
       canLocateMessage
       imagePath="D:\\images\\scene.png"
-      addingToAssetLibrary={false}
       pluginActions={withPluginAction ? <button aria-label="插件图片操作" /> : null}
       open
-      onAddToAssetLibrary={() => undefined}
       onClose={() => undefined}
       onGoToNext={() => undefined}
       onGoToPrevious={() => undefined}
       onLocateMessage={() => undefined}
-    />,
+    /></TestClientNavigation>,
   );
 }
 

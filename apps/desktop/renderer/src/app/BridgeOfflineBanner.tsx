@@ -1,9 +1,9 @@
-import { ArrowsClockwise, Plugs } from "@phosphor-icons/react";
+import { Plugs } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MascotFaceAvatar } from "../shared/mascot/MascotFigure";
 import { bridgeOfflineLine } from "../shared/mascot/mascotLines";
 import { useMascotEnabled } from "../shared/mascot/useMascotEnabled";
-import { cx } from "@yinfengwindy/shiori-sdk";
+import { ClientNotice } from "../../../../client/src/feedback/ClientNotice";
 import { useBridgeOfflineFeedbackFilter } from "./bridgeOfflineFeedback";
 
 type BridgeOfflineBannerProps = {
@@ -73,37 +73,11 @@ export function BridgeOfflineBanner({ health, bridgeError, onRestart }: BridgeOf
     }
   }
 
-  return (
-    <div
-      ref={bannerRef}
-      className="motion-fade-enter mx-3 mb-1.5 flex items-center gap-3 rounded-md bg-warning-soft px-3 py-1.5 text-body-sm text-warning-text"
-      role="status"
-      data-testid="bridge-offline-banner"
-    >
-      {/* With the 看板娘 on, 吟风 says the first sentence (an owner-approved line, #362 stage 10). */}
-      {mascotEnabled ? (
-        <MascotFaceAvatar expression={bridgeOfflineLine.expression} className="-my-0.5" />
-      ) : (
-        <Plugs className="h-4 w-4 shrink-0" weight="bold" aria-hidden="true" />
-      )}
-      <span className="min-w-0 flex-1 truncate" title={bridgeError.split("\n", 1)[0] || undefined}>
-        {mascotEnabled ? <span className="font-medium" data-testid="bridge-offline-mascot-line">{bridgeOfflineLine.text} </span> : null}
-        <span className={cx(mascotEnabled && "opacity-80")}>
-          {restarting ? "正在重新连接本地服务…" : "与本地服务的连接已断开，聊天、角色与设置暂时无法使用。"}
-        </span>
-      </span>
-      <button
-        type="button"
-        className={cx(
-          "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-body-sm font-medium text-warning-text transition-colors hover:bg-surface-hover",
-          "disabled:cursor-default disabled:opacity-60",
-        )}
-        disabled={restarting}
-        onClick={() => void restart()}
-      >
-        <ArrowsClockwise className={cx("h-3.5 w-3.5", restarting && "animate-spin motion-reduce:animate-none")} weight="bold" aria-hidden="true" />
-        重启连接
-      </button>
-    </div>
-  );
+  const message = restarting ? "正在重新连接本地服务…" : "与本地服务的连接已断开，聊天、角色与设置暂时无法使用。";
+  return <div ref={bannerRef} className="motion-fade-enter mx-3 mb-1.5" data-testid="bridge-offline-banner"
+    title={bridgeError.split("\n", 1)[0] || undefined}>
+    <ClientNotice tone="warning" message={mascotEnabled ? `${bridgeOfflineLine.text} ${message}` : message}
+      leading={mascotEnabled ? <MascotFaceAvatar expression={bridgeOfflineLine.expression} /> : <Plugs className="h-4 w-4 shrink-0" weight="bold" aria-hidden="true" />}
+      action={{ label: "重启连接", busy: restarting, run: restart }} />
+  </div>;
 }

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act, useState } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { ChatEmojiPicker } from "./ChatEmojiPicker";
 
 /** Owns `open` the way ChatComposer does, recording the emojis picked. */

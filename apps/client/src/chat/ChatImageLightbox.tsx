@@ -11,17 +11,17 @@ import {
 } from "./chatImageLightboxLayout";
 import { clampChatImageZoom, getNextChatImageZoom } from "./chatImageLightboxState";
 import { DeleteIcon, LocateIcon } from "../shared/icons";
+import { useClientOverlay } from "../navigation/ClientNavigation";
 
-type ChatImageLightboxProps = {
-  canAddToAssetLibrary: boolean;
+/** Actual lightbox actions supplied by a shell or shared business feature. */
+export type ChatImageLightboxProps = {
+  addToLibrary?: { run(): void; busy: boolean; enabled: boolean };
   canGoToNext: boolean;
   canGoToPrevious: boolean;
   canLocateMessage: boolean;
   pluginActions?: React.ReactNode;
   imagePath: string;
-  addingToAssetLibrary: boolean;
   open: boolean;
-  onAddToAssetLibrary?: () => void;
   onClose: () => void;
   onGoToNext: () => void;
   onGoToPrevious: () => void;
@@ -30,20 +30,19 @@ type ChatImageLightboxProps = {
 
 /** Renders the enlarged chat image preview dialog for the selected sidebar image. */
 export function ChatImageLightbox({
-  canAddToAssetLibrary,
+  addToLibrary,
   canGoToNext,
   canGoToPrevious,
   canLocateMessage,
   pluginActions,
   imagePath,
-  addingToAssetLibrary,
   open,
-  onAddToAssetLibrary,
   onClose,
   onGoToNext,
   onGoToPrevious,
   onLocateMessage,
 }: ChatImageLightboxProps) {
+  useClientOverlay(open, { dismiss: onClose });
   const source = useChatMediaSource(imagePath);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -63,11 +62,7 @@ export function ChatImageLightbox({
     document.body.style.overflow = "hidden";
 
     function handleEscape(event: KeyboardEvent): void {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
+      if (event.defaultPrevented) return;
       if (event.key === "ArrowLeft" && canGoToPrevious) {
         event.preventDefault();
         onGoToPrevious();
@@ -252,14 +247,14 @@ export function ChatImageLightbox({
             >
               <LocateIcon className="h-5 w-5 fill-current" />
             </button>
-            {onAddToAssetLibrary ? <button
+            {addToLibrary ? <button
               className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full border border-line-soft bg-white/94 text-ink shadow-soft transition hover:border-black hover:bg-white disabled:cursor-default disabled:opacity-40"
               type="button"
               aria-label="加入素材库"
-              onClick={onAddToAssetLibrary}
-              disabled={!canAddToAssetLibrary || addingToAssetLibrary}
+              onClick={addToLibrary.run}
+              disabled={!addToLibrary.enabled || addToLibrary.busy}
             >
-              {addingToAssetLibrary ? (
+              {addToLibrary.busy ? (
                 <span className="text-[11px] font-medium">...</span>
               ) : (
                 <FolderPlus className="h-5 w-5" />

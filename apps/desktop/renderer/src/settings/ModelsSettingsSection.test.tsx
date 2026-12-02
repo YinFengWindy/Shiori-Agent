@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { act } from "react";
-import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { changeInputValue } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import type { SettingsFormData } from "../shared/types";
 import { createSettingsDraft } from "./testFixtures";
 

@@ -5,10 +5,11 @@ import { cloneSettings, loadSettingsPageData, settingsEqual, shouldRetryFailedSe
 import type { SettingsDraftUpdater, SettingsSavePhase } from "./settingsPageTypes";
 import { SettingsSaveQueue } from "./settingsSaveQueue";
 
-type UseSettingsPageControllerArgs = { bridgeReady: boolean };
+type UseSettingsPageControllerArgs = { bridgeReady: boolean; activate: boolean };
 
 /** Assembles the settings snapshot, editable draft, and transaction queue. */
-export function useSettingsPageController({ bridgeReady }: UseSettingsPageControllerArgs) {
+export function useSettingsPageController({ bridgeReady, activate }: UseSettingsPageControllerArgs) {
+  const activated = useRef(false);
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [draft, setDraft] = useState<SettingsFormData | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -49,9 +50,13 @@ export function useSettingsPageController({ bridgeReady }: UseSettingsPageContro
     }
   }, [saveQueue]);
 
-  useEffect(() => { void loadPageData(); }, [loadPageData]);
   useEffect(() => {
-    if (shouldRetryFailedSettingsLoad({ bridgeReady, loadError })) void loadPageData();
+    if (!activate || !bridgeReady || activated.current) return;
+    activated.current = true;
+    void loadPageData();
+  }, [activate, bridgeReady, loadPageData]);
+  useEffect(() => {
+    if (activated.current && shouldRetryFailedSettingsLoad({ bridgeReady, loadError })) void loadPageData();
   }, [bridgeReady, loadError, loadPageData]);
   useEffect(() => () => { loadRequestIdRef.current += 1; }, []);
   useEffect(() => {
@@ -72,3 +77,6 @@ export function useSettingsPageController({ bridgeReady }: UseSettingsPageContro
     reloadSettings: () => void loadPageData(),
   };
 }
+
+/** Root-owned settings editing session, retained while its view is unmounted. */
+export type SettingsPageController = ReturnType<typeof useSettingsPageController>;

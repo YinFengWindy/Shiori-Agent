@@ -1,10 +1,16 @@
 import type { ClientMediaItem } from "../../../../client/src/api/responses.generated";
-import { desktopResources } from "../client/desktopClientHost";
+import { desktopClientHost, desktopResources } from "../client/desktopClientHost";
 /// <reference types="node" />
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import React from "react";
+import React, { useLayoutEffect, useState, type ReactNode } from "react";
+import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
+import { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { createDesktopClientApi } from "../client/desktopClientApi";
+import { TestClientNavigation } from "../shared/testing/clientNavigation";
+import type { ClientRole } from "../../../../client/src/api/responses.generated";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
@@ -21,8 +27,10 @@ function mediaResource(name: string, index = 0, kind: "image" | "file" = "image"
   return resource;
 }
 
-function createRole(overrides: Partial<RoleRecord> = {}): RoleRecord {
+function createRole(overrides: Partial<RoleRecord> = {}): ClientRole {
   return {
+    background: "", memory_init_state: {}, plugin_state: {},
+    profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } },
     id: overrides.id ?? "mira",
     name: overrides.name ?? "Mira",
     description: overrides.description ?? "",
@@ -52,8 +60,29 @@ function createSession(): SessionPayload {
   };
 }
 
+function ConversationFixture({ role, roleId, session, children }: { role: ClientRole | null; roleId: string; session: SessionPayload | null; children: ReactNode }) {
+  const [services] = useState(() => {
+    const request = createDesktopClientApi().request;
+    const values = new Map<string, string>();
+    const storage: Storage = { get length() { return values.size; }, clear: () => values.clear(),
+      getItem: key => values.get(key) ?? null, key: index => [...values.keys()][index] ?? null,
+      removeItem: key => { values.delete(key); }, setItem: (key, value) => { values.set(key, value); } };
+    const sessions = createClientSessionStore({ request, scope: () => "desktop-test", storage });
+    sessions.setRoles(role ? [role] : []);
+    sessions.updateSession(roleId, () => session);
+    return { request, sessions, resources: desktopResources };
+  });
+  useLayoutEffect(() => {
+    services.sessions.setRoles(role ? [role] : []);
+    services.sessions.updateSession(roleId, () => session);
+  }, [services, role, roleId, session]);
+  return <ClientApplicationProvider services={services}><ClientHostProvider host={desktopClientHost}>
+    <TestClientNavigation>{children}</TestClientNavigation>
+  </ClientHostProvider></ClientApplicationProvider>;
+}
+
 function renderChatSurface(
-  activeRole: RoleRecord | null,
+  activeRole: ClientRole | null,
   activeRoleId: string,
   options: Parameters<typeof chatSurfaceElement>[2] = {},
 ): string {
@@ -61,7 +90,7 @@ function renderChatSurface(
 }
 
 function chatSurfaceElement(
-  activeRole: RoleRecord | null,
+  activeRole: ClientRole | null,
   activeRoleId: string,
   options: {
     activeSession?: SessionPayload | null;
@@ -75,10 +104,8 @@ function chatSurfaceElement(
   } = {},
 ) {
   return (
-    <ChatSurface
-      activeRole={activeRole}
+    <ConversationFixture role={activeRole} roleId={activeRoleId} session={options.activeSession === undefined ? createSession() : options.activeSession}><ChatSurface
       activeRoleId={activeRoleId}
-      activeSession={options.activeSession === undefined ? createSession() : options.activeSession}
       bridgeReady
       chatLatestImagePath=""
       chatLatestImagePosition={0}
@@ -94,8 +121,6 @@ function chatSurfaceElement(
       conversationEndRef={React.createRef<HTMLDivElement>()}
       headerTitle={activeRole?.name ?? "Mira"}
       highlightedMessageKey=""
-      sending={false}
-      cancelling={false}
       visibleIllustrationUrl=""
       windowVisible={options.windowVisible ?? true}
       onBeginChatLatestImageSidebarResize={() => undefined}
@@ -107,10 +132,8 @@ function chatSurfaceElement(
       onJumpToMessage={() => undefined}
       onBeginAttachmentDrag={() => undefined}
       onCopyMessage={() => undefined}
-      onSendMessage={async () => true}
-      onCancelChat={() => undefined}
       onToggleChatLatestImageSidebar={options.onToggleChatLatestImageSidebar ?? (() => undefined)}
-    />
+    /></ConversationFixture>
   );
 }
 
@@ -251,7 +274,7 @@ describe("ChatSurface", () => {
     const markup = renderChatSurface(createRole(), "mira", { activeSession: session });
 
     assert.match(markup, /<img class="block object-contain"[^>]*alt="message attachment"/);
-    assert.match(markup, /block w-fit max-w-full cursor-grab/);
+    assert.match(markup, /class="block w-fit max-w-full[^"]*cursor-grab/);
   });
 
   it("renders persisted reply previews inside message bubbles", () => {

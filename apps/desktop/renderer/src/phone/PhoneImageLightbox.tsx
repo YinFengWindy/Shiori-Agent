@@ -1,4 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
 import { XIcon } from "@phosphor-icons/react";
 import { toFileUrl } from "../shared/format";
 import { cx } from "@yinfengwindy/shiori-sdk";
@@ -15,6 +16,7 @@ export function PhoneImageLightbox({ imagePath, open, onClose }: {
   open: boolean;
   onClose: () => void;
 }) {
+  useClientOverlay(open, { dismiss: onClose });
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <Dialog.Portal>

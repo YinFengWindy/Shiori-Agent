@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act } from "react";
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk";
-import { changeInputValue, deferred, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { changeInputValue, deferred } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../plugins/pluginEnabledStateStore";
 

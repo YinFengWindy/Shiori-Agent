@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createClientLeaveGuard, type ActiveClientEditor } from "../navigation/clientLeaveGuard";
+import { createClientOverlayStack } from "../navigation/clientOverlayStack";
+import { createWebHistory, type WebViewState } from "./webHistory";
+
+function harness() {
+  let position = 0, view: WebViewState = { roleId: "", imageKey: "" }, editor: ActiveClientEditor | null = null;
+  let lifetime = "instance:device:one", commits = 0;
+  const entries: unknown[] = [null], pending: unknown[] = [], traversals: number[] = [];
+  const overlays = createClientOverlayStack();
+  const guard = createClientLeaveGuard(() => ({ lifetime, editor }));
+  const history: Pick<History, "state" | "pushState" | "replaceState" | "go" | "back"> = {
+    get state() { return entries[position]; },
+    pushState(data) { entries.splice(position + 1); entries.push(data); position++; },
+    replaceState(data) { entries[position] = data; },
+    go(delta = 0) {
+      const next = position + delta;
+      if (next < 0 || next >= entries.length) return;
+      position = next; traversals.push(delta); pending.push(entries[position]);
+    },
+    back() { this.go(-1); },
+  };
+  const navigation = { request: guard.request, overlays,
+    async requestBack(intent: Parameters<typeof guard.request>[0] | null): Promise<"handled" | "root"> {
+      if (overlays.dismissTop() !== "empty") return "handled";
+      if (!intent) return "root";
+      await guard.request(intent); return "handled";
+    } };
+  const owner = createWebHistory({ lifetime, isCurrent: () => lifetime === "instance:device:one", history, url: () => "https://shiori.example/", navigation: () => navigation,
+    view: () => view, commit: next => { view = next; commits++; }, report: error => { throw error; } });
+  async function pump() {
+    for (let limit = 0; limit < 20; limit++) {
+      if (pending.length) owner.pop(pending.shift());
+      await Promise.resolve(); await Promise.resolve();
+      if (!pending.length) return;
+    }
+    throw new Error("history traversal loop");
+  }
+  return { owner, history, overlays, guard, pump, traversals,
+    get position() { return position; }, get view() { return view; }, get commits() { return commits; },
+    setEditor(value: ActiveClientEditor | null) { editor = value; },
+    advanceAuthorization() { lifetime = "instance:device:two"; },
+    changeAuthorization() { lifetime = "instance:device:two"; guard.invalidate(); owner.dispose(); },
+  };
+}
+
+test("pop restores browser position before confirmation; cancel preserves page and confirm replays once", async () => {
+  const h = harness(); await h.owner.openRole("joye");
+  let discarded = 0;
+  h.setEditor({ key: "role:joye:edit", lifetime: 1, label: "Joye", dirty: true, discard() { discarded++; } });
+  h.history.back(); await h.pump();
+  assert.equal(h.position, 1); assert.equal(h.view.roleId, "joye"); assert.ok(h.guard.getSnapshot());
+  h.guard.cancelLeave(); await h.pump();
+  assert.equal(h.position, 1); assert.equal(h.commits, 1); assert.equal(discarded, 0);
+  h.history.back(); await h.pump(); await h.guard.confirmLeave(); await h.pump();
+  assert.equal(h.position, 0); assert.equal(h.view.roleId, ""); assert.equal(h.commits, 2); assert.equal(discarded, 1);
+  assert.deepEqual(h.traversals, [-1, 1, -1, 1, -1]); h.owner.dispose();
+});
+
+test("nested overlay Back consumes only the top overlay; blocked overlay stays without leaving its route", async () => {
+  const h = harness(); await h.owner.openRole("joye"); h.owner.openImage("image:1");
+  const image = h.overlays.register({ dismiss() { h.owner.closeImage(); image.unregister(); } });
+  let canDismiss = false;
+  const menu = h.overlays.register({ canDismiss: () => canDismiss, dismiss() { menu.unregister(); } });
+  assert.equal(h.position, 3);
+  h.history.go(-2); await h.pump();
+  assert.equal(h.position, 3); assert.equal(h.overlays.getSnapshot().length, 2);
+  canDismiss = true; h.history.go(-2); await h.pump();
+  assert.equal(h.position, 2); assert.equal(h.overlays.getSnapshot().length, 1); assert.equal(h.view.imageKey, "image:1");
+  h.history.back(); await h.pump();
+  assert.equal(h.position, 1); assert.equal(h.view.roleId, "joye"); assert.equal(h.view.imageKey, "");
+  assert.equal(h.overlays.getSnapshot().length, 0); h.owner.dispose();
+});
+
+test("leaf close traverses once; selecting another image replaces its entry and Forward rebinds the overlay", async () => {
+  const h = harness(); await h.owner.openRole("joye"); h.owner.openImage("image:1");
+  const first = h.overlays.register({ dismiss() { h.owner.closeImage(); first.unregister(); } });
+  h.owner.openImage("image:2"); assert.equal(h.position, 2);
+  h.owner.closeImage(); first.unregister(); await h.pump();
+  assert.equal(h.position, 1); assert.equal(h.view.imageKey, ""); assert.deepEqual(h.traversals, [-1]);
+  h.history.go(1); await h.pump();
+  assert.equal(h.position, 2); assert.equal(h.view.imageKey, "image:2");
+  const restored = h.overlays.register({ dismiss() { h.owner.closeImage(); restored.unregister(); } });
+  assert.equal(h.position, 2);
+  restored.unregister(); await h.pump(); h.owner.dispose();
+});
+
+test("authorization invalidates a waiting pop and disposing never replays its saved intent", async () => {
+  const h = harness(); await h.owner.openRole("joye");
+  h.setEditor({ key: "role:joye", lifetime: 1, label: "Joye", dirty: true, discard() { throw new Error("old owner"); } });
+  h.history.back(); await h.pump(); const traversals = [...h.traversals];
+  h.changeAuthorization(); assert.equal(await h.guard.confirmLeave(), false); await h.pump();
+  assert.deepEqual(h.traversals, traversals); assert.equal(h.view.roleId, "joye");
+  assert.equal(h.guard.getSnapshot(), null);
+});
+
+
+test("jumping into a previous authorization clears route and history together; root exit is not trapped", async () => {
+  const h = harness(); await h.owner.openRole("joye");
+  h.owner.pop({ owner: "shiori-client", lifetime: "expired", index: 2, roleId: "secret-old-role", imageKey: "", overlayToken: "" });
+  assert.deepEqual(h.view, { roleId: "", imageKey: "" });
+  assert.deepEqual(h.history.state, { owner: "shiori-client", lifetime: "instance:device:one", index: 0, roleId: "", imageKey: "", overlayToken: "" });
+  const commits = h.commits;
+  h.owner.pop(null);
+  assert.equal(h.commits, commits); assert.deepEqual(h.traversals, []); h.owner.dispose();
+});
+
+
+test("Back while leave confirmation is visible cancels that overlay without another page traversal", async () => {
+  const h = harness(); await h.owner.openRole("joye");
+  h.setEditor({ key: "role:joye", lifetime: 1, label: "Joye", dirty: true, discard() {} });
+  h.history.back(); await h.pump();
+  const confirm = h.overlays.register({ dismiss() { h.guard.cancelLeave(); confirm.unregister(); } });
+  h.history.back(); await h.pump();
+  assert.equal(h.position, 1); assert.equal(h.view.roleId, "joye");
+  assert.equal(h.guard.getSnapshot(), null); assert.equal(h.overlays.getSnapshot().length, 0);
+  assert.deepEqual(h.traversals, [-1, 1, -1, 1]); h.owner.dispose();
+});
+
+test("resetting obsolete history does not register still-unmounting overlays as new entries", async () => {
+  const h = harness(); await h.owner.openRole("joye"); h.owner.openImage("image");
+  const image = h.overlays.register({ dismiss() {} });
+  const menu = h.overlays.register({ dismiss() {} });
+  h.owner.pop({ owner: "shiori-client", lifetime: "expired", index: 0, roleId: "old", imageKey: "", overlayToken: "" });
+  menu.unregister(); image.unregister(); await h.pump();
+  assert.deepEqual(h.view, { roleId: "", imageKey: "" });
+  assert.equal(h.overlays.getSnapshot().length, 0); assert.deepEqual(h.traversals, []); h.owner.dispose();
+});
+
+
+test("old overlay cleanup cannot navigate after authorization changes but before effect disposal", async () => {
+  const h = harness(); await h.owner.openRole("joye"); h.owner.openImage("image");
+  const overlay = h.overlays.register({ dismiss() {} });
+  h.advanceAuthorization(); overlay.unregister(); await h.pump();
+  assert.deepEqual(h.traversals, []); assert.equal(h.position, 2); h.owner.dispose();
+});

@@ -214,6 +214,10 @@ export function useNavigationHistory({
         openRoleWorkspaceView({ kind: "roles-list" });
         return;
       }
+      if ((mainView.kind === "role-detail" || mainView.kind === "role-assets") && mainView.roleId === assetsView.roleId) {
+        openRoleWorkspaceView(assetsView);
+        return;
+      }
       applyRoleSnapshot(assetsRole);
       openRoleWorkspaceView(assetsView);
       void openRole(assetsView.roleId, assetsRole, { recordHistory: false });
@@ -224,6 +228,10 @@ export function useNavigationHistory({
       const detailRole = roles.find((role) => role.id === detailView.roleId) ?? null;
       if (!detailRole) {
         openRoleWorkspaceView({ kind: "roles-list" });
+        return;
+      }
+      if ((mainView.kind === "role-detail" || mainView.kind === "role-assets") && mainView.roleId === detailView.roleId) {
+        openRoleWorkspaceView(detailView);
         return;
       }
       applyRoleSnapshot(detailRole);
@@ -251,6 +259,8 @@ export function useNavigationHistory({
     openRoleWorkspace,
     openPluginPage,
     navigateHistory,
+    /** Read the destination without mutating history or the current editor. */
+    peekHistory: (direction: "back" | "forward") => navigationHistoryRef.current[navigationHistoryIndexRef.current + (direction === "back" ? -1 : 1)] ?? null,
     pushNavigationEntry,
   };
 }

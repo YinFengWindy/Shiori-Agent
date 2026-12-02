@@ -1,4 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
 import { useState } from "react";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { usePluginEnabledState } from "../plugins/usePluginEnabledState";
@@ -28,6 +29,7 @@ export function AccountDetailDialog({ account, pluginId, roleId, loading, error,
   onClose: () => void;
   onChanged: (accountId?: string) => void | Promise<void>;
 }) {
+  useClientOverlay(true, { dismiss: onClose });
   const isPluginEnabled = usePluginEnabledState();
   const pluginControls = pluginUiRegistry.getAccountDetail(pluginId, isPluginEnabled);
   const PlatformControls = pluginControls?.Component;

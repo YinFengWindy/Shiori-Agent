@@ -5,6 +5,7 @@ import { MascotEmptyState } from "../shared/mascot/MascotSpeech";
 import { useMascotEnabled } from "../shared/mascot/useMascotEnabled";
 import { cx } from "@yinfengwindy/shiori-sdk";
 import type { RoleSearchResult } from "../shared/types";
+import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
 
 type RoleSearchDialogProps = {
   open: boolean;
@@ -26,6 +27,7 @@ export function RoleSearchDialog({
   onSelectResult,
   onUpdateQuery,
 }: RoleSearchDialogProps) {
+  useClientOverlay(open, { dismiss: onClose });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const deferredQuery = useDeferredValue(query);
   const mascotEnabled = useMascotEnabled();
@@ -49,20 +51,6 @@ export function RoleSearchDialog({
       window.clearTimeout(timer);
     };
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    function handleEscape(event: KeyboardEvent): void {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    }
-
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [open, onClose]);
 
   if (!open) return null;
 

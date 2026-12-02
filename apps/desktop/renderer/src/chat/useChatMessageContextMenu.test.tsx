@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import type { SessionMessage } from "@yinfengwindy/shiori-sdk";
 import { getChatMessageActionAvailability } from "./chatMessageActions";
 import { ChatMessageContextMenu } from "./ChatMessageContextMenu";

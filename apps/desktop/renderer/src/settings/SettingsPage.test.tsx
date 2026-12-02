@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { act, type ComponentProps } from "react";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
-import { SettingsPage } from "./SettingsPage";
+import { SettingsPage as SettingsView } from "./SettingsPage";
+import { useSettingsPageController } from "./useSettingsPageController";
 import { useSettingsSubsectionMemory } from "./useSettingsSubsectionMemory";
 import { mobileAccessTestHost } from "./mobileAccessTestFixtures";
 
 /** No-op visibility/memory props for tests that don't exercise those concerns. */
 const alwaysVisible = () => true;
 const noopChangeSubsection = () => undefined;
+
+function SettingsPage({ bridgeReady, ...props }: Omit<ComponentProps<typeof SettingsView>, "controller"> & { bridgeReady: boolean }) {
+  const controller = useSettingsPageController({ bridgeReady, activate: pluginUiRegistry.getSettingsSection(props.section)?.kind === "editor" });
+  return <SettingsView {...props} controller={controller} />;
+}
 
 test("phone connection settings route uses its own control API without reading the model settings draft", async () => {
   const host = mobileAccessTestHost();
