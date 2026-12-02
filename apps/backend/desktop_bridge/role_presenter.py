@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from client_api.contracts.models import ClientRole
+from shiori_sdk.values import normalize_rel_path
+
 
 class DesktopRolePresenter:
     """Builds desktop-safe role payloads without owning role operations."""
@@ -18,10 +21,31 @@ class DesktopRolePresenter:
 
     def serialize(self, role: Any) -> dict[str, Any]:
         """Returns role fields plus desktop asset and runtime state views."""
-        payload = role.to_dict()
-        # Stage guidance is the affection plugin's RPC (stage_prompts_get/set).
-        payload.pop("affection_stage_prompts", None)
-        payload.pop("proactive", None)
+        payload = {
+            "id": role.id,
+            "name": role.name,
+            "description": role.description,
+            "system_prompt": role.system_prompt,
+            "background": role.background,
+            "profile": role.profile.to_dict(),
+            "runtime_config": dict(role.runtime_config),
+            "memory_init_state": dict(role.memory_init_state),
+            "avatar": normalize_rel_path(role.avatar),
+            "chat_background": normalize_rel_path(role.chat_background),
+            "illustrations": [
+                normalize_rel_path(path) or "" for path in role.illustrations
+            ],
+            "asset_categories": [
+                category.to_dict() for category in role.asset_categories
+            ],
+            "asset_category_bindings": {
+                normalize_rel_path(path): category
+                for path, category in role.asset_category_bindings.items()
+                if normalize_rel_path(path)
+            },
+            "created_at": role.created_at,
+            "updated_at": role.updated_at,
+        }
         avatar = payload.get("avatar")
         illustrations = payload.get("illustrations") or []
         payload["avatar_abs"] = (
@@ -44,4 +68,4 @@ class DesktopRolePresenter:
         if self._last_message_for_role is not None:
             # Chat list preview: the newest message of the role's single session.
             payload["last_message"] = self._last_message_for_role(role.id)
-        return payload
+        return ClientRole.model_validate(payload).model_dump(exclude_unset=True)

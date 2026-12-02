@@ -36,7 +36,6 @@ from desktop_bridge.chat_turn_state import (
     complete_despite_cancellation,
 )
 from desktop_bridge.turn_messages import committed_turn_messages
-from desktop_bridge.tool_call_preview import truncate_desktop_tool_result
 from session.manager import Session, SessionManager
 from session.manager.models import INTERRUPTED_TURN_METADATA_KEY
 from shiori_sdk.errors import public_validation_message, summarize_exception_for_user
@@ -541,9 +540,7 @@ class DesktopChatService:
                     "arguments": dict(event.arguments),
                     "final_arguments": dict(event.final_arguments),
                     "status": event.status,
-                    "result_preview": truncate_desktop_tool_result(
-                        event.result_preview
-                    ),
+                    "result_preview": event.result_preview,
                 },
             )
             collected.append(bridge_event)

@@ -8,11 +8,9 @@ import { getChatDraftSubmissionId } from "../chat/chatDraftStore";
 
 /** One sender/canceller for both hosts, with durable IDs and no automatic replay. */
 export function createChatOperations<S extends ChatSession>(transport: ChatTransport<S>, state: ChatState<S>, journal: OperationJournal) {
-  const active = new Map<string, { turnId: string; cancelling: boolean }>();
   const inFlight = new Set<string>();
   let lifetime = 0;
   function turn(roleId: string, value: { turnId: string; cancelling: boolean } | null) {
-    if (value) active.set(roleId, value); else active.delete(roleId);
     state.turn(roleId, value);
   }
   function belongsTo(receipt: OperationReceipt, operation: PendingOperation) {
@@ -27,8 +25,8 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
       ? mergeSessionMessage(session.messages, receipt.message)
       : session.messages.filter(message => message.metadata?.client_message_id !== operation.messageId) });
     if (["completed", "failed", "cancelled", "interrupted"].includes(receipt.status)
-      && active.get(operation.roleId)?.turnId === operation.turnId) turn(operation.roleId, null);
-    if (receipt.status === "interrupted") state.report("消息已接纳，但回复已中断；不会自动重新执行工具");
+      && state.activeTurn(operation.roleId)?.turnId === operation.turnId) turn(operation.roleId, null);
+    if (receipt.status === "interrupted") state.report("消息已接纳，但回复已中断；不会自动重新执行工具", operation.roleId);
   }
   async function reconcile(roleId: string): Promise<void> {
     const life = lifetime, scope = await transport.scope();
@@ -37,11 +35,11 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
       const receipt = await transport.operation(operation);
       if (life !== lifetime) return;
       if (!receipt.found) {
-        state.report("这条消息尚未确认接纳；再次发送相同内容会使用原请求核对");
+        state.report("这条消息尚未确认接纳；再次发送相同内容会使用原请求核对", roleId);
         continue;
       }
       if (!belongsTo(receipt, operation)) {
-        state.report("未确认消息与服务端回执不一致，已停止恢复这条消息");
+        state.report("未确认消息与服务端回执不一致，已停止恢复这条消息", roleId);
         continue;
       }
       accept(scope, operation, receipt);
@@ -59,7 +57,7 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
       if (life !== lifetime) return false;
       const pending = journal.list(scope).find(item => item.roleId === roleId && !inFlight.has(item.operationId));
       if (pending && JSON.stringify(pending.request) !== JSON.stringify(request)) {
-        state.report("当前角色仍有未确认消息，请重新连接核对后再发送");
+        state.report("当前角色仍有未确认消息，请重新连接核对后再发送", roleId);
         return false;
       }
       operation = pending ?? { roleId, request, operationId: crypto.randomUUID(), turnId: crypto.randomUUID(), messageId: crypto.randomUUID() };
@@ -76,14 +74,14 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
       journal.remove(scope, operation.operationId);
       state.accepted?.(operation);
       const latest = state.read(roleId);
-      const currentTurn = active.get(roleId)?.turnId;
+      const currentTurn = state.activeTurn(roleId)?.turnId;
       if (currentTurn && currentTurn !== operation.turnId && receipt.message?.metadata?.client_message_id !== operation.messageId) return true;
       if (latest) state.write(roleId, { ...latest, messages: receipt.message
         ? mergeSessionMessage(latest.messages, receipt.message)
         : latest.messages.filter(message => message.metadata?.client_message_id !== operation!.messageId),
         ...(currentTurn === operation.turnId ? receipt.summary : {}) });
       if (["completed", "failed", "cancelled", "interrupted"].includes(receipt.status)
-        && active.get(roleId)?.turnId === operation.turnId) turn(roleId, null);
+        && state.activeTurn(roleId)?.turnId === operation.turnId) turn(roleId, null);
       return true;
     } catch (error) {
       if (life !== lifetime) return true;
@@ -101,34 +99,34 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
         if (receipt?.found) failure = new Error("发送请求与既有回执冲突，消息未发送");
         else if (!receipt || transport.uncertain(error)) {
           // Retain every unconfirmed operation, but a late failure cannot interrupt a newer turn.
-          if (active.get(roleId)?.turnId === operation.turnId) {
-            state.report("发送结果尚未确认，已保留消息；重新连接后核对，不会自动重发");
+          if (state.activeTurn(roleId)?.turnId === operation.turnId) {
+            state.report("发送结果尚未确认，已保留消息；重新连接后核对，不会自动重发", roleId, error);
           }
           return false;
         }
       }
       if (operation) {
         journal.remove(scope, operation.operationId);
-        if (active.get(roleId)?.turnId !== operation.turnId) return false;
+        if (state.activeTurn(roleId)?.turnId !== operation.turnId) return false;
         const current = state.read(roleId);
         if (current) {
           const messages = current.messages.filter(message => message.metadata?.client_message_id !== operation!.messageId);
           state.write(roleId, messages.length === session.messages.length && messages.every((message, index) => message === session.messages[index]) ? session : { ...current, messages });
         }
-        if (active.get(roleId)?.turnId === operation.turnId) turn(roleId, null);
+        if (state.activeTurn(roleId)?.turnId === operation.turnId) turn(roleId, null);
       }
-      state.report(failure instanceof Error ? failure.message : String(failure));
+      state.report(failure instanceof Error ? failure.message : String(failure), roleId, failure);
       return false;
     } finally { if (operation) inFlight.delete(operation.operationId); }
   }
   async function cancel(roleId: string): Promise<boolean> {
-    const current = active.get(roleId);
+    const current = state.activeTurn(roleId);
     if (!current || current.cancelling) return false;
     const life = lifetime;
     turn(roleId, { ...current, cancelling: true });
     try {
       const receipt = await transport.cancel(roleId, current.turnId);
-      if (life === lifetime && active.get(roleId)?.turnId === current.turnId) {
+      if (life === lifetime && state.activeTurn(roleId)?.turnId === current.turnId) {
         const session = state.read(roleId);
         if (session) {
           const messages = receipt.message ? mergeSessionMessage(session.messages, receipt.message) : session.messages;
@@ -139,11 +137,11 @@ export function createChatOperations<S extends ChatSession>(transport: ChatTrans
       }
       return true;
     } catch (error) {
-      if (life === lifetime && active.get(roleId)?.turnId === current.turnId) turn(roleId, { ...current, cancelling: false });
-      if (life === lifetime && active.get(roleId)?.turnId === current.turnId) state.report(error instanceof Error ? error.message : String(error)); return false;
+      if (life === lifetime && state.activeTurn(roleId)?.turnId === current.turnId) turn(roleId, { ...current, cancelling: false });
+      if (life === lifetime && state.activeTurn(roleId)?.turnId === current.turnId) state.report(error instanceof Error ? error.message : String(error), roleId, error); return false;
     }
   }
   return { send, cancel, reconcile, turn,
-    complete: (roleId: string, turnId: string) => { if (active.get(roleId)?.turnId === turnId) turn(roleId, null); },
-    active: (roleId: string) => active.get(roleId), reset: () => { lifetime++; active.clear(); inFlight.clear(); } };
+    complete: (roleId: string, turnId: string) => { if (state.activeTurn(roleId)?.turnId === turnId) turn(roleId, null); },
+    active: (roleId: string) => state.activeTurn(roleId), reset: () => { lifetime++; inFlight.clear(); } };
 }

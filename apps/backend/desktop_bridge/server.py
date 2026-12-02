@@ -21,6 +21,7 @@ from shiori_sdk.bridge import BridgeError, BridgeResponse
 from shiori_sdk.errors import summarize_exception_for_user
 from client_api.admission import AdmissionDenied, PreparePayload, admit_request
 from client_api.caller import ClientCaller
+from client_api.observation import ClientObservation
 
 logger = logging.getLogger("desktop.bridge")
 
@@ -270,6 +271,7 @@ class DesktopBridgeServer:
         read_line: ReadLine,
         write_payload: WritePayload,
         caller: ClientCaller | None = None,
+        observation: ClientObservation | None = None,
     ) -> None:
         """Attach a transport without giving it ownership of accepted work."""
         if self._closing.is_set():
@@ -283,14 +285,16 @@ class DesktopBridgeServer:
         plugin_contexts: dict[tuple[str, str], str] = {}
         # serve_streams is the private owner transport, also used by stdio.
         client_caller = caller or ClientCaller.local_owner()
+        observed = observation or ClientObservation()
 
         async def _emit(payload: dict[str, Any]) -> None:
             # Delivery belongs to this connection. A disconnected or slow reader
             # cannot fail a committed turn or block another connection's events.
-            if not disconnected.is_set() and not writer.send(payload):
+            if not disconnected.is_set() and not writer.send(observed.event(payload)):
                 disconnected.set()
 
         async def _handle_request(request: dict[str, Any]) -> None:
+            before = observed.watermark
             try:
                 admitted = admit_request(request, client_caller)
             except AdmissionDenied as exc:
@@ -309,6 +313,8 @@ class DesktopBridgeServer:
                 finally:
                     operation_context.caller_scope.reset(scope_token)
             _track_plugin_context(request, response)
+            if response.method == "session.sync" and response.error is None:
+                response.payload = observed.snapshot(response.payload, before)
             # Responses are private to their initiating connection, even when
             # another client happens to use the same request id.
             await _emit(response.to_dict())

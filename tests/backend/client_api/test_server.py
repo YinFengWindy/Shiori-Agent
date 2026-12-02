@@ -15,7 +15,10 @@ from client_api.server import LocalClientServer
 async def connection(endpoint, **kwargs):
     async with connect(endpoint["url"], proxy=None, **kwargs) as socket:
         await socket.send(json.dumps({"type": "auth", "token": endpoint["token"]}))
-        assert json.loads(await socket.recv()) == {"type": "ready", "protocol": 1}
+        ready = json.loads(await socket.recv())
+        assert ready["type"] == "ready" and ready["protocol"] == 1
+        assert ready["client_api_version"] == 2 and ready["watermark"] == 0
+        assert ready["connection_id"] and ready["epoch"]
         yield socket
 
 
@@ -97,7 +100,7 @@ async def test_connections_share_settings_transaction_and_survive_peer_disconnec
 
 
 async def test_local_and_paired_owners_share_business_admission_without_private_authority(
-    local_bridge, local_endpoint
+    local_bridge, local_endpoint, monkeypatch
 ):
     """Actual sockets agree on input/errors, while a device cannot become owner IPC."""
     import httpx
@@ -112,7 +115,7 @@ async def test_local_and_paired_owners_share_business_admission_without_private_
     )
     from tests.backend.client_api.test_gateway import create_role
 
-    await create_role(local_bridge)
+    await create_role(local_bridge, description="x" * (2 * 1024 * 1024 + 1))
     controller = RemoteAccessController(
         local_bridge, local_bridge.runtime.session_manager.workspace
     )
@@ -126,9 +129,37 @@ async def test_local_and_paired_owners_share_business_admission_without_private_
         ) as http:
             token, _, _ = await pair(controller, http)
             async with (
-                connection(local_endpoint) as local,
-                remote_socket(controller, token) as remote,
+                connection(local_endpoint, max_size=None) as local,
+                remote_socket(controller, token, max_size=None) as remote,
             ):
+                catalog = {"id": "catalog", "method": "roles.list", "payload": {}}
+                await local.send(json.dumps(catalog))
+                await remote.send(json.dumps(catalog))
+                local_roles, remote_roles = await asyncio.gather(
+                    response(local), response(remote)
+                )
+                assert local_roles["error"] is None and remote_roles["error"] is None
+                assert local_roles["payload"] == remote_roles["payload"]
+                assert (
+                    len(remote_roles["payload"]["roles"][0]["description"])
+                    > 2 * 1024 * 1024
+                )
+                from client_api import frames
+
+                with monkeypatch.context() as budget:
+                    budget.setattr(frames, "MAX_OUTBOUND_BYTES", 1024)
+                    await local.send(json.dumps(catalog))
+                    await remote.send(json.dumps(catalog))
+                    for oversized in await asyncio.gather(
+                        response(local), response(remote)
+                    ):
+                        assert (
+                            oversized["id"] == "catalog"
+                            and oversized["method"] == "roles.list"
+                        )
+                        assert oversized["error"]["code"] == "response_too_large"
+                        assert "request_outcome" not in oversized["error"]["details"]
+
                 # A strict cursor contract rejects the same coercion on both paths.
                 invalid = {
                     "id": "invalid",
@@ -176,6 +207,78 @@ async def test_local_and_paired_owners_share_business_admission_without_private_
                 forbidden = await response(remote)
                 assert forbidden["error"]["code"] == "forbidden"
                 assert not forbidden["payload"]
+
+                await local_bridge.service.publish_event(
+                    {
+                        "id": "private",
+                        "type": "event",
+                        "method": "private.test",
+                        "payload": {},
+                    }
+                )
+                private = json.loads(await local.recv())
+                assert (
+                    private["method"] == "private.test" and "watermark" not in private
+                )
+                await local_bridge.service.publish_event(
+                    {
+                        "id": "uncached",
+                        "type": "event",
+                        "method": "roles.updated",
+                        "payload": {"role_id": "uncached"},
+                    }
+                )
+                local_event, remote_event = await asyncio.gather(
+                    local.recv(), remote.recv()
+                )
+                local_event, remote_event = json.loads(local_event), json.loads(
+                    remote_event
+                )
+                assert local_event["watermark"] == remote_event["watermark"] == 1
+                assert local_event["epoch"] == remote_event["epoch"]
+                assert local_event["connection_id"] != remote_event["connection_id"]
+
+                original = local_bridge.service.handle
+                entered, release = asyncio.Event(), asyncio.Event()
+                waiting = 0
+
+                async def hold_sync(request, **kwargs):
+                    nonlocal waiting
+                    if request["method"] == "session.sync":
+                        waiting += 1
+                        if waiting == 2:
+                            entered.set()
+                        await release.wait()
+                    return await original(request, **kwargs)
+
+                with monkeypatch.context() as holding:
+                    holding.setattr(local_bridge.service, "handle", hold_sync)
+                    sync = {
+                        "id": "observed",
+                        "method": "session.sync",
+                        "payload": {"role_id": "mira"},
+                    }
+                    await local.send(json.dumps(sync))
+                    await remote.send(json.dumps(sync))
+                    await asyncio.wait_for(entered.wait(), 3)
+                    await local_bridge.service.publish_event(
+                        {
+                            "id": "during-sync",
+                            "type": "event",
+                            "method": "roles.updated",
+                            "payload": {},
+                        }
+                    )
+                    release.set()
+                    snapshots = await asyncio.gather(response(local), response(remote))
+                for snapshot, event in zip(snapshots, (local_event, remote_event)):
+                    assert snapshot["error"] is None
+                    assert snapshot["payload"]["watermark"] == 1
+                    assert snapshot["payload"]["observed_watermark"] == 2
+                    assert (
+                        snapshot["payload"]["connection_id"] == event["connection_id"]
+                    )
+                    assert snapshot["payload"]["epoch"] == event["epoch"]
 
                 # Business text no longer has a new character cap; the paired
                 # transport still rejects oversized frames before any write.
@@ -241,3 +344,77 @@ async def test_local_owner_preserves_long_text_and_full_quote(
     assert message["content"] == content.strip()
     assert message["metadata"]["reply_to_content"] == quote.strip()
     await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
+
+
+async def test_oversized_business_events_close_both_connections_explicitly(
+    local_bridge, local_endpoint, monkeypatch
+):
+    """A missing event ends the connection so recovery cannot accept a hidden gap."""
+    import httpx
+    from client_api import frames
+    from client_api.access import RemoteAccessController
+    from tests.backend.client_api.test_access import (
+        HEADERS,
+        ORIGIN,
+        pair,
+        remote_socket,
+        unused_port,
+    )
+    from tests.backend.client_api.test_gateway import create_role
+
+    await create_role(local_bridge)
+    controller = RemoteAccessController(
+        local_bridge, local_bridge.runtime.session_manager.workspace
+    )
+    await controller.handle(
+        "remote.configure",
+        {"enabled": True, "public_origin": ORIGIN, "port": unused_port()},
+    )
+    try:
+        async with httpx.AsyncClient(
+            base_url=controller.status()["local_url"], headers=HEADERS, trust_env=False
+        ) as http:
+            token, _, _ = await pair(controller, http)
+            async with (
+                connection(local_endpoint) as local,
+                remote_socket(controller, token) as remote,
+            ):
+                with monkeypatch.context() as budget:
+                    budget.setattr(frames, "MAX_OUTBOUND_BYTES", 256)
+                    await local_bridge.service.publish_event(
+                        {
+                            "id": "oversized-event",
+                            "type": "event",
+                            "method": "chat.delta",
+                            "payload": {
+                                "session_key": "role:mira",
+                                "turn_id": "t",
+                                "content_delta": "x" * 300,
+                                "thinking_delta": "",
+                            },
+                        }
+                    )
+                    for socket in (local, remote):
+                        with pytest.raises(ConnectionClosed) as closed:
+                            await socket.recv()
+                        assert closed.value.rcvd.code == 1009
+            async with (
+                connection(local_endpoint) as local,
+                remote_socket(controller, token) as remote,
+            ):
+                for socket in (local, remote):
+                    await socket.send(
+                        json.dumps(
+                            {
+                                "id": "recover",
+                                "method": "session.sync",
+                                "payload": {"role_id": "mira"},
+                            }
+                        )
+                    )
+                    snapshot = await response(socket)
+                    assert snapshot["error"] is None
+                    assert snapshot["payload"]["watermark"] == 0
+                    assert snapshot["payload"]["observed_watermark"] == 0
+    finally:
+        await controller.aclose()

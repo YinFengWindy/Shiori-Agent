@@ -1,6 +1,8 @@
 import { BridgeError } from "@yinfengwindy/shiori-sdk";
 import { isRecord } from "../shared/isRecord";
 import type { ClientMethod, ClientRequestMap } from "./requests.generated";
+import type { ClientResponseMap } from "./responses.generated";
+import { isClientEvent, isClientEventMethod, isClientResponse, type ClientEvent } from "./clientDecoder";
 
 /** A rejected command is known not to have been accepted; other failures require reconciliation. */
 export type ClientErrorOutcome = "rejected" | "unknown";
@@ -29,14 +31,21 @@ export type ClientTransport = <M extends ClientMethod>(
   payload: ClientRequestMap[M],
 ) => Promise<unknown>;
 
-/** The shared business entry point; response DTOs remain owned by their domain parsers. */
+/** One fully decoded business response contract for every client. */
 export type ClientRequest = <M extends ClientMethod>(
   method: M,
   payload: ClientRequestMap[M],
-) => Promise<Record<string, unknown>>;
+) => Promise<ClientResponseMap[M]>;
 
 function invalidResponse(): never {
   throw new ClientApiError("业务接口响应格式无效", "invalid_response");
+}
+
+/** Ignore private events; reject malformed registered events before state changes. */
+export function decodeClientEvent(value: unknown): ClientEvent | null {
+  if (!isRecord(value) || typeof value.method !== "string" || !isClientEventMethod(value.method)) return null;
+  if (!isClientEvent(value)) throw new ClientApiError("业务事件格式无效", "invalid_event");
+  return value;
 }
 
 function responsePayload(method: ClientMethod, response: unknown): Record<string, unknown> {
@@ -58,7 +67,9 @@ function responsePayload(method: ClientMethod, response: unknown): Record<string
 export function createClientApi(transport: ClientTransport): { request: ClientRequest } {
   return {
     async request(method, payload) {
-      return responsePayload(method, await transport(method, payload));
+      const result = responsePayload(method, await transport(method, payload));
+      if (!isClientResponse(method, result)) return invalidResponse();
+      return result;
     },
   };
 }

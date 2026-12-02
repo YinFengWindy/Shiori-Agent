@@ -1,16 +1,14 @@
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { refreshPluginEnabledState } from "../plugins/pluginEnabledStateStore";
 import { useLatestRef, type RoleRecord, type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
-import { getRoleIdFromSession, isProactiveAssistantMessage, type NavigationEntry } from "./appState";
+import { type NavigationEntry } from "./appState";
 import { shouldProcessDesktopBridgeEventSynchronously } from "./desktopBridgeEventPriority";
-import { mergeSessionSummaryAndMessage } from "./sessionMessagePagination";
-import { parseSessionMessageUpdatePayload } from "./desktopSessionProtocol";
-import type { AppMainView } from "../shared/types";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
 
 type UseDesktopBridgeLifecycleArgs = {
   receiveChatEvent: (event: import("../../../../client/src/session/types").ChatEvent) => boolean;
   resetSharedChat: () => void;
+  connectSharedChat: (connection: { connectionId: string; epoch: string }) => void;
   activeRoleId: string;
   activeIllustration: string;
   setActiveRoleId: React.Dispatch<React.SetStateAction<string>>;
@@ -22,27 +20,21 @@ type UseDesktopBridgeLifecycleArgs = {
   healthRef: React.MutableRefObject<string>;
   setWindowMaximized: React.Dispatch<React.SetStateAction<boolean>>;
   setWindowVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  setUnreadCounts: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   activeRoleIdRef: React.MutableRefObject<string>;
-  activeSessionRef: React.MutableRefObject<SessionPayload | null>;
-  mainViewRef: React.MutableRefObject<AppMainView>;
-  rolesRef: React.MutableRefObject<RoleRecord[]>;
+  activeSession: SessionPayload | null;
+  roles: RoleRecord[];
   chooseIllustration: (role: RoleRecord | null, session: SessionPayload | null, fallbackIllustration: string) => string;
-  clearAllSendingSessions: () => void;
-  commitActiveSession: (nextSession: SessionPayload | null) => void;
   loadRolesFromBridge: () => Promise<RoleRecord[] | null>;
   openRole: (roleId: string, roleOverride?: RoleRecord | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
   buildNavigationEntry: (view: { kind: "chat" }, roleId?: string) => NavigationEntry;
   pushNavigationEntry: (entry: NavigationEntry) => void;
 };
 
-/** How long background session updates are batched before the role list (and its previews) is re-read. */
-const rolePreviewRefreshDelayMs = 1000;
-
 /** Owns bridge events, persisted desktop shell state, and first-load refresh flow. */
 export function useDesktopBridgeLifecycle({
   receiveChatEvent,
   resetSharedChat,
+  connectSharedChat,
   activeRoleId,
   activeIllustration,
   setActiveRoleId,
@@ -53,14 +45,10 @@ export function useDesktopBridgeLifecycle({
   healthRef,
   setWindowMaximized,
   setWindowVisible,
-  setUnreadCounts,
   activeRoleIdRef,
-  activeSessionRef,
-  mainViewRef,
-  rolesRef,
+  activeSession,
+  roles,
   chooseIllustration,
-  clearAllSendingSessions,
-  commitActiveSession,
   loadRolesFromBridge,
   openRole,
   buildNavigationEntry,
@@ -68,15 +56,19 @@ export function useDesktopBridgeLifecycle({
 }: UseDesktopBridgeLifecycleArgs) {
   const [ready, setReady] = useState(false);
   const callbacksRef = useLatestRef({
-    receiveChatEvent, resetSharedChat,
+    receiveChatEvent, resetSharedChat, connectSharedChat,
     buildNavigationEntry,
     chooseIllustration,
-    clearAllSendingSessions,
-    commitActiveSession,
     loadRolesFromBridge,
     openRole,
     pushNavigationEntry,
   });
+
+  useEffect(() => {
+    const role = roles.find(item => item.id === activeRoleId) ?? null;
+    if (!role || !activeSession) return;
+    setActiveIllustration(current => callbacksRef.current.chooseIllustration(role, activeSession, current));
+  }, [activeRoleId, activeSession, callbacksRef, roles, setActiveIllustration]);
 
   const reportPluginStateError = useCallback((error: unknown) => {
     feedback.error(`插件状态刷新失败：${errorMessage(error, { includeDetail: true })}`);
@@ -115,7 +107,6 @@ export function useDesktopBridgeLifecycle({
         await callbacksRef.current.openRole(nextRoles[0].id, nextRoles[0], { recordHistory: false });
       } else {
         setActiveRoleId("");
-        callbacksRef.current.commitActiveSession(null);
         setActiveIllustration("");
       }
     } else if (nextRoles[0]) {
@@ -165,17 +156,6 @@ export function useDesktopBridgeLifecycle({
   }, [activeIllustration]);
 
   useEffect(() => {
-    // A background role's conversation moved (proactive message, another
-    // channel): re-read the role list so its chat-list preview follows.
-    // Debounced so a chatty group channel costs one roles.list per second.
-    let rolePreviewRefreshTimer: number | null = null;
-    const scheduleRolePreviewRefresh = () => {
-      if (rolePreviewRefreshTimer !== null) return;
-      rolePreviewRefreshTimer = window.setTimeout(() => {
-        rolePreviewRefreshTimer = null;
-        void callbacksRef.current.loadRolesFromBridge();
-      }, rolePreviewRefreshDelayMs);
-    };
     const offEvents = window.miraDesktop.onEvent((event) => {
       const callbacks = callbacksRef.current;
       const processEvent = () => {
@@ -187,7 +167,6 @@ export function useDesktopBridgeLifecycle({
 
         if (event.method === "bridge.exit") {
           callbacks.resetSharedChat();
-          callbacks.clearAllSendingSessions();
           setHealth("offline");
           setBridgeError(String(event.payload.message ?? "bridge exited"));
           return;
@@ -199,6 +178,10 @@ export function useDesktopBridgeLifecycle({
         // (`restartBridge`, `refreshBridge`, first load) is already
         // "connecting" and reloads on its own when the request returns.
         if (event.method === "bridge.ready") {
+          const { connection_id: connectionId, epoch } = event.payload;
+          if (typeof connectionId === "string" && typeof epoch === "string") {
+            callbacks.connectSharedChat({ connectionId, epoch });
+          }
           if (healthRef.current !== "offline") return;
           void refreshBridge().then((recovered) => {
             if (recovered) feedback.success("连接已恢复", { persona: "bridgeRecovered" });
@@ -221,27 +204,7 @@ export function useDesktopBridgeLifecycle({
           return;
         }
 
-        if (callbacks.receiveChatEvent(event)) {
-          if (event.method === "session.updated" || event.method === "chat.message") {
-            scheduleRolePreviewRefresh();
-            const update = parseSessionMessageUpdatePayload(event.payload);
-            if (update) {
-              // Shell decorations do not own the authoritative shared chat rows.
-              const session = mergeSessionSummaryAndMessage(null, update.session, update.message, update.messages);
-              const roleId = getRoleIdFromSession(session);
-              const isActive = activeSessionRef.current?.key === session.key;
-              if (isActive) {
-                const role = rolesRef.current.find(item => item.id === activeRoleIdRef.current) ?? null;
-                setActiveIllustration(current => callbacks.chooseIllustration(role, session, current));
-              }
-              if (event.id === "proactive" && roleId && (update.message || update.messages?.length)
-                && isProactiveAssistantMessage(session) && !(isActive && mainViewRef.current.kind === "chat")) {
-                setUnreadCounts(current => ({ ...current, [roleId]: (current[roleId] ?? 0) + 1 }));
-              }
-            }
-          }
-          return;
-        }
+        callbacks.receiveChatEvent(event);
       };
 
       if (shouldProcessDesktopBridgeEventSynchronously(event.method)) {
@@ -252,22 +215,17 @@ export function useDesktopBridgeLifecycle({
     });
     return () => {
       offEvents();
-      if (rolePreviewRefreshTimer !== null) window.clearTimeout(rolePreviewRefreshTimer);
     };
   }, [
     activeRoleIdRef,
-    activeSessionRef,
     callbacksRef,
     feedback,
     healthRef,
-    mainViewRef,
     refreshBridge,
     reportPluginStateError,
-    rolesRef,
     setActiveIllustration,
     setBridgeError,
     setHealth,
-    setUnreadCounts,
     setWindowMaximized,
     setWindowVisible,
   ]);
@@ -283,6 +241,11 @@ export function useDesktopBridgeLifecycle({
 
       const bridgeStatus = await window.miraDesktop.bridgeStatus();
       if (cancelled) return;
+      if (bridgeStatus.connection) {
+        callbacksRef.current.connectSharedChat({
+          connectionId: bridgeStatus.connection.connection_id, epoch: bridgeStatus.connection.epoch,
+        });
+      }
       if (!bridgeStatus.running && bridgeStatus.lastError) {
         setHealth("offline");
         setBridgeError(bridgeStatus.lastError);

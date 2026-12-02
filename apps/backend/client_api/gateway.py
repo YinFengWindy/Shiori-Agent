@@ -10,40 +10,11 @@ from shiori_sdk.bridge import BridgeError, BridgeResponse
 
 from .admission import PreparedPayload
 from .caller import ClientCaller
+from .contracts.events import EVENT_MODELS
+from .contracts.protocol import response_model
 from .media import RemoteMedia
-from .projection import RemoteProjection, fields
+from .media_projection import RemoteMediaProjection
 from .uploads import RemoteUploads
-
-_CHAT_EVENTS = {
-    "chat.delta": ("session_key", "turn_id", "content_delta", "thinking_delta"),
-    "chat.done": (
-        "session_key",
-        "turn_id",
-        "role_id",
-        "reply",
-        "thinking",
-        "total_tokens",
-        "thinking_duration_ms",
-    ),
-    "chat.error": ("session_key", "turn_id", "message"),
-    "chat.cancelled": ("session_key", "turn_id"),
-    "chat.tool.started": (
-        "session_key",
-        "turn_id",
-        "iteration",
-        "call_id",
-        "tool_name",
-    ),
-    "chat.tool.completed": (
-        "session_key",
-        "turn_id",
-        "iteration",
-        "call_id",
-        "tool_name",
-        "status",
-        "result_preview",
-    ),
-}
 
 
 class RemoteGateway:
@@ -53,7 +24,7 @@ class RemoteGateway:
         self.bridge = bridge
         self.media = RemoteMedia(workspace)
         self.uploads = RemoteUploads(workspace)
-        self._projection = RemoteProjection(self.media)
+        self._projection = RemoteMediaProjection(self.media)
 
     async def invoke(
         self, request: dict[str, Any], *, caller: ClientCaller
@@ -68,11 +39,9 @@ class RemoteGateway:
                 method, payload, caller
             ),
         )
-        payload = request.get("payload")
         return self._response(
             response.id,
             response.method,
-            payload if isinstance(payload, dict) else {},
             response,
         )
 
@@ -114,22 +83,14 @@ class RemoteGateway:
         self,
         request_id: str,
         method: str,
-        payload: dict[str, Any],
         response: BridgeResponse,
     ) -> dict[str, Any]:
-        """Apply the same safe projection to original results and durable receipts."""
+        """Only media locations differ from the business owner's formal result."""
         projected: dict[str, Any] = {}
         if response.error is None:
-            if method == "roles.list":
-                projected["roles"] = [
-                    self._projection.role(role)
-                    for role in response.payload.get("roles", [])
-                    if isinstance(role, dict)
-                ]
-            else:
-                projected = self._projection.payload(
-                    response.payload, str(payload["role_id"]).strip()
-                )
+            projected = self._projection.project(
+                response_model(method, response.payload)
+            ).model_dump(exclude_unset=True)
         return BridgeResponse(
             id=request_id,
             type="response",
@@ -158,33 +119,12 @@ class RemoteGateway:
         payload = event.get("payload")
         if not isinstance(method, str) or not isinstance(payload, dict):
             return None
-        if method == "roles.updated":
-            projected = fields(payload, ("role_id",))
-        elif method in _CHAT_EVENTS or method in {"session.updated", "chat.message"}:
-            session = payload.get("session")
-            key = payload.get("session_key") or (
-                session.get("key") if isinstance(session, dict) else None
-            )
-            if not isinstance(key, str) or not key.startswith("role:"):
-                return None
-            role_id = key.removeprefix("role:")
-            if self.bridge.role_store.get_role(role_id) is None:
-                return None
-            projected = (
-                fields(payload, _CHAT_EVENTS[method])
-                if method in _CHAT_EVENTS
-                else self._projection.payload(payload, role_id)
-            )
-            # An update containing only a channel message must not manufacture a
-            # visible main-chat update (or grant that message's media).
-            if (
-                "messages" in payload
-                and payload["messages"]
-                and not projected.get("messages")
-            ):
-                return None
-        else:
+        model = EVENT_MODELS.get(method)
+        if model is None:
             return None
+        projected = self._projection.project(model.model_validate(payload)).model_dump(
+            exclude_unset=True
+        )
         return {
             "id": str(event.get("id", "")),
             "type": "event",

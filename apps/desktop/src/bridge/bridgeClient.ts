@@ -40,6 +40,11 @@ export class DesktopBridgeClient extends EventEmitter {
     super();
   }
 
+  /** Exposes the authenticated socket identity to renderers that mounted after ready. */
+  getConnectionIdentity() {
+    return this.session?.transport?.connectionIdentity() ?? null;
+  }
+
   private cleanupStaleBridgeProcesses(): void {
     if (process.platform !== "win32") {
       return;
@@ -228,10 +233,10 @@ export class DesktopBridgeClient extends EventEmitter {
           this.resolveSessionPending(session, message);
           this.emit("exit", message);
         },
-        reconnected: () => {
+        reconnected: (identity) => {
           if (this.session !== session || session.stopRequested || session.exited) return;
           this.lastError = null;
-          this.emit("event", { id: "bridge-ready", type: "event", method: "bridge.ready", payload: {} });
+          this.emit("event", { id: "bridge-ready", type: "event", method: "bridge.ready", payload: identity });
         },
       });
     }
@@ -263,7 +268,7 @@ export class DesktopBridgeClient extends EventEmitter {
       }
       const response = await this.invoke({ method: "health", payload: {} }, true);
       if (!response.error && response.payload?.ok === true) {
-        this.emit("event", { id: "bridge-ready", type: "event", method: "bridge.ready", payload: {} });
+        this.emit("event", { id: "bridge-ready", type: "event", method: "bridge.ready", payload: session.transport?.connectionIdentity() ?? {} });
         return;
       }
       lastError = response.error?.message || lastError;

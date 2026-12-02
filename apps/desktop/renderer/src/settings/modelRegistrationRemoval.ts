@@ -1,6 +1,5 @@
 import { createDesktopClientApi } from "../client/desktopClientApi";
 import type { ModelRegistrationFormData, PendingRoleModelUpdate } from "../../../src/bridge/shared";
-import type { RoleRecord } from "@yinfengwindy/shiori-sdk";
 
 /** What removing one model registration would do, shown to the user before it is applied. */
 export type ModelRegistrationRemovalPlan = {
@@ -22,8 +21,7 @@ export async function planModelRegistrationRemoval(
   pendingUpdates: PendingRoleModelUpdate[] = [],
 ): Promise<ModelRegistrationRemovalPlan> {
   const payload = await createDesktopClientApi().request("roles.list", {});
-  const roles = Array.isArray(payload.roles) ? payload.roles as RoleRecord[] : [];
-  const effectiveRoles = roles.map((role) => ({
+  const effectiveRoles = payload.roles.map((role) => ({
     ...role,
     runtime_config: {
       ...role.runtime_config,

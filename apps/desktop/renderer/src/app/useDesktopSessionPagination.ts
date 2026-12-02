@@ -1,101 +1,38 @@
 import { useRef } from "react";
 import type React from "react";
-import { getRoleIdFromSession } from "./appState";
-import {
-  mergeSessionMessagePage,
-  mergeSessionMessagesAround,
-  parseSessionMessagePage,
-  parseSessionMessagesAround,
-  parseSessionSummary,
-} from "./sessionMessagePagination";
-import { type SessionPayload, BridgeError, errorMessage } from "@yinfengwindy/shiori-sdk";
-import { createDesktopClientApi } from "../client/desktopClientApi";
+import { BridgeError, errorMessage } from "@yinfengwindy/shiori-sdk";
+import type { ClientSessionStore } from "../../../../client/src/session/clientSessionStore";
+import { mergeSessionMessagesAround, parseSessionMessagesAround } from "./sessionMessagePagination";
 
-type UseDesktopSessionPaginationArgs = {
+type Args = {
+  store: ClientSessionStore;
   activeRoleIdRef: React.MutableRefObject<string>;
-  activeSessionRef: React.MutableRefObject<SessionPayload | null>;
   reportError: (message: string) => void;
-  updateCommittedActiveSession: (
-    updater: (current: SessionPayload | null) => SessionPayload | null,
-  ) => void;
 };
 
-type DesktopSessionPaginationControllerArgs = UseDesktopSessionPaginationArgs & {
-  reportError: (message: string) => void;
-  updateCommittedActiveSession: (
-    updater: (current: SessionPayload | null) => SessionPayload | null,
-  ) => void;
+type ControllerArgs = Args & {
   invoke: typeof window.miraDesktop.invoke;
-  generationRef: React.MutableRefObject<Record<string, number>>;
-  loadingOlderRef: React.MutableRefObject<Record<string, boolean>>;
+  generationRef: React.MutableRefObject<number>;
 };
 
-/** Creates cursor actions that discard responses no longer belonging to the visible session generation. */
+/** Keeps private search positioning on the shared session owner until its common API migration. */
 export function createDesktopSessionPaginationController({
-  activeRoleIdRef,
-  activeSessionRef,
-  reportError,
-  updateCommittedActiveSession,
-  invoke,
-  generationRef,
-  loadingOlderRef,
-}: DesktopSessionPaginationControllerArgs) {
-  const api = createDesktopClientApi(invoke);
-  function invalidateSessionPagination(sessionKey: string): void {
-    if (!sessionKey) return;
-    generationRef.current[sessionKey] = (generationRef.current[sessionKey] ?? 0) + 1;
-  }
+  store, activeRoleIdRef, reportError, invoke, generationRef,
+}: ControllerArgs) {
+  function invalidateSessionPagination(): void { generationRef.current++; }
 
-  function isCurrentGeneration(sessionKey: string, generation: number): boolean {
-    return activeSessionRef.current?.key === sessionKey
-      && (generationRef.current[sessionKey] ?? 0) === generation;
-  }
-
-  /** Loads the page immediately preceding the oldest persisted message currently in memory. */
-  async function loadOlderMessages(sessionKey = activeSessionRef.current?.key ?? ""): Promise<boolean> {
-    const current = activeSessionRef.current;
-    if (!current || current.key !== sessionKey) return false;
-    const pagination = current.pagination;
-    if (!pagination?.has_more || pagination.next_before_seq == null || loadingOlderRef.current[sessionKey]) {
-      return false;
-    }
-    const generation = generationRef.current[sessionKey] ?? 0;
-    loadingOlderRef.current[sessionKey] = true;
-    try {
-      const roleId = getRoleIdFromSession(current) || activeRoleIdRef.current;
-      const payload = await api.request("session.messagesPage", {
-        role_id: roleId,
-        before_seq: pagination.next_before_seq,
-        limit: pagination.limit,
-      });
-      const page = parseSessionMessagePage(payload.page);
-      const summary = parseSessionSummary(payload.session);
-      if (!page || !summary || summary.key !== sessionKey) {
-        throw new Error("历史消息分页响应无效");
-      }
-      if (!isCurrentGeneration(sessionKey, generation)) return false;
-      updateCommittedActiveSession((latest) => (
-        latest?.key === sessionKey ? mergeSessionMessagePage({ ...latest, ...summary }, page) : latest
-      ));
-      return true;
-    } catch (error) {
-      if (isCurrentGeneration(sessionKey, generation)) {
-        reportError(errorMessage(error, { includeDetail: true }));
-      }
-      return false;
-    } finally {
-      delete loadingOlderRef.current[sessionKey];
-    }
-  }
-
-  /** Loads a bounded persisted context before the DOM layer highlights a search result. */
   async function loadMessagesAround(
     messageId: string,
-    expectedSessionKey = activeSessionRef.current?.key ?? "",
+    expectedSessionKey = store.readSession(activeRoleIdRef.current)?.key ?? "",
   ): Promise<boolean> {
     const normalizedMessageId = messageId.trim();
     if (!normalizedMessageId || !expectedSessionKey) return false;
-    const generation = generationRef.current[expectedSessionKey] ?? 0;
+    const roleId = activeRoleIdRef.current;
+    const generation = generationRef.current;
+    const scope = store.getSnapshot().scope;
+    const isCurrent = () => generationRef.current === generation
+      && scope === store.getSnapshot().scope && activeRoleIdRef.current === roleId
+      && store.readSession(roleId)?.key === expectedSessionKey;
     try {
       const res = await invoke({
         method: "session.messagesAround",
@@ -106,37 +43,24 @@ export function createDesktopSessionPaginationController({
       if (!around || around.targetMessageId !== normalizedMessageId || around.sessionKey !== expectedSessionKey) {
         throw new Error("历史消息定位响应无效");
       }
-      if (!isCurrentGeneration(expectedSessionKey, generation)) return false;
-      updateCommittedActiveSession((latest) => (
-        latest?.key === expectedSessionKey ? mergeSessionMessagesAround(latest, around) : latest
-      ));
+      if (!isCurrent()) return false;
+      store.updateSession(roleId, current => current?.key === expectedSessionKey
+        ? mergeSessionMessagesAround(current, around) : current);
       return true;
     } catch (error) {
-      if (isCurrentGeneration(expectedSessionKey, generation)) {
-        reportError(errorMessage(error, { includeDetail: true }));
-      }
+      if (isCurrent()) reportError(errorMessage(error, { includeDetail: true }));
       return false;
     }
   }
-
-  return {
-    invalidateSessionPagination,
-    loadOlderMessages,
-    loadMessagesAround,
-  };
+  return { invalidateSessionPagination, loadMessagesAround };
 }
 
-/** Owns cursor reads and discards responses that no longer belong to the visible session generation. */
-export function useDesktopSessionPagination(args: UseDesktopSessionPaginationArgs) {
-  const generationRef = useRef<Record<string, number>>({});
-  const loadingOlderRef = useRef<Record<string, boolean>>({});
-
-  // The controller captures these refs for deferred bridge actions; it never reads them during render.
+/** Supplies only the shell request generation; cursor pages belong to the shared store. */
+export function useDesktopSessionPagination(args: Args) {
+  const generationRef = useRef(0);
+  // The controller captures the ref for deferred actions and does not read it during render.
   // eslint-disable-next-line react-hooks/refs
   return createDesktopSessionPaginationController({
-    ...args,
-    invoke: (request) => window.miraDesktop.invoke(request),
-    generationRef,
-    loadingOlderRef,
+    ...args, invoke: request => window.miraDesktop.invoke(request), generationRef,
   });
 }

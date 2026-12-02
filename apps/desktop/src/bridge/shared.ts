@@ -263,7 +263,11 @@ export type DesktopApi = {
   reportRendererDiagnostic(payload: RendererDiagnosticPayload): void;
   /** Opens the desktop diagnostics directory selected by the main process. */
   openDiagnosticsFolder(): Promise<void>;
-  bridgeStatus(): Promise<{ running: boolean; lastError: string | null }>;
+  bridgeStatus(): Promise<{
+    running: boolean;
+    lastError: string | null;
+    connection?: { connection_id: string; epoch: string; client_api_version: number } | null;
+  }>;
   restartBridge(): Promise<{
     ok: boolean;
     running: boolean;

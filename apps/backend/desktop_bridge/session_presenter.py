@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
+import mimetypes
+from pathlib import Path
 from typing import Any
 
 from conversation.context_scope import desktop_view_thread_ids, in_desktop_view
-from desktop_bridge.tool_call_preview import truncate_desktop_tool_result
+from client_api.contracts.models import (
+    ClientMessage,
+    ClientMessageMetadata,
+    ClientMessagePage,
+    ClientSessionMetadata,
+    ClientSessionSummary,
+)
 from session.manager import Session
 from session.manager.helpers import (
     ROLE_SESSION_PREFIX,
@@ -46,20 +54,23 @@ class DesktopSessionPresenter:
         """Returns the desktop-compatible role session snapshot."""
         payload = self.serialize_summary(session)
         payload["messages"] = [
-            self.serialize_message(message) for message in session.messages
+            self.serialize_message(message)
+            for message in self.desktop_messages(session.key, session.messages)
         ]
         return payload
 
     def serialize_summary(self, session: Session) -> dict[str, Any]:
         """Returns session metadata without the full message history."""
-        return {
-            "key": session.key,
-            "created_at": session.created_at.isoformat(),
-            "updated_at": session.updated_at.isoformat(),
-            "last_consolidated": session.last_consolidated,
-            "metadata": dict(session.metadata),
-            "revision": self._session_store().session_revision(session.key),
-        }
+        return ClientSessionSummary.model_validate(
+            {
+                "key": session.key,
+                "created_at": session.created_at.isoformat(),
+                "updated_at": session.updated_at.isoformat(),
+                "last_consolidated": session.last_consolidated,
+                "metadata": self._session_metadata(session.metadata),
+                "revision": self._session_store().session_revision(session.key),
+            }
+        ).model_dump(exclude_unset=True)
 
     def serialize_stored_summary(self, session_key: str) -> dict[str, Any]:
         """Read authoritative metadata without loading or creating a cached session."""
@@ -78,7 +89,10 @@ class DesktopSessionPresenter:
                     )
                 }
             )
-        return summary
+        summary["metadata"] = self._session_metadata(summary["metadata"])
+        return ClientSessionSummary.model_validate(summary).model_dump(
+            exclude_unset=True
+        )
 
     def serialize_snapshot(self, session: Session) -> dict[str, Any]:
         """Read summary and latest page under one database snapshot."""
@@ -97,7 +111,7 @@ class DesktopSessionPresenter:
             serialized["session_key"] = str(message["session_key"])
         if message.get("is_target") is not None:
             serialized["is_target"] = bool(message["is_target"])
-        return serialized
+        return ClientMessage.model_validate(serialized).model_dump(exclude_unset=True)
 
     def serialize_page(
         self,
@@ -118,7 +132,7 @@ class DesktopSessionPresenter:
             self.serialize_message(message) for message in page["messages"]
         ]
         page["revision"] = store.session_revision(session.key)
-        return page
+        return ClientMessagePage.model_validate(page).model_dump(exclude_unset=True)
 
     def serialize_around(
         self,
@@ -262,46 +276,70 @@ class DesktopSessionPresenter:
         return store
 
     @staticmethod
+    def _session_metadata(value: dict[str, Any]) -> dict[str, Any]:
+        """Keep only the formal role display state needed by owner clients."""
+        return ClientSessionMetadata.model_validate(
+            {
+                key: value[key]
+                for key in ClientSessionMetadata.model_fields
+                if key in value
+            }
+        ).model_dump(exclude_unset=True)
+
+    @staticmethod
     def _serialize_message(message: dict[str, Any]) -> dict[str, Any]:
         metadata = message.get("metadata")
-        merged_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        merged_metadata = {
+            key: metadata[key]
+            for key in ClientMessageMetadata.model_fields
+            if isinstance(metadata, dict) and key in metadata
+        }
+        # Proactive is a formal stored message column, not arbitrary metadata.
+        if isinstance(message.get("proactive"), bool):
+            merged_metadata["proactive"] = message["proactive"]
         raw_turn_metrics = merged_metadata.get("turn_metrics")
         if isinstance(raw_turn_metrics, dict):
             turn_metrics = {
                 key: value
                 for key in ("total_tokens", "thinking_duration_ms")
-                if isinstance((value := raw_turn_metrics.get(key)), int) and value >= 0
+                if type(value := raw_turn_metrics.get(key)) is int and value >= 0
             }
             if turn_metrics:
                 merged_metadata["turn_metrics"] = turn_metrics
             else:
                 merged_metadata.pop("turn_metrics", None)
-        skip_keys = {
-            "id",
-            "session_key",
-            "seq",
-            "role",
-            "content",
-            "timestamp",
-            "reasoning_content",
-            "tool_chain",
-            "media",
-            "metadata",
-            "is_target",
-        }
-        for key, value in message.items():
-            if key not in skip_keys:
-                merged_metadata[key] = value
+        media = list(message.get("media") or [])
+        media_items = []
+        for index, location in enumerate(media):
+            mime = mimetypes.guess_type(location)[0] or "application/octet-stream"
+            media_items.append(
+                {
+                    "index": index,
+                    "url": location,
+                    "mime_type": mime,
+                    "name": Path(location).name,
+                    "kind": (
+                        "image"
+                        if mime.startswith("image/")
+                        else "audio" if mime.startswith("audio/") else "file"
+                    ),
+                }
+            )
         return {
-            "id": message.get("id"),
-            "role": message.get("role"),
-            "content": message.get("content"),
-            "timestamp": message.get("timestamp"),
+            **({"id": message["id"]} if message.get("id") is not None else {}),
+            "role": str(message.get("role") or ""),
+            "content": str(message.get("content") or ""),
+            **(
+                {"timestamp": message["timestamp"]}
+                if message.get("timestamp") is not None
+                else {}
+            ),
             "reasoning_content": message.get("reasoning_content"),
             "tool_chain": DesktopSessionPresenter._sanitize_tool_chain(
                 message.get("tool_chain")
             ),
-            "media": list(message.get("media") or []),
+            "media": media,
+            "media_items": media_items,
             "metadata": merged_metadata,
         }
 
@@ -336,7 +374,7 @@ class DesktopSessionPresenter:
                             if isinstance(raw_call.get("final_arguments"), dict)
                             else {}
                         ),
-                        "result": truncate_desktop_tool_result(raw_call.get("result")),
+                        "result": str(raw_call.get("result") or ""),
                     }
                 )
             if calls:

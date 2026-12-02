@@ -1,57 +1,74 @@
-import type { SessionMessage } from "@yinfengwindy/shiori-sdk";
-import type { ChatSession } from "../shared/types";
-import { isRecord } from "../shared/isRecord";
-import { parseSessionMessagePage } from "../app/sessionMessagePagination";
-import { isUncertainClientError, type ClientRequest } from "../api/clientApi";
-import type { ChatTransport, OperationReceipt, PendingOperation, SessionSnapshot } from "./types";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
+import { ClientApiError, isUncertainClientError, type ClientRequest } from "../api/clientApi";
+import type { ClientMediaItem, ClientMessage, ClientOperationResult, ClientResponseMap } from "../api/responses.generated";
+import { getSessionPaginationState } from "../app/sessionMessagePagination";
+import type { ChatTransport, OperationReceipt, PendingOperation } from "./types";
 
-function message(value: unknown): value is SessionMessage {
-  return isRecord(value) && typeof value.role === "string" && typeof value.content === "string";
+/** Keep typed resource descriptors beside the session without rewriting business fields. */
+export function registerMessageMedia(message: ClientMessage, register?: (item: ClientMediaItem) => void): void {
+  for (const item of message.media_items ?? []) register?.(item);
 }
-/** Parse host-independent receipt fields; each transport resolves its media representation. */
-export function parseOperationReceipt(payload: Record<string, unknown>, project: (message: SessionMessage) => SessionMessage): OperationReceipt {
-  return { found: payload.found !== false, status: String(payload.status ?? "accepted"),
-    turnId: String(payload.turn_id ?? ""), message: message(payload.message) ? project(payload.message) : null };
+
+/** Register only descriptors in a successfully decoded response. */
+export function registerResponseMedia(payload: ClientResponseMap[keyof ClientResponseMap], register: (item: ClientMediaItem) => void): void {
+  if ("page" in payload) payload.page.messages.forEach(message => registerMessageMedia(message, register));
+  if ("message" in payload && payload.message && typeof payload.message !== "string") registerMessageMedia(payload.message, register);
+  if ("message_payload" in payload && payload.message_payload) registerMessageMedia(payload.message_payload, register);
 }
-/** Translate the shared chat protocol while preserving each host's real session type. */
-export function createChatTransport<S extends ChatSession>(options: {
+
+function receipt(payload: ClientOperationResult): OperationReceipt {
+  return payload.found
+    ? { found: true, status: payload.status, turnId: payload.turn_id, message: payload.message, summary: payload.session }
+    : { found: false, status: "", turnId: "", message: null };
+}
+
+function requireSessionKey(actual: string, roleId: string): void {
+  if (actual !== `role:${roleId}`) throw new ClientApiError("响应会话与请求不一致", "invalid_response");
+}
+
+/** One translation from decoded business DTOs into shared session state for every host. */
+export function createChatTransport(options: {
   request: ClientRequest;
   scope(): string | Promise<string>;
-  session(payload: Record<string, unknown>): S;
-  message(message: SessionMessage): SessionMessage;
-  summary?(payload: Record<string, unknown>): OperationReceipt["summary"];
-}): ChatTransport<S> {
-  function receipt(payload: Record<string, unknown>) { return { ...parseOperationReceipt(payload, options.message), summary: options.summary?.(payload) }; }
+}): ChatTransport<SessionPayload> {
   return {
     scope: options.scope, uncertain: isUncertainClientError,
     async sync(roleId) {
       const payload = await options.request("session.sync", { role_id: roleId });
-      if (typeof payload.revision !== "number" || typeof payload.epoch !== "string") throw new Error("同步响应缺少修订信息");
-      const turn = payload.active_turn;
-      const result: SessionSnapshot<S> = { session: options.session(payload), revision: payload.revision, epoch: payload.epoch,
-        activeTurn: isRecord(turn) && typeof turn.turn_id === "string" ? { turnId: turn.turn_id, cancelling: turn.status === "cancelling" } : null,
-        watermark: typeof payload.watermark === "number" ? payload.watermark : undefined,
-        observedWatermark: typeof payload.observed_watermark === "number" ? payload.observed_watermark : undefined,
-        connectionId: typeof payload.connection_id === "string" ? payload.connection_id : undefined };
-      return result;
+      requireSessionKey(payload.session.key, roleId);
+      return { session: { ...payload.session, messages: payload.page.messages, pagination: getSessionPaginationState(payload.page) },
+        revision: payload.revision, epoch: payload.epoch,
+        activeTurn: payload.active_turn ? { turnId: payload.active_turn.turn_id, cancelling: payload.active_turn.status === "cancelling" } : null,
+        watermark: payload.watermark, observedWatermark: payload.observed_watermark, connectionId: payload.connection_id };
     },
     async page(roleId, before, limit) {
       const payload = await options.request("session.messagesPage", { role_id: roleId, before_seq: before, limit });
-      const page = parseSessionMessagePage(payload.page);
-      if (!page || !isRecord(payload.page) || typeof payload.page.revision !== "number") throw new Error("分页响应无效");
-      return { page: { ...page, messages: page.messages.map(options.message) }, revision: payload.page.revision };
+      requireSessionKey(payload.session.key, roleId);
+      return { page: payload.page, revision: payload.page.revision };
     },
     async send(operation: PendingOperation) {
       const { request, roleId, operationId, turnId, messageId } = operation;
-      return receipt(await options.request("chat.send", { role_id: roleId, content: request.content, media: request.attachments,
+      const result = await options.request("chat.send", { role_id: roleId, content: request.content, media: request.attachments,
         operation_id: operationId, turn_id: turnId, client_message_id: messageId,
-        ...(request.replyTarget ? { reply_to_message_id: request.replyTarget.messageId, reply_to_content: request.replyTarget.content, reply_to_sender: request.replyTarget.sender } : {}) }));
+        ...(request.replyTarget ? { reply_to_message_id: request.replyTarget.messageId, reply_to_content: request.replyTarget.content, reply_to_sender: request.replyTarget.sender } : {}) });
+      // The durable sender always supplies operation IDs. Legacy /compact and SDK
+      // sends remain valid API variants but cannot establish a durable acceptance.
+      if (!("found" in result)) throw new ClientApiError("发送响应缺少操作回执", "invalid_response");
+      requireSessionKey(result.session.key, roleId);
+      if (result.operation_id !== operationId || result.turn_id !== turnId) throw new ClientApiError("发送响应与操作标识不一致", "invalid_response");
+      return receipt(result);
     },
-    async operation(operation) { return receipt(await options.request("chat.operation", { role_id: operation.roleId, operation_id: operation.operationId })); },
+    async operation(operation) {
+      const result = await options.request("chat.operation", { role_id: operation.roleId, operation_id: operation.operationId });
+      if (result.operation_id !== operation.operationId) throw new ClientApiError("查询响应与操作标识不一致", "invalid_response");
+      if (result.found) requireSessionKey(result.session.key, operation.roleId);
+      return receipt(result);
+    },
     async cancel(roleId, turnId) {
       const payload = await options.request("chat.cancel", { role_id: roleId, turn_id: turnId });
-      if (payload.status !== "interrupted" && payload.status !== "idle") throw new Error("中止回复失败");
-      return receipt({ ...payload, message: payload.message_payload });
+      requireSessionKey(payload.session_key, roleId);
+      if (payload.status === "mismatch") throw new ClientApiError(payload.message || "回合已改变，请刷新会话", "turn_mismatch");
+      return { found: true, status: payload.status, turnId: payload.turn_id, message: payload.message_payload ?? null, summary: payload.session ?? undefined };
     },
   };
 }

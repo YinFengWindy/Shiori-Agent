@@ -10,21 +10,31 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
   const loading = new Set<string>();
   const refreshes = new Map<string, Promise<S | null>>();
   const dirty = new Set<string>();
+  const scheduled = new Map<string, ReturnType<typeof setTimeout>>();
   let epoch = "";
   let lifetime = 0;
   let afterSync: ((roleId: string) => Promise<void>) | undefined;
+  let acceptSnapshot: ((snapshot: SessionSnapshot<S>) => boolean) | undefined;
   function invalidate(roleId: string) { generations.set(roleId, (generations.get(roleId) ?? 0) + 1); }
   async function sync(roleId: string): Promise<S | null> {
     if (refreshes.has(roleId)) { dirty.add(roleId); return refreshes.get(roleId)!; }
-    const life = lifetime;
+    const queued = scheduled.get(roleId);
+    if (queued !== undefined) { clearTimeout(queued); scheduled.delete(roleId); }
+    const life = lifetime, recovery = state.beginRead(roleId);
+    let reading = false, readGeneration = generations.get(roleId);
     const work = (async () => {
       let session: S;
-      let checkedWatermark = false;
+      let checkedWatermark = false, passes = 0;
       do {
         dirty.delete(roleId);
         invalidate(roleId);
+        const generation = generations.get(roleId);
+        readGeneration = generation;
+        reading = true;
         const snapshot = await transport.sync(roleId);
-        if (life !== lifetime) return null;
+        if (life !== lifetime || generation !== generations.get(roleId)) return null;
+        if (acceptSnapshot && !acceptSnapshot(snapshot)) return null;
+        reading = false;
         const restarted = Boolean(epoch && epoch !== snapshot.epoch);
         if (restarted) {
           snapshots.clear();
@@ -51,17 +61,23 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
         checkedWatermark = true;
         await afterSync?.(roleId);
         if (life !== lifetime) return null;
-      } while (dirty.has(roleId));
+      } while (dirty.has(roleId) && ++passes < 2);
+      recovery.recovered();
       return state.read(roleId) ?? session;
     })().catch((error: unknown) => {
-      if (life === lifetime) state.report(error instanceof Error ? error.message : String(error));
+      if (life === lifetime && readGeneration === generations.get(roleId)) {
+        if (reading) recovery.failed(error);
+        else state.report(error instanceof Error ? error.message : String(error), roleId, error);
+      }
       return null;
     }).finally(() => {
       if (refreshes.get(roleId) !== work) return;
       refreshes.delete(roleId);
-      // A receipt failure or a queued event at Promise settlement must not
-      // discard the refresh requested while this role was still registered.
-      if (life === lifetime && dirty.has(roleId)) void sync(roleId);
+      // A persisted update can arrive during the final bounded read. Keep it
+      // scheduled after a cooldown; token-only events never mark a read dirty.
+      if (life === lifetime && dirty.has(roleId) && !scheduled.has(roleId)) {
+        scheduled.set(roleId, setTimeout(() => { scheduled.delete(roleId); void sync(roleId); }, 100));
+      }
     });
     refreshes.set(roleId, work);
     return work;
@@ -69,7 +85,7 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
   async function loadOlder(roleId: string): Promise<boolean> {
     const current = state.read(roleId), page = current?.pagination;
     if (!current || !page?.has_more || page.next_before_seq == null || loading.has(roleId)) return false;
-    const life = lifetime, generation = generations.get(roleId) ?? 0;
+    const life = lifetime, generation = generations.get(roleId) ?? 0, recovery = state.beginRead(roleId);
     loading.add(roleId);
     try {
       const result = await transport.page(roleId, page.next_before_seq, page.limit);
@@ -79,15 +95,21 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
       if (!latest || latest.key !== current.key) return false;
       const messages = result.page.messages.reduce((rows, item) => mergeSessionMessage(rows, item), latest.messages);
       state.write(roleId, { ...latest, messages, pagination: getSessionPaginationState(result.page) });
+      recovery.recovered();
       return true;
-    } catch (error) { state.report(error instanceof Error ? error.message : String(error)); return false; }
-    finally { loading.delete(roleId); }
+    } catch (error) { if (life === lifetime && generation === (generations.get(roleId) ?? 0)) recovery.failed(error); return false; }
+    finally { if (life === lifetime) loading.delete(roleId); }
   }
   return {
     sync, loadOlder, invalidate,
     snapshot: (roleId: string) => snapshots.get(roleId),
     syncing: (roleId: string) => refreshes.has(roleId),
     onSync: (callback: (roleId: string) => Promise<void>) => { afterSync = callback; },
-    reset: () => { lifetime++; snapshots.clear(); generations.clear(); loading.clear(); dirty.clear(); refreshes.clear(); epoch = ""; },
+    onSnapshot: (callback: (snapshot: SessionSnapshot<S>) => boolean) => { acceptSnapshot = callback; },
+    reset: () => {
+      lifetime++; snapshots.clear(); generations.clear(); loading.clear(); dirty.clear(); refreshes.clear(); epoch = "";
+      for (const timer of scheduled.values()) clearTimeout(timer);
+      scheduled.clear();
+    },
   };
 }

@@ -8,6 +8,25 @@ import pytest
 from desktop_bridge.chat_service import ChatTurnBusyError
 
 
+def completed_event(request_id, session_key, turn_id, reply=""):
+    """A conforming terminal event for controlled, provider-free test turns."""
+    return {
+        "id": request_id,
+        "type": "event",
+        "method": "chat.done",
+        "payload": {
+            "session_key": session_key,
+            "turn_id": turn_id,
+            "role_id": session_key.removeprefix("role:"),
+            "reply": reply,
+            "thinking": None,
+            "tools_used": [],
+            "total_tokens": None,
+            "thinking_duration_ms": None,
+        },
+    }
+
+
 async def test_durable_operation_retries_do_not_restart_tools_or_restore_undone_messages(
     local_bridge, monkeypatch, tmp_path
 ):
@@ -24,7 +43,7 @@ async def test_durable_operation_retries_do_not_restart_tools_or_restore_undone_
         started.set()
         await release.wait()
         await emit_event(
-            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+            completed_event(request_id, _kwargs["session_key"], _kwargs["turn_id"])
         )
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
@@ -137,7 +156,7 @@ async def test_receipt_storage_failure_still_publishes_the_turn_terminal(
     async def turn(*, emit_event, request_id, **_kwargs):
         await release.wait()
         await emit_event(
-            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+            completed_event(request_id, _kwargs["session_key"], _kwargs["turn_id"])
         )
 
     async def receive(event):
@@ -366,7 +385,9 @@ async def test_accepted_chat_finishes_and_publishes_to_remaining_client(
         session.add_message("assistant", "finished after disconnect")
         service.session_manager.save(session)
         await emit_event(
-            {"id": request_id, "type": "event", "method": "chat.done", "payload": {}}
+            completed_event(
+                request_id, session_key, _kwargs["turn_id"], "finished after disconnect"
+            )
         )
         await service._emit_session_updated(
             request_id=request_id,

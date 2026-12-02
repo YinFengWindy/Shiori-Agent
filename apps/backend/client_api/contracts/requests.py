@@ -12,7 +12,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-CLIENT_API_VERSION = 1
+CLIENT_API_VERSION = 2
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
 
 
@@ -89,6 +89,13 @@ class CancelRequest(RoleRequest):
     turn_id: Identifier
 
 
+class RetryRequest(RoleRequest):
+    """Retry the original failed user row under a fresh turn identity."""
+
+    user_message_id: Annotated[str, Field(min_length=1, pattern=r"\S")]
+    turn_id: Identifier
+
+
 REQUEST_MODELS: dict[str, type[ClientPayload]] = {
     "roles.list": ClientPayload,
     "session.openByRole": RoleRequest,
@@ -97,6 +104,7 @@ REQUEST_MODELS: dict[str, type[ClientPayload]] = {
     "chat.send": SendRequest,
     "chat.operation": OperationRequest,
     "chat.cancel": CancelRequest,
+    "chat.retry": RetryRequest,
 }
 
 
