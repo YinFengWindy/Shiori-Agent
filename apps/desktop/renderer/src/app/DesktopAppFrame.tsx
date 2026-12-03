@@ -1,3 +1,5 @@
+import { useClientSearch } from "../../../../client/src/search/useClientSearch";
+import type { ChatMessageReference } from "../../../../client/src/shared/types";
 import type React from "react";
 import { useSyncExternalStore } from "react";
 import { useClientOverlay, useClientNavigationContext } from "../../../../client/src/navigation/ClientNavigation";
@@ -89,6 +91,11 @@ type DesktopAppFrameProps = {
   onOpenPluginPage: (pageId: string) => void;
   onOpenRole: (roleId: string) => void;
   /** Raw bridge health ("connecting" / "online" / "offline"); drives the offline banner. */
+  chatMediaNotice: string;
+  chatImagesLoading: boolean;
+  onRefreshChatImages(): void;
+  onSaveChatImage(): void;
+  chatToolsError: string;
   health: string;
   bridgeError: string;
   onRestartBridge: () => Promise<void>;
@@ -117,7 +124,7 @@ type DesktopAppFrameProps = {
   onOpenChatImageLightbox: () => void;
   onOpenChatImagePreview: (target: { historyKey: string }) => void;
   onOpenRoleDetail: () => void;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
   onBeginAttachmentDrag: (path: string) => void;
   onCopyMessage: (content: string) => void;
   detailRole: RoleRecord | null;
@@ -161,8 +168,6 @@ type DesktopAppFrameProps = {
   onSaveRoleAssets: (nextSelection?: { avatarAsset?: string; chatBackground?: string; moodIllustrationBindings?: Record<string, string> }) => void;
   showSearchDialog: boolean;
   searchQuery: string;
-  searchingSessions: boolean;
-  searchResults: RoleSearchResult[];
   onCloseSearchDialog: () => void;
   onSelectSearchResult: (result: RoleSearchResult) => void;
   onUpdateSearchQuery: (value: string) => void;
@@ -222,6 +227,8 @@ export function DesktopAppFrame({
   onOpenRolesWorkspace,
   onOpenPluginPage,
   onOpenRole,
+  chatMediaNotice, chatImagesLoading, onRefreshChatImages, onSaveChatImage,
+  chatToolsError,
   health,
   bridgeError,
   onRestartBridge,
@@ -285,8 +292,6 @@ export function DesktopAppFrame({
   onSaveRoleAssets,
   showSearchDialog,
   searchQuery,
-  searchingSessions,
-  searchResults,
   onCloseSearchDialog,
   onSelectSearchResult,
   onUpdateSearchQuery,
@@ -311,6 +316,7 @@ export function DesktopAppFrame({
   onConfirmLeave,
   onCancelLeave,
 }: DesktopAppFrameProps) {
+  const search = useClientSearch({ open: showSearchDialog, query: searchQuery });
   const { overlays } = useClientNavigationContext();
   const overlayTokens = useSyncExternalStore(overlays.subscribe, overlays.getSnapshot, overlays.getSnapshot);
   const navRailActiveView: NavRailViewId | null = mainView.kind === "chat"
@@ -461,6 +467,8 @@ export function DesktopAppFrame({
           ) : null}
           {mainView.kind === "chat" ? (
             <ChatSurface
+              chatImagesLoading={chatImagesLoading}
+              onOpenModelSettings={() => onOpenSettingsSection("models")}
               activeRoleId={activeRoleId}
               bridgeReady={bridgeReady}
               chatLatestImagePath={chatLatestImagePath}
@@ -579,12 +587,15 @@ export function DesktopAppFrame({
           ) : null}
         </main>
       </div>
+      <ClientNotice tone="error" message={chatToolsError} action={chatToolsError ? { label: "重新读取图片", run: onRefreshChatImages, busy: chatImagesLoading } : undefined} />
+      <ClientNotice tone="info" message={chatMediaNotice} />
       <RoleCardExportDialog controller={roleCardExport} />
       <RoleSearchDialog
         open={showSearchDialog}
         query={searchQuery}
-        searching={searchingSessions}
-        results={searchResults}
+        searching={search.loading}
+        results={search.results}
+        error={search.error} hasMore={search.hasMore} onMore={search.more} onRetry={search.retry}
         onClose={onCloseSearchDialog}
         onSelectResult={onSelectSearchResult}
         onUpdateQuery={onUpdateSearchQuery}
@@ -616,6 +627,8 @@ export function DesktopAppFrame({
         onConfirm={onConfirmLeave}
       />
       <ChatImageLightbox
+        notice={chatMediaNotice}
+        save={{ enabled: Boolean(chatLatestImagePath), busy: addingChatImageToAssetLibrary, run: onSaveChatImage }}
         addToLibrary={{ enabled: canAddToAssetLibrary, busy: addingChatImageToAssetLibrary, run: onAddSelectedChatImageToAssetLibrary }}
         canGoToNext={canGoToNextLightboxImage}
         canGoToPrevious={canGoToPreviousLightboxImage}

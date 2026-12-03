@@ -377,6 +377,7 @@ class _SearchMixin:
         preview_length: int = 240,
         thread_ids: Collection[str] | None = None,
         session_prefix: str | None = None,
+        include: Callable[[Mapping[str, Any]], bool] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Search messages for desktop navigation without returning heavy fields.
 
@@ -391,6 +392,7 @@ class _SearchMixin:
             offset=offset,
             thread_ids=thread_ids,
             session_prefix=session_prefix,
+            include=include,
         )
         safe_length = max(40, min(int(preview_length), 1000))
         previews: list[dict[str, Any]] = []

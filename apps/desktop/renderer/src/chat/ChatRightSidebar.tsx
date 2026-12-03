@@ -1,13 +1,15 @@
 import React from "react";
+import { ghostButtonClass } from "@yinfengwindy/shiori-sdk";
 import { ChatStatusSidebar } from "./ChatStatusSidebar";
 import { RoleTasksPanel } from "./RoleTasksPanel";
-import { toFileUrl } from "../shared/format";
+import { useChatMediaSource } from "../../../../client/src/chat/useChatMediaSource";
 import type { RoleTask } from "../shared/types";
 import { chatSidebarPanelClass } from "./chatSidebarStyles";
 
 export type ChatSidebarMode = "status" | "images" | "tasks";
 
 type ChatRightSidebarProps = {
+  loading: boolean;
   canGoToNextImage: boolean;
   canGoToPreviousImage: boolean;
   currentMood: string;
@@ -32,6 +34,7 @@ type ChatRightSidebarProps = {
 
 /** Renders the active status, task, or image panel in the chat right sidebar. */
 export const ChatRightSidebar = React.memo(function ChatRightSidebar({
+  loading,
   canGoToNextImage,
   canGoToPreviousImage,
   currentMood,
@@ -52,6 +55,7 @@ export const ChatRightSidebar = React.memo(function ChatRightSidebar({
   onGoToPreviousImage,
   onOpenImageLightbox,
 }: ChatRightSidebarProps) {
+  const source = useChatMediaSource(imagePath);
   const navButtonClass =
     "pointer-events-auto grid h-9 w-9 place-items-center rounded-md border border-line-soft bg-white/75 text-ink-secondary shadow-soft transition-colors hover:border-line hover:bg-white hover:text-ink focus:outline-none focus:ring-0 disabled:cursor-default disabled:opacity-40";
   if (mode === "status") {
@@ -91,14 +95,16 @@ export const ChatRightSidebar = React.memo(function ChatRightSidebar({
             </svg>
           </button>
         </div>
-        {imagePath && renderHeavyVisuals ? (
+        {imagePath && source.failed ? (
+          <div className="grid gap-2 text-center text-body-sm text-ink-muted"><span>图片不可用</span><button type="button" className={ghostButtonClass} onClick={() => void source.retry()}>重新加载</button></div>
+        ) : imagePath && renderHeavyVisuals ? (
           <button className="grid h-full w-full place-items-center border-0 bg-transparent p-0" type="button" aria-label="放大查看当前聊天图片" onClick={onOpenImageLightbox}>
-            <img className="max-h-full max-w-full object-contain" src={toFileUrl(imagePath)} alt="selected message image" decoding="async" />
+            <img className="max-h-full max-w-full object-contain" src={source.url} onError={source.onError} onLoad={source.onLoad} alt="selected message image" decoding="async" />
           </button>
         ) : (
           <div className="grid gap-2 px-6 text-center">
             <div className="mx-auto h-10 w-10 rounded-md bg-white/70" />
-            <div className="text-[12px] text-ink-muted">当前聊天里出现的图片会显示在这里</div>
+            <div className="text-[12px] text-ink-muted">{loading ? "正在读取图片…" : "暂无图片"}</div>
           </div>
         )}
         <div className="pointer-events-none absolute inset-y-0 right-0 z-[2] flex items-center pr-3">

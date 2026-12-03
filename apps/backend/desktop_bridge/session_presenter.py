@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from client_api.resources import ClientResources
-from desktop_bridge.operation_context import caller_scope
+from desktop_bridge.operation_context import caller_scope, PROCESS_EPOCH
 from conversation.context_scope import desktop_view_thread_ids, in_desktop_view
 from client_api.contracts.models import (
     ClientMessage,
@@ -109,33 +109,7 @@ class DesktopSessionPresenter:
     def serialize_message(self, message: dict[str, Any]) -> dict[str, Any]:
         """Serializes one message using the same desktop sanitization contract."""
         serialized = self._serialize_message(message)
-        if self._resources is not None:
-            message_id = message.get("id") or ""
-            persisted = (
-                self._session_store().get_message(message_id) if message_id else None
-            )
-            session_key = str(
-                message.get("session_key") or (persisted or {}).get("session_key") or ""
-            )
-            if session_key.startswith("role:"):
-                serialized["media_items"] = [
-                    {
-                        **self._resources.describe(
-                            self._resources.sign(
-                                {
-                                    "kind": "message",
-                                    "role_id": session_key[5:],
-                                    "message_id": message_id,
-                                    "index": index,
-                                }
-                            ),
-                            caller_scope.get(),
-                            fallback_name=Path(location).name,
-                        ).model_dump(),
-                        "index": index,
-                    }
-                    for index, location in enumerate(message.get("media") or [])
-                ]
+        serialized["media_items"] = self._media_items(message)
 
         if message.get("seq") is not None:
             serialized["seq"] = int(message["seq"])
@@ -167,63 +141,57 @@ class DesktopSessionPresenter:
         return ClientMessagePage.model_validate(page).model_dump(exclude_unset=True)
 
     def serialize_around(
-        self,
-        message_id: str,
-        *,
-        context: int = 5,
+        self, message_id: str, *, session_key: str, context: int = 5
     ) -> dict[str, Any]:
-        """Serializes a message and nearby messages for search navigation.
-
-        A message outside the desktop conversation is not found.
-        """
-        result = self._session_store().fetch_message_around(
-            message_id,
-            context=context,
-            thread_ids_for_session=self._desktop_thread_ids,
-        )
-        result["messages"] = [
-            self.serialize_message(message) for message in result["messages"]
-        ]
-        return result
+        """Read a visible target, its neighbours and revision in one snapshot."""
+        store = self._session_store()
+        with store.transaction():
+            result = store.fetch_message_around(
+                message_id,
+                context=context,
+                thread_ids_for_session=self._desktop_thread_ids,
+            )
+            if not result.get("messages") or result.get("session_key") != session_key:
+                raise ValueError("消息不存在或不属于当前角色主聊天")
+            result["messages"] = [self.serialize_message(m) for m in result["messages"]]
+            summary = self.serialize_stored_summary(session_key)
+            return {
+                "role_id": role_id_from_session_key(session_key),
+                "epoch": PROCESS_EPOCH,
+                "revision": summary["revision"],
+                "session": summary,
+                "around": result,
+            }
 
     def serialize_search(
         self,
         query: str,
         *,
+        current_role_ids: Collection[str],
         session_key: str | None = None,
-        role: str | None = None,
         limit: int = 20,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """Returns lightweight search results suitable for the renderer.
+        """Filter current-role membership and each row's projection before paging."""
+        current_roles = frozenset(current_role_ids)
 
-        Hits are limited to desktop conversations; without ``session_key`` every
-        role session is searched.
-        """
-        store = self._session_store()
-        if session_key:
-            thread_ids = self._desktop_thread_ids(session_key)
-            session_prefix = None
-        else:
-            thread_ids = frozenset(
-                thread_id
-                for key, threads in store.thread_ids_by_session(
-                    ROLE_SESSION_PREFIX
-                ).items()
-                for thread_id in desktop_view_thread_ids(
-                    role_id_from_session_key(key), threads
-                )
+        def include(message):
+            role_id = role_id_from_session_key(message["session_key"])
+            return role_id in current_roles and in_desktop_view(
+                role_id, message_thread_id(message)
             )
-            session_prefix = ROLE_SESSION_PREFIX
-        results, total = store.search_message_previews(
-            query,
-            session_key=session_key,
-            role=role,
-            limit=limit,
-            offset=offset,
-            thread_ids=thread_ids,
-            session_prefix=session_prefix,
-        )
+
+        with self._session_store().transaction():
+            results, total = self._session_store().search_message_previews(
+                query,
+                session_key=session_key,
+                limit=limit,
+                offset=offset,
+                session_prefix=ROLE_SESSION_PREFIX,
+                include=include,
+            )
+        for result in results:
+            result["role_id"] = role_id_from_session_key(result["session_key"])
         safe_limit = max(1, min(int(limit), 100))
         safe_offset = max(0, int(offset))
         return {
@@ -236,16 +204,61 @@ class DesktopSessionPresenter:
         }
 
     def serialize_image_history(self, session_key: str) -> dict[str, Any]:
-        """Returns media-only history without expanding the chat message window."""
-        return {
-            "session_key": session_key,
-            "messages": [
-                self.serialize_message(message)
-                for message in self._session_store().fetch_image_history(
-                    session_key, thread_ids=self._desktop_thread_ids(session_key)
-                )
-            ],
-        }
+        """Read the complete media-only index and revision in one snapshot."""
+        store = self._session_store()
+        with store.transaction():
+            rows = store.fetch_image_history(
+                session_key, thread_ids=self._desktop_thread_ids(session_key)
+            )
+            return {
+                "role_id": role_id_from_session_key(session_key),
+                "session_key": session_key,
+                "epoch": PROCESS_EPOCH,
+                "revision": store.session_revision(session_key),
+                "media_items": [
+                    {
+                        "message_id": row["id"],
+                        "seq": row["seq"],
+                        "timestamp": row["timestamp"],
+                        "media_items": self._media_items(
+                            {**row, "session_key": session_key}
+                        ),
+                    }
+                    for row in rows
+                ],
+            }
+
+    def _media_items(self, message: dict[str, Any]) -> list[dict[str, Any]]:
+        """Describe original resource slots without manufacturing chat fields."""
+        if self._resources is None:
+            return []
+        message_id = message.get("id") or ""
+        persisted = (
+            self._session_store().get_message(message_id) if message_id else None
+        )
+        session_key = str(
+            message.get("session_key") or (persisted or {}).get("session_key") or ""
+        )
+        if not session_key.startswith(ROLE_SESSION_PREFIX):
+            return []
+        return [
+            {
+                **self._resources.describe(
+                    self._resources.sign(
+                        {
+                            "kind": "message",
+                            "role_id": role_id_from_session_key(session_key),
+                            "message_id": message_id,
+                            "index": index,
+                        }
+                    ),
+                    caller_scope.get(),
+                    fallback_name=Path(location).name,
+                ).model_dump(),
+                "index": index,
+            }
+            for index, location in enumerate(message.get("media") or [])
+        ]
 
     def last_message_preview(self, session_key: str) -> dict[str, Any] | None:
         """Returns the newest desktop message as a light chat-list preview."""

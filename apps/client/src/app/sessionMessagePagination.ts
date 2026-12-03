@@ -184,38 +184,3 @@ export function mergeOpenedSessionSnapshot(
     messages: merged.messages,
   };
 }
-
-export type SessionMessagesAround = {
-  sessionKey: string;
-  targetMessageId: string;
-  messages: SessionMessage[];
-};
-
-/** Parses the bounded context returned for a persisted search result. */
-export function parseSessionMessagesAround(value: unknown): SessionMessagesAround | null {
-  if (!isRecord(value) || typeof value.session_key !== "string"
-    || typeof value.target_message_id !== "string" || !Array.isArray(value.messages)
-    || !value.messages.every(isSessionMessage)) {
-    return null;
-  }
-  if (!value.messages.some((message) => message.id === value.target_message_id)) {
-    return null;
-  }
-  return {
-    sessionKey: value.session_key,
-    targetMessageId: value.target_message_id,
-    messages: value.messages,
-  };
-}
-
-/** Merges a search-context slice without changing the sequential older-page cursor. */
-export function mergeSessionMessagesAround(
-  current: SessionPayload,
-  around: SessionMessagesAround,
-): SessionPayload {
-  const messages = around.messages.reduce(
-    (accumulator, message) => mergeSessionMessage(accumulator, message),
-    current.messages,
-  );
-  return { ...current, messages };
-}

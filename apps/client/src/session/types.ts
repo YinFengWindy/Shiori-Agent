@@ -1,3 +1,4 @@
+import type { ClientAroundResult } from "../api/responses.generated";
 import type { SessionMessage, SessionMessagePage, SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { ChatSendRequest, ChatSession } from "../shared/types";
 
@@ -23,6 +24,7 @@ export type OperationReceipt = {
 export type ChatTransport<S extends ChatSession> = {
   scope(): string | Promise<string>;
   sync(roleId: string): Promise<SessionSnapshot<S>>;
+  around(roleId: string, messageId: string): Promise<ClientAroundResult>;
   page(roleId: string, before: number, limit: number): Promise<{ page: SessionMessagePage; revision: number }>;
   send(operation: PendingOperation): Promise<OperationReceipt>;
   operation(operation: PendingOperation): Promise<OperationReceipt>;

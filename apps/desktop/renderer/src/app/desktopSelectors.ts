@@ -1,11 +1,3 @@
-import {
-  collectChatImageHistory,
-  collectChatImageHistoryFromMessages,
-  findChatImageHistoryEntry,
-  findChatImageHistoryIndex,
-  mergeChatImageHistory,
-  resolveChatImageSelectionKey,
-} from "../chat/chatImageHistory";
 import { resolveChatHeaderTitle, resolveVisibleChatSessionKey } from "../chat/chatHeaderState";
 import { resolveCurrentMood, resolveCurrentMoodUpdatedAt, resolveCurrentThought, resolveMoodIllustration } from "../roles/roleMoodSelectors";
 import { desktopClientHost } from "../client/desktopClientHost";
@@ -19,8 +11,6 @@ type BuildDesktopViewModelArgs = {
   mainView: AppMainView;
   roleForm: RoleFormState;
   activeSession: SessionPayload | null;
-  imageHistoryMessages?: Parameters<typeof collectChatImageHistoryFromMessages>[0];
-  selectedChatImageKey: string;
   health: string;
   sendingSessions: Record<string, string>;
   cancellingSessions: Record<string, string>;
@@ -33,8 +23,6 @@ export function buildDesktopViewModel({
   mainView,
   roleForm,
   activeSession,
-  imageHistoryMessages,
-  selectedChatImageKey,
   health,
   sendingSessions,
   cancellingSessions,
@@ -68,15 +56,6 @@ export function buildDesktopViewModel({
   const isVisibleChatSending = Boolean(visibleChatSessionKey && sendingSessions[visibleChatSessionKey]);
   const isVisibleChatCancelling = Boolean(visibleChatSessionKey && cancellingSessions[visibleChatSessionKey]);
   const headerTitle = resolveChatHeaderTitle(activeRole?.name ?? null);
-  const chatImageHistory = imageHistoryMessages
-    ? mergeChatImageHistory(imageHistoryMessages, activeSession?.messages ?? [])
-    : collectChatImageHistory(activeSession);
-  const resolvedSelectedChatImageKey = resolveChatImageSelectionKey(chatImageHistory, selectedChatImageKey);
-  const selectedChatImageIndex = findChatImageHistoryIndex(chatImageHistory, resolvedSelectedChatImageKey);
-  const selectedChatImageEntry = findChatImageHistoryEntry(chatImageHistory, resolvedSelectedChatImageKey);
-  const resolvedChatImageRef = selectedChatImageEntry?.resourceId ?? "";
-  const latestChatGeneratedImageKey = chatImageHistory[chatImageHistory.length - 1]?.historyKey ?? "";
-  const selectedChatImagePosition = selectedChatImageIndex >= 0 ? selectedChatImageIndex + 1 : 0;
   // Affection, relationship tags and loneliness belong to the affection plugin,
   // which reads them through its own RPC; only the core's own thought is here.
   const roleSelfView = resolveCurrentThought(activeSession, activeRoleId);
@@ -98,12 +77,6 @@ export function buildDesktopViewModel({
     isVisibleChatSending,
     isVisibleChatCancelling,
     headerTitle,
-    chatImageHistory,
-    resolvedChatImageRef,
-    selectedChatImageIndex,
-    selectedChatImageEntry,
-    latestChatGeneratedImageKey,
-    selectedChatImagePosition,
     roleSelfView,
   };
 }

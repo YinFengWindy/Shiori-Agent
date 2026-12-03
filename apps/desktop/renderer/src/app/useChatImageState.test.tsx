@@ -1,32 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act } from "react";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { useChatImageState } from "./useChatImageState";
 
-test("an unavailable native image reports failure and releases the add-to-library busy state", async () => {
-  const errors: string[] = [], notices: string[] = [], busy: boolean[] = [];
-  let add = async () => {};
-  function Harness() {
-    const actions = useChatImageState({
-      activeRoleId: "joye", activeRole: null, activeSessionKey: "role:joye",
-      setSelectedChatImageKey: () => {}, chatImageLightboxOpen: false, setChatImageLightboxOpen: () => {},
-      setAddingChatImageToAssetLibrary: value => { assert.equal(typeof value, "boolean"); if (typeof value === "boolean") busy.push(value); },
-      resolvedChatImageRef: "removed-image", selectedChatImageIndex: 0, selectedChatImageEntry: null, chatImageHistory: [],
-      latestChatGeneratedImageKey: "", openChatLatestImageSidebar: () => {}, loadRolesFromBridge: async () => [],
-      updateCommittedActiveSession: () => {}, loadMessagesAround: async () => false, queueMessageNavigation: () => {},
-      feedback: { error: message => errors.push(message), success: message => notices.push(message), info: () => {}, warning: () => {} },
-    });
-    add = actions.addSelectedChatImageToAssetLibrary;
-    return null;
-  }
-  const view = await mountTestComponent(<Harness />, { windowGlobals: { miraDesktop: { clientFiles: {
-    addToRole: async () => { throw new Error("资源已删除"); },
-  } } } });
-  try {
-    await act(async () => { await add(); });
-    assert.deepEqual(busy, [true, false]);
-    assert.deepEqual(errors, ["资源已删除"]);
-    assert.deepEqual(notices, []);
-  } finally { await view.cleanup(); }
+test("a native plugin image update remains scoped to its captured session after switching roles", () => {
+  const original: SessionPayload = { key: "role:joye", created_at: "", updated_at: "", last_consolidated: 0,
+    metadata: {}, messages: [{ id: "joye:1", role: "assistant", content: "scene", media: ["old.png"] }] };
+  let current: SessionPayload | null = original;
+  const actions = useChatImageState({ updateCommittedActiveSession: update => { current = update(current); } });
+  const message = { id: "joye:1", role: "assistant", content: "scene", media: ["new.png"] };
+  actions.applyPluginImageUpdate(original.key, { session: original, message });
+  assert.deepEqual(current?.messages[0]?.media, ["new.png"]);
+  const other = { ...original, key: "role:other", messages: [{ id: "other:1", role: "assistant", content: "other", media: ["other.png"] }] };
+  current = other;
+  actions.applyPluginImageUpdate(original.key, { session: original, message });
+  assert.equal(current, other);
 });

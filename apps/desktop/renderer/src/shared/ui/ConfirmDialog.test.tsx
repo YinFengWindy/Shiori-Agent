@@ -28,9 +28,9 @@ test("desktop Back and Escape consume only the top actual dialog before page nav
   try {
     await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="back"]')!.click());
     assert.equal(pageMoves, 0);
-    assert.ok(view.container.querySelector('[aria-label="搜索"]'));
+    assert.ok(document.querySelector('[aria-label="搜索"]'));
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    assert.equal(view.container.querySelector('[aria-label="搜索"]'), null);
+    assert.equal(document.querySelector('[aria-label="搜索"]'), null);
     assert.equal(pageMoves, 0);
     await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="back"]')!.click());
     assert.equal(pageMoves, 1);

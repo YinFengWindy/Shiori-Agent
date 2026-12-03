@@ -720,3 +720,294 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
         if bridge is not None:
             await bridge.aclose()
         await app.shutdown()
+
+
+async def test_search_around_and_complete_media_index_share_main_chat_isolation(
+    local_bridge,
+):
+    """Hidden or deleted-role rows cannot consume pages or leak through navigation."""
+    from conversation.service import desktop_thread_id
+    from shiori_sdk.channels.threads import network_thread_id
+    from core.identity import UserIdentityStore, UserIdentity, IdentityChat
+    from conversation.context_scope import user_context_view
+
+    await create_role(local_bridge)
+    await create_role(local_bridge, "second")
+    manager = local_bridge.runtime.session_manager
+    gateway = RemoteGateway(local_bridge, manager.workspace)
+    # A legitimate bound private thread remains model context, but never UI history.
+    identities = UserIdentityStore(manager.workspace)
+    identities._write(
+        [
+            UserIdentity(
+                id="bound",
+                plugin_id="qq",
+                user_id="owner",
+                scope="platform",
+                account_id="",
+                bound_at="2026-01-01T00:00:00+00:00",
+                chats=(IdentityChat("account", "qq", "private"),),
+            )
+        ]
+    )
+    session = manager.get_or_create("role:mira")
+    for index in range(55):
+        session.add_message(
+            "user",
+            f"needle visible {index}",
+            media=["old-missing.png"] if index == 0 else None,
+            metadata={"thread_id": desktop_thread_id("mira")},
+        )
+    session.add_message(
+        "assistant", "needle legacy", media=["missing-a.png", "missing-b.png"]
+    )
+    session.add_message(
+        "user",
+        "needle private",
+        metadata={"thread_id": network_thread_id("mira", "qq", "private")},
+    )
+    session.add_message(
+        "user",
+        "needle group",
+        metadata={"thread_id": network_thread_id("mira", "qq", "group")},
+    )
+    manager.save(session)
+    second = manager.get_or_create("role:second")
+    second.add_message("user", "needle second")
+    manager.save(second)
+    deleted = manager.get_or_create("role:deleted")
+    deleted.add_message("user", "needle deleted role")
+    manager.save(deleted)
+    rows = manager._store.fetch_messages_page(session.key, limit=100)["messages"]
+    assert user_context_view(manager.workspace, "mira").includes(rows[-2])
+    first = await call(gateway, "session.search", {"query": "needle", "limit": 2})
+    assert first["error"] is None
+    assert first["payload"]["total_count"] == 57
+    assert first["payload"]["has_more"] is True
+    final = await call(
+        gateway, "session.search", {"query": "needle", "offset": 56, "limit": 2}
+    )
+    assert len(final["payload"]["results"]) == 1
+    assert final["payload"]["has_more"] is False
+    scoped = await call(
+        gateway, "session.search", {"query": "needle", "role_id": "mira", "limit": 100}
+    )
+    assert scoped["payload"]["total_count"] == 56
+    assert {hit["role_id"] for hit in scoped["payload"]["results"]} == {"mira"}
+    assert not any(
+        word in json.dumps(scoped)
+        for word in ("needle private", "needle group", "needle deleted")
+    )
+    target = rows[0]["id"]
+    around = await call(
+        gateway, "session.messagesAround", {"role_id": "mira", "message_id": target}
+    )
+    assert around["error"] is None
+    assert around["payload"]["revision"] == around["payload"]["session"]["revision"]
+    assert around["payload"]["around"]["target_message_id"] == target
+    assert around["payload"]["around"]["total_count"] == 56
+    assert any(
+        row["id"] == target and row["is_target"]
+        for row in around["payload"]["around"]["messages"]
+    )
+    for role_id, message_id in (
+        ("second", target),
+        ("mira", rows[-1]["id"]),
+        ("mira", rows[-2]["id"]),
+    ):
+        refused = await call(
+            gateway,
+            "session.messagesAround",
+            {"role_id": role_id, "message_id": message_id},
+        )
+        assert refused["error"] is not None
+    history = await call(gateway, "session.imageHistory", {"role_id": "mira"})
+    assert history["error"] is None
+    items = history["payload"]["media_items"]
+    assert len(items) == 2 and items[0]["message_id"] == target
+    assert items[1]["message_id"] == rows[-3]["id"]
+    assert [item["index"] for item in items[1]["media_items"]] == [0, 1]
+    assert all(item["availability"] == "missing" for item in items[0]["media_items"])
+    assert "content" not in items[0] and "role" not in items[0]
+    manager._store.delete_message(target)
+    missing = await call(
+        gateway, "session.messagesAround", {"role_id": "mira", "message_id": target}
+    )
+    assert missing["error"] is not None
+
+
+async def test_context_events_and_unavailable_status_are_safe_control_state(
+    local_bridge,
+):
+    """External gates invalidate user reads without forging user busy transitions."""
+    from bus.events_context import ContextWindowChanged
+    from client_api.contracts.events import EVENT_MODELS, SESSION_EVENT_MODELS
+    from pydantic import ValidationError
+
+    await create_role(local_bridge)
+    service = local_bridge.service._current.service
+    gateway = RemoteGateway(
+        local_bridge, local_bridge.runtime.session_manager.workspace
+    )
+    events = []
+    service.add_event_listener(events.append, plugin_events=False)
+    for key in ("user", "external:private-group", ""):
+        await service._on_context_window_changed(
+            ContextWindowChanged("role:mira", key, busy=True)
+        )
+    projected = [
+        gateway.project_event(event)
+        for event in events
+        if event["method"] == "chat.context.updated"
+    ]
+    assert [event["payload"]["scope"] for event in projected] == [
+        "user",
+        "role",
+        "role",
+    ]
+    assert projected[0]["payload"]["busy"] is True
+    assert all(event["payload"]["busy"] is None for event in projected[1:])
+    assert "private-group" not in json.dumps(projected)
+    assert "chat.context.updated" not in SESSION_EVENT_MODELS
+    with pytest.raises(ValidationError):
+        EVENT_MODELS["chat.context.updated"].model_validate(
+            {**projected[-1]["payload"], "busy": True}
+        )
+    service._on_identity_change()
+    await service._change_pushes.drain()
+    assert any(
+        event["payload"].get("scope") == "all"
+        for event in events
+        if event["method"] == "chat.context.updated"
+    )
+    state = await call(gateway, "chat.context.status", {"role_id": "mira"})
+    assert state["error"] is None
+    assert state["payload"]["tokens"] is None
+    assert state["payload"]["window_version"] is None
+    assert state["payload"]["model_identity"] == ""
+    assert not local_bridge.runtime.session_manager.get_or_create("role:mira").messages
+    service.remove_event_listener(events.append)
+
+
+async def test_accepted_compact_survives_waiter_loss_and_reconnect_only_reads(
+    local_bridge, monkeypatch
+):
+    """The real request owner and role gate outlive a disconnected compact waiter."""
+    from tests.backend.desktop_bridge.runtime.test_settings_requests import (
+        MODEL,
+        model,
+        attempt,
+    )
+    from agent.looping.core.context_window import context_unavailable
+    from core.compaction import CompactionResult
+    from core.compaction_feedback import compaction_feedback
+
+    gateway = RemoteGateway(
+        local_bridge, local_bridge.runtime.session_manager.workspace
+    )
+    configured = await call(
+        gateway,
+        "settings.apply",
+        attempt(
+            local_bridge,
+            "context-model",
+            {
+                "models": {
+                    "create": [
+                        {
+                            **model(
+                                MODEL, {"action": "replace", "value": "fake-secret"}
+                            ),
+                            "model_context_window": 128000,
+                        }
+                    ]
+                }
+            },
+        ),
+    )
+    assert configured["error"] is None
+    await create_role(
+        local_bridge, runtime_config={"dialogue_model_registration_id": MODEL}
+    )
+    service = local_bridge.service._current.service
+    from agent.provider import LLMProvider
+
+    async def no_network(*args, **kwargs):
+        raise AssertionError("context inspection must not send a provider request")
+
+    monkeypatch.setattr(LLMProvider, "chat", no_network)
+    measured = await call(gateway, "chat.context.status", {"role_id": "mira"})
+    assert measured["error"] is None
+    assert measured["payload"]["model_context_window"] == 128000
+    assert measured["payload"]["tokens"] is not None
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    executions = 0
+    state = context_unavailable("role:mira", "")
+    state.update(
+        context_key="user", model="example", model_identity="provider-secret-digest"
+    )
+
+    async def inspect(**kwargs):
+        nonlocal executions
+        if kwargs["compact"]:
+            executions += 1
+            started.set()
+            await release.wait()
+            state["result"] = compaction_feedback(
+                CompactionResult(
+                    committed=False,
+                    memory_committed=True,
+                    phase="failed",
+                    failure_stage="window",
+                    memory_version=1,
+                    ownership="secret thread binding",
+                ),
+                RuntimeError("window changed"),
+            )
+        return dict(state)
+
+    monkeypatch.setattr(service.agent_loop._reasoner.context_window, "inspect", inspect)
+
+    def changed(event):
+        if (
+            event["method"] == "chat.context.updated"
+            and event["payload"].get("busy") is False
+        ):
+            finished.set()
+
+    service.add_event_listener(changed, plugin_events=False)
+    pending = asyncio.create_task(
+        call(gateway, "chat.context.compact", {"role_id": "mira"})
+    )
+    await asyncio.wait_for(started.wait(), 2)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    busy = await call(gateway, "chat.context.status", {"role_id": "mira"})
+    assert busy["error"] is None and busy["payload"]["busy"] is True
+    assert busy["payload"]["model_identity"] == measured["payload"]["model_identity"]
+    assert busy["payload"]["context_key"] == "user"
+    local_bridge.role_store.update_role(
+        "mira", runtime_patch={"dialogue_model_effort": "high"}
+    )
+    changed_model = await call(gateway, "chat.context.status", {"role_id": "mira"})
+    assert changed_model["payload"]["busy"] is True
+    assert (
+        changed_model["payload"]["model_identity"] != busy["payload"]["model_identity"]
+    )
+    local_bridge.role_store.update_role(
+        "mira", runtime_patch={"dialogue_model_effort": "none"}
+    )
+    refused = await call(gateway, "chat.context.compact", {"role_id": "mira"})
+    assert refused["payload"]["busy"] is True and executions == 1
+    release.set()
+    await asyncio.wait_for(finished.wait(), 2)
+    recovered = await call(gateway, "chat.context.status", {"role_id": "mira"})
+    assert recovered["error"] is None
+    assert recovered["payload"]["result"]["memory_committed"] is True
+    assert recovered["payload"]["result"]["committed"] is False
+    assert recovered["payload"]["model_identity"] == busy["payload"]["model_identity"]
+    assert "secret" not in json.dumps(recovered)
+    assert executions == 1
+    assert not service.session_manager.get_or_create("role:mira").messages
+    service.remove_event_listener(changed)

@@ -1,3 +1,4 @@
+import type { ChatMessageReference } from "../shared/types";
 import type { ChatRole } from "../shared/types";
 import React from "react";
 import { ChatMessageRow, type ChatMessageRowProps } from "./ChatMessageRow";
@@ -23,7 +24,7 @@ type ChatMessageListProps = {
   sending?: boolean;
   onBeginAttachmentDrag?: (path: string) => void;
   onContentSizeChange?: () => void;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
   onOpenContextMenu: ChatMessageRowProps["onOpenContextMenu"];
   onOpenImagePreview: (historyKey: string) => void;
   /** Retries the failed turn behind an error row (its 重试 button). */

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, type ReactNode } from "react";
+import type { ChatContextOwner } from "../chat/chatContextOwner";
 import type { SubscribeClientEvents } from "../api/clientEvents";
 import type { ClientRequest } from "../api/clientApi";
 import type { createClientResources } from "../resources/clientResources";
@@ -6,6 +7,7 @@ import type { ClientSessionStore } from "../session/clientSessionStore";
 
 /** Existing connection owners, created by the shell outside navigable views. */
 export type ClientApplicationServices = Readonly<{
+  context: ChatContextOwner;
   request: ClientRequest;
   subscribeEvents: SubscribeClientEvents;
   sessions: ClientSessionStore;

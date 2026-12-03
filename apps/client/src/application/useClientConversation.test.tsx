@@ -7,6 +7,7 @@ import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { createClientApi } from "../api/clientApi";
 import { createClientResources } from "../resources/clientResources";
 import { createClientSessionStore } from "../session/clientSessionStore";
+import { createChatContextOwner } from "../chat/chatContextOwner";
 import { ClientApplicationProvider, type ClientApplicationServices } from "./ClientApplication";
 import { useClientConversation, type ClientConversation } from "./useClientConversation";
 
@@ -25,7 +26,7 @@ async function owners() {
   sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
   sessions.updateSession("joye", () => session("joye"));
   sessions.updateSession("other", () => session("other"));
-  const services: ClientApplicationServices = { request: api.request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
+  const services: ClientApplicationServices = { context: createChatContextOwner({request: api.request, sessions}), request: api.request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
   return { services, local, unexpectedRequests };
 }
 

@@ -134,3 +134,17 @@ test("a failed open on a new backend cannot restore the previous instance's role
     assert.deepEqual(view.store.getSnapshot().roles, []);
   } finally { await view.cleanup(); }
 });
+
+test("superseding a message navigation while its role opens prevents late history writes", async () => {
+  const view = await mountSession();
+  try {
+    let current = true;
+    let opening!: Promise<boolean>;
+    await act(() => { opening = view.controller.openRole("other", null, { isCurrent: () => current }); });
+    current = false;
+    await act(async () => { view.requests[0]!.result.resolve(response("session.sync", snapshot("other"))); await opening; });
+    assert.equal(await opening, false);
+    assert.deepEqual(view.history, []);
+    assert.ok(view.store.readSession("other"), "the shared cache still reconciles valid response data");
+  } finally { await view.cleanup(); }
+});

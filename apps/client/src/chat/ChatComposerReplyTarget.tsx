@@ -1,3 +1,4 @@
+import type { ChatMessageReference } from "../shared/types";
 import React from "react";
 import { cx } from "@yinfengwindy/shiori-sdk";
 import { DeleteIcon } from "../shared/icons";
@@ -10,7 +11,7 @@ type ChatComposerReplyTargetProps = {
   replyTarget: ChatReplyTarget;
   disabled: boolean;
   onClear: () => void;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
 };
 
 function ReplyQuote({ replyTarget }: { replyTarget: ChatReplyTarget }) {
@@ -26,12 +27,12 @@ function ReplyQuote({ replyTarget }: { replyTarget: ChatReplyTarget }) {
 export function ChatComposerReplyTarget({ replyTarget, disabled, onClear, onJumpToMessage }: ChatComposerReplyTargetProps) {
   return (
     <div className="flex min-w-0 items-start gap-2 rounded-md border border-line-soft bg-surface-soft px-2.5 py-2 text-left">
-      {replyTarget.messageId ? (
+      {replyTarget.messageId || replyTarget.messageKey ? (
         <button
           className={cx(replyQuoteButtonClass, focusResetClass, "min-w-0 flex-1")}
           type="button"
           aria-label="跳转到引用来源消息"
-          onClick={() => onJumpToMessage(replyTarget.messageId)}
+          onClick={() => onJumpToMessage(replyTarget.messageId ? { messageId: replyTarget.messageId } : { messageKey: replyTarget.messageKey! })}
         >
           <ReplyQuote replyTarget={replyTarget} />
         </button>

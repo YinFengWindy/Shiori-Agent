@@ -160,7 +160,6 @@ const api: DesktopApi = {
     prepare: (id, context) => ipcRenderer.invoke("desktop:client-files-prepare", { id, context }),
     release: id => ipcRenderer.invoke("desktop:client-files-release", id),
     pluginImage: ref => ipcRenderer.invoke("desktop:client-plugin-image", ref),
-    addToRole: (ref, roleId) => ipcRenderer.invoke("desktop:client-resource-add-to-role", { ref, roleId }),
     save: ref => ipcRenderer.invoke("desktop:client-resource-save", ref),
     open: ref => ipcRenderer.invoke("desktop:client-resource-open", ref),
   },

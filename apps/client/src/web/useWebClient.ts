@@ -1,3 +1,4 @@
+import { createChatContextOwner } from "../chat/chatContextOwner";
 import { createWebFiles } from "./webFiles";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
@@ -35,7 +36,9 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     onMedia: authorization.registerMedia,
   }), [api, authorization]);
   const files = useMemo(() => createWebFiles(api.request, media), [api, media]);
-  const services = useMemo(() => ({ request: api.request, sessions: store, subscribeEvents: store.subscribeEvents, resources: media }), [api, store, media]);
+  const context = useMemo(() => createChatContextOwner({ request: api.request, sessions: store }), [api, store]);
+  useEffect(() => { context.start(); return () => context.dispose(); }, [context]);
+  const services = useMemo(() => ({ request: api.request, sessions: store, subscribeEvents: store.subscribeEvents, resources: media, context }), [api, store, media, context]);
   function clearAuthorization() {
     if (authorization.scope) {
       clearChatDraftScope(authorization.scope);

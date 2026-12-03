@@ -2,7 +2,7 @@ import type { ClientNavigation } from "../navigation/ClientNavigation";
 import { isRecord } from "../shared/isRecord";
 
 /** The browser shell's currently implemented destinations. */
-export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string };
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" };
 /** Both editor surfaces keep the same owner; creation uses its one durable target. */
 export function webViewDraftKey(view: WebViewState): string | null {
   return view.kind === "role-detail" || view.kind === "role-assets" ? `role:${view.roleId}:edit`
@@ -17,8 +17,9 @@ function entry(value: unknown, lifetime: string): Entry | null {
   if (!isRecord(value) || value.owner !== "shiori-client" || value.lifetime !== lifetime
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
     || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets" && value.kind !== "settings")
+    || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status")
     || typeof value.draftId !== "string" || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
-  return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken };
+  return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken, ...(value.tool ? { tool: value.tool } : {}) };
 }
 
 /** Browser history transactions; shared navigation remains the only leave/overlay authority. */
@@ -36,7 +37,7 @@ export function createWebHistory(options: {
   let current: Entry = { owner: "shiori-client", lifetime, index: 0, ...options.view(), overlayToken: "" };
   const entries = new Map<number, Entry>([[0, current]]);
   let transaction: Transaction | null = null;
-  let disposed = false, restoringImage = false, interruptConfirmation = false, resettingOverlays = false;
+  let disposed = false, restoringOverlay = false, interruptConfirmation = false, resettingOverlays = false;
   const live = () => !disposed && options.isCurrent();
   history.replaceState(current, "", options.url());
   function replace(next: Entry) {
@@ -49,11 +50,12 @@ export function createWebHistory(options: {
   function apply(target: Entry) {
     const tokens = options.navigation().overlays.getSnapshot();
     const token = tokens.includes(target.overlayToken) ? target.overlayToken : "";
-    restoringImage = Boolean(target.imageKey && !token);
+    restoringOverlay = Boolean((target.imageKey || target.tool) && !token);
     current = { ...target, overlayToken: token };
+    if (!target.tool) delete current.tool;
     entries.set(current.index, current);
     history.replaceState(current, "", options.url());
-    options.commit({ kind: target.kind, draftId: target.draftId, roleId: target.roleId, imageKey: target.imageKey });
+    options.commit({ kind: target.kind, draftId: target.draftId, roleId: target.roleId, imageKey: target.imageKey, ...(target.tool ? { tool: target.tool } : {}) });
   }
   function fail(error: unknown) { transaction = null; if (live()) options.report(error); }
   async function permitPop(work: Transaction) {
@@ -82,7 +84,9 @@ export function createWebHistory(options: {
       if (current.index > 0) {
         transaction = null;
         resettingOverlays = options.navigation().overlays.getSnapshot().length > 0;
-        apply({ ...current, index: 0, ...webRoleListView(), overlayToken: "" });
+        const reset = { ...current, index: 0, ...webRoleListView(), overlayToken: "" };
+        delete reset.tool;
+        apply(reset);
       }
       return;
     }
@@ -125,22 +129,26 @@ export function createWebHistory(options: {
     }
     if (top) {
       const next = { ...current, ...options.view(), overlayToken: top };
-      if (restoringImage) { restoringImage = false; replace(next); }
+      if (restoringOverlay) { restoringOverlay = false; replace(next); }
       else push({ ...next, index: current.index + 1 });
     }
   }
   const unsubscribe = options.navigation().overlays.subscribe(overlaysChanged);
-  async function openView(view: WebViewState) {
-    if (transaction || !live()) return false;
-    return options.navigation().request({ nextDraftKey: webViewDraftKey(view), commit: () => {
-      if (!live()) return;
+  async function openView(view: WebViewState, isCurrent: () => boolean = () => true) {
+    if (transaction || !live() || !isCurrent()) return false;
+    let committed = false;
+    const allowed = await options.navigation().request({ nextDraftKey: webViewDraftKey(view), commit: () => {
+      if (!live() || !isCurrent()) return;
       const next = { ...current, ...view, overlayToken: "" };
+      if (!view.tool) delete next.tool;
       if (current.kind === "chat" && view.kind === "chat") replace(next);
       else push({ ...next, index: current.index + 1 });
       options.commit(view);
+      committed = true;
     } });
+    return allowed && committed;
   }
-  const openRole = (roleId: string) => openView(roleId ? { kind: "chat", roleId, imageKey: "", draftId: "" } : webRoleListView());
+  const openRole = (roleId: string, isCurrent?: () => boolean) => openView(roleId ? { kind: "chat", roleId, imageKey: "", draftId: "" } : webRoleListView(), isCurrent);
   function updateImage(imageKey: string) {
     if (!live() || transaction) return;
     options.commit({ ...options.view(), imageKey });
@@ -152,6 +160,16 @@ export function createWebHistory(options: {
     pop,
     openRole,
     openView,
+    openTool(tool: WebViewState["tool"]) {
+      if (!live() || transaction) return;
+      options.commit({ ...options.view(), tool });
+    },
+    closeTool() {
+      if (!live() || transaction) return;
+      const { tool, ...view } = options.view();
+      void tool;
+      options.commit(view);
+    },
     openImage: updateImage,
     closeImage: () => updateImage(""),
     goBack() { if (!transaction && live()) history.back(); },

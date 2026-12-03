@@ -153,3 +153,36 @@ test("detail and assets share the dirty editor across browser history, while ano
   await h.guard.confirmLeave(); assert.equal(await confirmed, true);
   assert.equal(h.view.roleId, "other"); assert.equal(discarded, 1); h.owner.dispose();
 });
+
+test("search and status overlays participate in Back and Forward without changing the chat role", async () => {
+  const h = harness(); await h.owner.openRole("joye");
+  h.owner.openTool("search");
+  const search = h.overlays.register({ dismiss() { h.owner.closeTool(); search.unregister(); } });
+  assert.equal(h.position, 2); assert.equal(h.view.tool, "search");
+  h.history.back(); await h.pump();
+  assert.equal(h.position, 1); assert.equal(h.view.tool, undefined); assert.equal(h.view.roleId, "joye");
+  h.history.go(1); await h.pump();
+  assert.equal(h.view.tool, "search");
+  const restored = h.overlays.register({ dismiss() { h.owner.closeTool(); restored.unregister(); } });
+  assert.equal(h.position, 2, "restoring an overlay must not create another entry");
+  h.owner.closeTool(); restored.unregister(); await h.pump();
+  h.owner.openTool("status");
+  const status = h.overlays.register({ dismiss() { h.owner.closeTool(); status.unregister(); } });
+  h.history.back(); await h.pump();
+  assert.equal(h.view.roleId, "joye"); assert.equal(h.view.tool, undefined);
+  h.owner.dispose();
+});
+
+test("a superseded search intent cannot change route or history after leave confirmation", async () => {
+  const h = harness();
+  await h.owner.openView({ kind: "role-detail", roleId: "joye", imageKey: "", draftId: "" });
+  h.setEditor({ key: "role:joye:edit", lifetime: 1, label: "Joye", dirty: true, discard() {} });
+  let current = true;
+  const pending = h.owner.openRole("other", () => current);
+  assert.equal(h.view.roleId, "joye"); assert.equal(h.position, 1);
+  current = false;
+  await h.guard.confirmLeave();
+  assert.equal(await pending, false);
+  assert.equal(h.view.roleId, "joye"); assert.equal(h.view.kind, "role-detail"); assert.equal(h.position, 1);
+  h.owner.dispose();
+});

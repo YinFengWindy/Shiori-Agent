@@ -15,7 +15,7 @@ function parse(value: unknown): PendingOperation {
   return { roleId: value.roleId, operationId: value.operationId, turnId: value.turnId, messageId: value.messageId,
     ...(typeof value.draftSubmissionId === "string" ? { draftSubmissionId: value.draftSubmissionId } : {}),
     request: { content: request.content, attachments: request.attachments,
-      replyTarget: reply === null ? null : { messageId: String(reply.messageId), content: String(reply.content), sender: String(reply.sender), preview: String(reply.preview) } } };
+      replyTarget: reply === null ? null : { messageId: String(reply.messageId), ...(typeof reply.messageKey === "string" ? { messageKey: reply.messageKey } : {}), content: String(reply.content), sender: String(reply.sender), preview: String(reply.preview) } } };
 }
 
 /** Durable receipts are not an offline queue: only an explicit send writes a record. */

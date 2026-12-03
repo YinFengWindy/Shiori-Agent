@@ -1,4 +1,4 @@
-import { CaretLeft, CaretRight, Plus, Minus, ArrowsOut, FolderPlus } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, Plus, Minus, ArrowsOut, FolderPlus, DownloadSimple } from "@phosphor-icons/react";
 import { useChatImageGestures } from "./useChatImageGestures";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import React from "react";
@@ -16,6 +16,8 @@ import { useClientOverlay } from "../navigation/ClientNavigation";
 /** Actual lightbox actions supplied by a shell or shared business feature. */
 export type ChatImageLightboxProps = {
   addToLibrary?: { run(): void; busy: boolean; enabled: boolean };
+  save?: { run(): void; busy: boolean; enabled: boolean };
+  notice?: string;
   canGoToNext: boolean;
   canGoToPrevious: boolean;
   canLocateMessage: boolean;
@@ -31,6 +33,8 @@ export type ChatImageLightboxProps = {
 /** Renders the enlarged chat image preview dialog for the selected sidebar image. */
 export function ChatImageLightbox({
   addToLibrary,
+  save,
+  notice,
   canGoToNext,
   canGoToPrevious,
   canLocateMessage,
@@ -238,6 +242,10 @@ export function ChatImageLightbox({
           </div>
           <div className="pointer-events-none absolute bottom-4 right-4 z-[2] flex items-center gap-3">
             {pluginActions}
+            {notice ? <span className="text-caption text-ink-secondary" role="status">{notice}</span> : null}
+            {save ? <button className={iconButtonClass} type="button" aria-label="保存图片" disabled={!save.enabled || save.busy} onClick={save.run}>
+              <DownloadSimple className="h-4 w-4" aria-hidden="true" />
+            </button> : null}
             <button
               className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full border border-line-soft bg-white/94 text-ink shadow-soft transition hover:border-black hover:bg-white disabled:cursor-default disabled:opacity-40"
               type="button"

@@ -529,7 +529,17 @@ async def test_commit_failure_publishes_restored_instances_without_saving(
     assert failed.error is not None and failed.error.code == "runtime_commit_failed"
     assert failed.error.message == "disk unavailable"
     assert failed.error.details["restore_failed"] == []
-    assert len(notifications) == 1 and notifications[0]["method"] == "plugins.reloaded"
+    assert [event["method"] for event in notifications] == [
+        "plugins.reloaded",
+        "chat.context.updated",
+    ]
+    assert notifications[1]["payload"] == {
+        "scope": "all",
+        "role_id": None,
+        "session_key": None,
+        "context_key": None,
+        "busy": None,
+    }
     assert notifications[0]["payload"]["plugin_ids"] == [
         "rollback_target",
         "rollback_consumer",
@@ -551,7 +561,17 @@ async def test_partial_restore_publishes_current_failed_roster(rollback_runtime)
     failed = await _save_target(bridge, "fail", "partial-restore")
     assert failed.error is not None and failed.error.code == "plugin_reload_failed"
     assert failed.error.details["restore_failed"] == ["rollback_consumer"]
-    assert len(notifications) == 1 and notifications[0]["method"] == "plugins.reloaded"
+    assert [event["method"] for event in notifications] == [
+        "plugins.reloaded",
+        "chat.context.updated",
+    ]
+    assert notifications[1]["payload"] == {
+        "scope": "all",
+        "role_id": None,
+        "session_key": None,
+        "context_key": None,
+        "busy": None,
+    }
     assert notifications[0]["payload"]["plugin_ids"] == [
         "rollback_target",
         "rollback_consumer",
@@ -637,7 +657,21 @@ async def test_cancelled_failed_save_still_publishes_restored_closure(rollback_r
     state.setup_release.set()
     with pytest.raises(asyncio.CancelledError):
         await saving
-    assert [event["id"] for event in notifications] == ["cancelled-failure"]
+    assert [event["id"] for event in notifications] == [
+        "cancelled-failure",
+        "cancelled-failure",
+    ]
+    assert [event["method"] for event in notifications] == [
+        "plugins.reloaded",
+        "chat.context.updated",
+    ]
+    assert notifications[1]["payload"] == {
+        "scope": "all",
+        "role_id": None,
+        "session_key": None,
+        "context_key": None,
+        "busy": None,
+    }
     assert notifications[0]["method"] == "plugins.reloaded"
     assert notifications[0]["payload"]["plugin_ids"] == [
         "rollback_target",

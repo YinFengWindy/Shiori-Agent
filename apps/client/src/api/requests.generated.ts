@@ -44,7 +44,7 @@ export type RoleRuntimePatch = { "mood_catalog"?: Array<string>; "default_mood"?
 /** Only fields changed by this client are committed. */
 export type SettingsPatch = { "models"?: ModelChanges; "advanced"?: AdvancedSettingsPatch; "streaming_enabled"?: boolean; };
 /** Version of the shared host business request contract. */
-export const CLIENT_API_VERSION = 4 as const;
+export const CLIENT_API_VERSION = 5 as const;
 /** Payloads admitted by both the local-owner and paired-owner endpoints. */
 export type ClientRequestMap = {
   "roles.create": { "role_id": string; "name": string; "system_prompt": string; "description"?: string; "background"?: string; "profile"?: RoleProfilePatch; "runtime_patch"?: RoleRuntimePatch; "avatar_attachment_id"?: string; };
@@ -71,6 +71,11 @@ export type ClientRequestMap = {
   "session.openByRole": { "role_id": string; };
   "session.sync": { "role_id": string; };
   "session.messagesPage": { "role_id": string; "before_seq"?: number | null; "limit"?: number; };
+  "session.search": { "query": string; "role_id"?: string | null; "limit"?: number; "offset"?: number; };
+  "session.messagesAround": { "role_id": string; "message_id": string; "context"?: number; };
+  "session.imageHistory": { "role_id": string; };
+  "chat.context.status": { "role_id": string; };
+  "chat.context.compact": { "role_id": string; };
   "chat.send": { "role_id": string; "content"?: string; "media"?: Array<string>; "turn_id"?: string; "client_message_id"?: string; "operation_id"?: string; "reply_to_message_id"?: string; "reply_to_content"?: string; "reply_to_sender"?: string; };
   "chat.operation": { "role_id": string; "operation_id": string; };
   "chat.cancel": { "role_id": string; "turn_id": string; };

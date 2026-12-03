@@ -6,6 +6,12 @@ from pydantic import RootModel
 
 from .roles import ROLE_RESPONSE_MODELS
 from .settings import SETTINGS_RESPONSE_MODELS
+from .chat_tools import (
+    ClientAroundResult,
+    ClientSearchResult,
+    ClientImageHistoryResult,
+    ClientContextState,
+)
 
 from .resources import (
     ClientFilePolicy,
@@ -96,7 +102,7 @@ class ClientLegacySendResult(ClientDTO):
 class ClientCompactResult(ClientDTO):
     """Legacy /compact produces context control state, never a chat acceptance."""
 
-    context: dict[str, Any]
+    context: ClientContextState
 
 
 class ClientSendResult(
@@ -131,6 +137,11 @@ RESPONSE_MODELS = {
     "session.openByRole": ClientSessionResult,
     "session.sync": ClientSessionSnapshot,
     "session.messagesPage": ClientSessionResult,
+    "session.search": ClientSearchResult,
+    "session.messagesAround": ClientAroundResult,
+    "session.imageHistory": ClientImageHistoryResult,
+    "chat.context.status": ClientContextState,
+    "chat.context.compact": ClientContextState,
     "chat.send": ClientSendResult,
     "chat.operation": ClientOperationResult,
     "chat.cancel": ClientCancelResult,

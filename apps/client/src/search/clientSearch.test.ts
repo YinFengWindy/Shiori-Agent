@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { roleHarness, testRole } from "../roles/roleTestHarness";
+import { createClientSearch, createRoleSearchResults } from "./clientSearch";
+const tick=()=>new Promise<void>(resolve=>setImmediate(resolve));
+test("FTS pagination keeps actual totals separate from role matches and stale queries cannot overwrite current results", async()=>{
+  const h=roleHarness(); await h.services.sessions.identify(); h.services.sessions.setRoles([testRole("joye")]);
+  const owner=createClientSearch(h.services); owner.setQuery("old",true); const old=await h.next("session.search");
+  owner.setQuery("joye",true); const current=await h.next("session.search");
+  const hit={id:"one",role_id:"joye",session_key:"role:joye",seq:1,role:"assistant",preview:"joye first",timestamp:""};
+  current.ok({results:[hit],total_count:2,query:"joye",limit:60,offset:0,has_more:true}); await tick();
+  old.reject(new Error("obsolete")); await tick();
+  assert.equal(owner.getSnapshot().error,"");
+  assert.equal(createRoleSearchResults(h.services.sessions.getSnapshot().roles,owner.getSnapshot().hits,"joye").length,2);
+  const more=owner.more(), page=await h.next("session.search"); assert.equal(page.payload.offset,1);
+  page.ok({results:[{...hit,id:"two",seq:2}],total_count:2,query:"joye",limit:60,offset:1,has_more:false}); await more;
+  assert.equal(owner.getSnapshot().total,2); assert.equal(owner.getSnapshot().hasMore,false);
+  owner.setQuery("failure",true); (await h.next("session.search")).reject(new Error("service unavailable")); await tick();
+  assert.match(owner.getSnapshot().error,/service unavailable/);
+  owner.setQuery("closed",true); const closed=await h.next("session.search"); owner.setQuery("closed",false);
+  closed.ok({results:[hit],total_count:1,query:"closed",limit:60,offset:0,has_more:false}); await tick();
+  assert.deepEqual(owner.getSnapshot().hits,[]);
+  owner.dispose(); h.services.sessions.disconnect();
+});

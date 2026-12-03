@@ -89,13 +89,6 @@ export function registerClientFiles(host: DesktopIpcHost, options: Pick<Register
     if (!resource.mime_type.startsWith("image/")) throw new Error("只支持图片资源");
     return resource.path;
   });
-  host.handle("desktop:client-resource-add-to-role", async (event, request: { ref?: unknown; roleId?: unknown }) => {
-    owner(event);
-    if (typeof request?.ref !== "string" || typeof request.roleId !== "string" || !request.roleId) throw new Error("素材引用无效");
-    const { resource } = await readClientResource(request.ref, resolve);
-    if (!resource.mime_type.startsWith("image/")) throw new Error("只支持图片素材");
-    return bridge.invoke({ method: "roles.assets.add", payload: { role_id: request.roleId, source: { kind: "message_image", resource_id: request.ref } } });
-  });
   host.handle("desktop:client-resource-open", async (event, ref: unknown) => {
     owner(event);
     if (typeof ref !== "string" || !ref) throw new Error("资源引用无效");

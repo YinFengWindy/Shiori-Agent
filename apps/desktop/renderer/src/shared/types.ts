@@ -1,4 +1,3 @@
-import type { SessionMessagePage, SessionSummary } from "@yinfengwindy/shiori-sdk";
 import type {
   SettingsFormData,
   SettingsSnapshot,
@@ -22,65 +21,12 @@ export type RoleTask = {
   cancellable: boolean;
 };
 
-export type ChatTurnMetrics = {
-  total_tokens?: number;
-  thinking_duration_ms?: number;
-};
-
-/** Referenced chat message shown above the composer before sending. */
-export type ChatReplyTarget = {
-  messageId: string;
-  content: string;
-  sender: string;
-  preview: string;
-};
-
-/** Chat composer payload submitted from the desktop chat surface. */
-export type ChatSendRequest = {
-  content: string;
-  attachments: string[];
-  replyTarget: ChatReplyTarget | null;
-};
-
-/** Paginated session payload returned when a role session is opened. */
-export type SessionOpenPayload = {
-  session: SessionSummary;
-  page: SessionMessagePage;
-};
-
-/** Lightweight persisted-message hit returned by the desktop search API. */
-export type SessionSearchResult = {
-  id: string;
-  session_key: string;
-  seq: number;
-  role: string;
-  preview: string;
-  timestamp: string | null;
-};
-
-/** Lightweight persisted media projection used outside the paginated chat window. */
-export type SessionImageHistoryMessage = {
-  id: string;
-  seq: number;
-  timestamp: string | null;
-  media: unknown[];
-};
+export type { ChatTurnMetrics, ChatReplyTarget, ChatSendRequest, ChatMessageReference } from "../../../../client/src/shared/types";
 
 export type { RoleFormState, NewRoleFormState, RoleProfileDraft, RoleCardImportAsset, RoleCardImportPreview, PendingRoleCardAction } from "../../../../client/src/roles/types";
 export type { ClientImportProvenance as RoleImportProvenance } from "../../../../client/src/api/responses.generated";
 
-/** Search result row shown in the desktop sidebar search dialog. */
-export type RoleSearchResult = {
-  roleId: string;
-  roleName: string;
-  roleAvatarAbs: string | null;
-  sessionKey: string;
-  matchedMessageTimestamp: string | null;
-  matchedMessageId: string | null;
-  matchedMessageIndex: number | null;
-  matchedMessagePreview: string;
-  matchedField: "role" | "message";
-};
+export type { RoleSearchResult } from "../../../../client/src/search/clientSearch";
 
 /** Main content mode for the desktop shell. */
 export type AppMainView =

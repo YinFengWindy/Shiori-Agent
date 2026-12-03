@@ -1,3 +1,4 @@
+import type { ChatMessageReference } from "../shared/types";
 import { DotsThree } from "@phosphor-icons/react";
 import { useClientHost } from "../platform/ClientHost";
 import type { ChatRole } from "../shared/types";
@@ -29,7 +30,7 @@ export type ChatMessageRowProps = {
   /** This is the latest failed turn and can be retried. */
   retryable: boolean;
   onBeginAttachmentDrag?: (path: string) => void;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
   onMeasureElement?: (message: SessionMessage, index: number, element: HTMLElement | null) => void;
   /**
    * Opens the message's context menu (复制 / 引用 / 重试): from a right-click,

@@ -20,7 +20,7 @@ export function createChatSession<S extends ChatSession>(transport: ChatTranspor
     beginTurn: (roleId: string, turnId: string) => operations.turn(roleId, { turnId, cancelling: false }),
     isCurrent: (roleId: string, turnId: string) => operations.active(roleId)?.turnId === turnId,
     cancel: operations.cancel,
-    sync: reads.sync, loadOlder: reads.loadOlder, receive: events.receive,
+    sync: reads.sync, loadOlder: reads.loadOlder, loadAround: reads.loadAround, readSnapshot: reads.snapshot, receive: events.receive,
     invalidate: reads.invalidate,
     repairGap: events.repairGap,
     reset: () => { reads.reset(); operations.reset(); events.reset(); },

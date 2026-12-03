@@ -4,22 +4,22 @@ import { errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { DesktopSessionStateArgs } from "./desktopSessionTypes";
 
 type Args = DesktopSessionStateArgs & {
-  invalidateSessionPagination: () => void;
   latestCallbacks: React.MutableRefObject<Pick<DesktopSessionStateArgs, "applyRoleSnapshot" | "buildNavigationEntry" | "pushNavigationEntry" | "replaceNavigationEntry">>;
 };
 
 /** Opens roles while the shared store reconciles their sessions independently of navigation. */
 export function createDesktopRoleNavigation({
   store, activeRoleIdRef, openRoleRequestIdRef, setActiveRoleId,
-  feedback, mainViewRef, latestCallbacks, invalidateSessionPagination,
+  feedback, mainViewRef, latestCallbacks,
 }: Args) {
   async function openRole(
     roleId: string,
     roleOverride: RoleRecord | null = null,
-    options?: { recordHistory?: boolean; preserveCurrentSession?: boolean },
+    options?: { recordHistory?: boolean; preserveCurrentSession?: boolean; isCurrent?: () => boolean },
   ): Promise<boolean> {
-    invalidateSessionPagination();
+    if (options?.isCurrent?.() === false) return false;
     const requestId = ++openRoleRequestIdRef.current;
+    const current = () => requestId === openRoleRequestIdRef.current && options?.isCurrent?.() !== false;
     const scope = store.getSnapshot().scope;
     const previousRoleId = activeRoleIdRef.current;
     const previousRole = store.getSnapshot().roles.find(item => item.id === previousRoleId);
@@ -32,10 +32,10 @@ export function createDesktopRoleNavigation({
     }
     try {
       const session = await store.sync(roleId);
-      if (requestId !== openRoleRequestIdRef.current) return false;
+      if (!current()) return false;
       if (!session) throw new Error(store.getSnapshot().errors[roleId] || "会话尚未就绪");
       const latestRoles = await store.refreshRoles();
-      if (requestId !== openRoleRequestIdRef.current) return false;
+      if (!current()) return false;
       setActiveRoleId(roleId);
       activeRoleIdRef.current = roleId;
       const resolvedRole = (store.getSnapshot().scope === scope ? roleOverride : null)
@@ -49,7 +49,7 @@ export function createDesktopRoleNavigation({
       }
       return true;
     } catch (error) {
-      if (requestId !== openRoleRequestIdRef.current) return false;
+      if (!current()) return false;
       if (previousRole && store.getSnapshot().scope === scope) {
         latestCallbacks.current.applyRoleSnapshot(previousRole);
       }
@@ -62,5 +62,15 @@ export function createDesktopRoleNavigation({
     }
   }
 
-  return { openRole, invalidatePendingNavigation: () => { openRoleRequestIdRef.current++; } };
+  return {
+    openRole,
+    /** Record a cached same-role return to chat through the existing history owner. */
+    async openMessageRole(roleId: string, current: () => boolean, openChatView: (options: { recordHistory: boolean }) => void) {
+      if (!current()) return false;
+      const cached = activeRoleIdRef.current === roleId && Boolean(store.readSession(roleId));
+      openChatView({ recordHistory: cached });
+      return cached || await openRole(roleId, null, { recordHistory: true, isCurrent: current });
+    },
+    invalidatePendingNavigation: () => { openRoleRequestIdRef.current++; },
+  };
 }

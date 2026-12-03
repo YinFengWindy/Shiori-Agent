@@ -32,14 +32,16 @@ export function useWebNavigation(options: {
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [options.hasUnsavedChanges]);
-  const openView = async (view: WebViewState) => {
-    try { return await owner.current?.openView(view) ?? false; }
+  const openView = async (view: WebViewState, isCurrent?: () => boolean) => {
+    try { return await owner.current?.openView(view, isCurrent) ?? false; }
     catch (error) { latest.current.report(error); return false; }
   };
   return {
     openView,
-    openRole: (id: string) => { void owner.current?.openRole(id).catch(error => latest.current.report(error)); },
+    openRole: (id: string, isCurrent?: () => boolean) => openView({ kind: "chat", roleId: id, imageKey: "", draftId: "" }, isCurrent),
     backToRoles: () => owner.current?.backToRoles(),
+    openTool: (tool: WebViewState["tool"]) => owner.current?.openTool(tool),
+    closeTool: () => owner.current?.closeTool(),
     openImage: (key: string) => owner.current?.openImage(key),
     closeImage: () => owner.current?.closeImage(),
     goBack: () => owner.current?.goBack(),

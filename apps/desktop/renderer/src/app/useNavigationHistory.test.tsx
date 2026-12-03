@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { act, useRef, useState } from "react";
+import { act, useEffect, useRef, useState } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { useSettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
 import { useNavigationHistory } from "./useNavigationHistory";
 import type { AppMainView } from "../shared/types";
@@ -168,4 +169,60 @@ describe("useNavigationHistory settings subtab memory (issue #230 AC 4)", () => 
       assert.equal(api().activeSettingsSubsections.plugins, "novelai");
     } finally { await view.cleanup(); }
   });
+});
+
+it("cached message navigation records settings and detail returns only after the whole leave guard accepts", async () => {
+  const { createDesktopRoleNavigation } = await import("./desktopRoleNavigation");
+  const { createClientSessionStore } = await import("../../../../client/src/session/clientSessionStore");
+  const { createClientApi } = await import("../../../../client/src/api/clientApi");
+  const role = clientRoleFixture();
+  let latest!: ReturnType<typeof useNavigationHistory> & { view: AppMainView; open(): Promise<boolean>; guard: ReturnType<typeof useClientNavigation> };
+  function CachedHarness() {
+    const [mainView, setMainView] = useState<AppMainView>({ kind: "chat" });
+    const [section, setSection] = useState<SettingsSectionId>("models");
+    const [roleId, setRoleId] = useState(role.id);
+    const activeRoleIdRef = useLatestRef(roleId), mainViewRef = useLatestRef(mainView);
+    const [store] = useState(() => {
+      const request = createClientApi(async () => { throw new Error("cached navigation must not perform a session read"); }).request;
+      const owner = createClientSessionStore({ request, scope: () => "cached-history", storage: window.localStorage });
+      owner.setRoles([role]);
+      owner.updateSession(role.id, () => ({ key: `role:${role.id}`, created_at: "", updated_at: "", last_consolidated: 0, metadata: {}, messages: [] }));
+      return owner;
+    });
+    const history = useNavigationHistory({ mainView, settingsSection: section, settingsSubsectionMemory: useSettingsSubsectionMemory(),
+      activeRoleIdRef, lastNonSettingsViewRef: useRef<AppMainView>({ kind: "chat" }), roles: [role],
+      setSettingsSection: setSection, revealSidebar() {}, setMainView, applyRoleSnapshot: item => setRoleId(item.id), openRoleEditor() {} });
+    const guard = useClientNavigation({ lifetime: "cached-history", editor: mainView.kind === "role-detail" ? {
+      key: `role:${role.id}:edit`, lifetime: 1, label: role.name, dirty: true, discard() {},
+    } : null });
+    const openRoleRequestIdRef = useRef(0);
+    const latestCallbacks = useLatestRef({ ...history, applyRoleSnapshot: (item: RoleRecord) => setRoleId(item.id) });
+    useEffect(() => {
+    const roleNavigation = createDesktopRoleNavigation({ store, activeRoleIdRef, mainViewRef, openRoleRequestIdRef,
+      setActiveRoleId: setRoleId, applyRoleSnapshot: item => setRoleId(item.id), ...history,
+      latestCallbacks,
+      feedback: { error(message) { throw new Error(message); }, info() {}, success() {}, warning() {} } });
+    latest = { ...history, view: mainView, guard, open: () => guard.request({ nextDraftKey: null,
+      commit: async () => { await roleNavigation.openMessageRole(role.id, () => true, history.openChatView); } }) };
+    }, [store, activeRoleIdRef, mainViewRef, history, latestCallbacks, mainView, guard]);
+    return null;
+  }
+  const view = await mountTestComponent(<CachedHarness />);
+  const api = () => latest;
+  try {
+    await act(() => api().openSettingsWorkspace("models"));
+    await act(async () => { assert.equal(await api().open(), true); });
+    assert.equal(api().view.kind, "chat");
+    assert.equal(api().peekHistory("back")?.view.kind, "settings");
+    await act(() => api().openRoleWorkspace({ kind: "role-detail", roleId: role.id }));
+    let pending!: Promise<boolean>;
+    await act(() => { pending = api().open(); });
+    assert.equal(api().view.kind, "role-detail");
+    await act(() => api().guard.cancelLeave());
+    assert.equal(await pending, false);
+    await act(() => { pending = api().open(); });
+    await act(async () => { await api().guard.confirmLeave(); });
+    assert.equal(await pending, true); assert.equal(api().view.kind, "chat");
+    assert.deepEqual(api().peekHistory("back")?.view, { kind: "role-detail", roleId: role.id });
+  } finally { await view.cleanup(); }
 });
