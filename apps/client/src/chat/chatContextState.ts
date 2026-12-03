@@ -34,6 +34,17 @@ export function contextResultLabel(status: ChatContextStatus) {
   return contextResultFeedback(status).message;
 }
 
+/** Status reads describe observations, never receipts for a disconnected request. */
+export function contextObservationLabel(status: ChatContextStatus): string {
+  const activity = status.busy ? "当前上下文正在处理" : "当前上下文已空闲";
+  const last = status.last_compaction;
+  if (!last) return `本次压缩结果仍未确认；${activity}；暂无可关联的压缩记录`;
+  const observed = last.committed ? "上下文已压缩"
+    : last.memory_committed ? "记忆已整理、上下文压缩未完成"
+      : last.phase === "failed" || last.failure_stage ? "压缩未完成" : "尚未提交压缩结果";
+  return `本次压缩结果仍未确认；${activity}；最近观测到的压缩记录：${observed}（无法确认是否属于本次请求）`;
+}
+
 /** Use the existing feedback boundary for technical diagnostics and secret redaction. */
 export function contextResultFeedback(status: ChatContextStatus) {
   const result = status.result;

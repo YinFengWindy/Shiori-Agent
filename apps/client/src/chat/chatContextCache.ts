@@ -1,6 +1,6 @@
 import { errorFeedback } from "@yinfengwindy/shiori-sdk/host-internal";
 import type { ClientRequest } from "../api/clientApi";
-import { mergeContextStatus, type ChatContextStatus } from "./chatContextState";
+import { contextObservationLabel, mergeContextStatus, type ChatContextStatus } from "./chatContextState";
 
 type Snapshot = { status: ChatContextStatus | null; notice: string; action: "idle" | "running" | "unknown" };
 type Scope = { roleId: string; sessionKey: string };
@@ -47,7 +47,7 @@ export class ChatContextCache {
   setAction(roleId: string, sessionKey: string, action: Snapshot["action"]) {
     const entry = this.entry(roleId, sessionKey);
     if (entry.snapshot.action === action) return;
-    entry.snapshot = { ...entry.snapshot, action }; this.emit();
+    entry.snapshot = { ...entry.snapshot, action, ...(action === "unknown" ? { notice: "本次压缩结果仍未确认" } : {}) }; this.emit();
   }
   /** Mark matching scopes stale; configuration changes also discard displayed usage. */
   invalidate(scope: Partial<Scope> = {}, clear = false) {
@@ -81,7 +81,8 @@ export class ChatContextCache {
       current,
       accept: (next: ChatContextStatus) => {
         if (!current() || next.session_key !== sessionKey) return;
-        entry.snapshot = { ...entry.snapshot, status: mergeContextStatus(entry.snapshot.status, next), notice: "", action: entry.snapshot.action === "unknown" && !next.busy ? "idle" : entry.snapshot.action };
+        entry.snapshot = { ...entry.snapshot, status: mergeContextStatus(entry.snapshot.status, next),
+          notice: entry.snapshot.action === "unknown" ? contextObservationLabel(next) : "" };
         // Busy and unavailable budgets must be retried on activation or completion.
         entry.fresh = !next.busy && next.tokens !== null && next.model_context_window !== null;
         this.emit();
@@ -101,7 +102,9 @@ export class ChatContextCache {
         update.accept(await this.request("chat.context.status", { role_id: roleId }));
       } catch (error) {
         if (update.current()) {
-          entry.snapshot = { ...entry.snapshot, status: null, notice: errorFeedback(error, "上下文用量暂不可用，请稍后重试").message };
+          const failure = errorFeedback(error, "上下文用量暂不可用，请稍后重试").message;
+          entry.snapshot = { ...entry.snapshot, status: null,
+            notice: `${entry.snapshot.action === "unknown" ? "本次压缩结果仍未确认；" : ""}${failure}` };
           this.emit();
         }
       } finally {

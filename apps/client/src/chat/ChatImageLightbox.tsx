@@ -243,7 +243,7 @@ export function ChatImageLightbox({
           <div className="pointer-events-none absolute bottom-4 right-4 z-[2] flex items-center gap-3">
             {pluginActions}
             {notice ? <span className="text-caption text-ink-secondary" role="status">{notice}</span> : null}
-            {save ? <button className={iconButtonClass} type="button" aria-label="保存图片" disabled={!save.enabled || save.busy} onClick={save.run}>
+            {save ? <button className={`pointer-events-auto ${iconButtonClass}`} type="button" aria-label="保存图片" disabled={!save.enabled || save.busy} onClick={save.run}>
               <DownloadSimple className="h-4 w-4" aria-hidden="true" />
             </button> : null}
             <button

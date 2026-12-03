@@ -12,11 +12,11 @@ export function useChatContext(roleId: string, sessionKey: string, ready: boolea
   useEffect(() => { if (ready && roleId && sessionKey) return context.activate(roleId, sessionKey); }, [context, roleId, sessionKey, ready]);
   useEffect(() => { if (sending) cache.invalidate({ roleId, sessionKey }); else if (ready) void cache.read(roleId, sessionKey); }, [cache, roleId, sessionKey, ready, sending]);
   const refresh = useCallback(async () => { cache.invalidate({ roleId, sessionKey }); if (ready) await cache.read(roleId, sessionKey); }, [cache, roleId, sessionKey, ready]);
-  const unavailable = !ready ? "服务未连接" : !roleId ? "请选择角色" : sending ? "正在回复" : snapshot.action === "unknown" ? "操作结果待确认" : snapshot.action === "running" ? "正在整理记忆并压缩上下文" : snapshot.status?.busy ? snapshot.status.reason : "";
+  const unavailable = !ready ? "服务未连接" : !roleId ? "请选择角色" : sending ? "正在回复" : snapshot.action === "unknown" ? snapshot.notice || "本次压缩结果仍未确认" : snapshot.action === "running" ? "正在整理记忆并压缩上下文" : snapshot.status?.busy ? snapshot.status.reason : "";
   const compact = useCallback(async () => {
     if (unavailable) { cache.setNotice(roleId, sessionKey, unavailable); return; }
     const result = await context.compact(roleId, sessionKey);
     if (result && current.current.roleId === roleId && current.current.sessionKey === sessionKey) feedback?.(result);
   }, [context, cache, roleId, sessionKey, unavailable, feedback, current]);
-  return { ...snapshot, busy: snapshot.action !== "idle" || Boolean(snapshot.status?.busy), unavailable, compact, refresh };
+  return { ...snapshot, busy: snapshot.action === "running" || Boolean(snapshot.status?.busy), unavailable, compact, refresh };
 }

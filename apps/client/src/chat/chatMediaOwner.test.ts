@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { roleHarness, testResource, testRole } from "../roles/roleTestHarness";
+import { deferred, roleHarness, testResource, testRole } from "../roles/roleTestHarness";
 import { createChatMediaOwner } from "./chatMediaOwner";
 import type { ClientImageHistoryResult } from "../api/responses.generated";
 import { ClientApiError } from "../api/clientApi";
@@ -72,4 +72,54 @@ test("durable session revision refreshes the complete index while streamed token
  (await h.next("session.imageHistory")).ok({...index("joye",["old","new"]),revision:2});await tick();
  assert.equal(owner.getSnapshot().latestKey,"new:3");assert.equal(owner.getSnapshot().selectedKey,"new:3");
  owner.dispose();h.services.sessions.disconnect();
+});
+
+
+test("independent role copies retain their own pending tokens and selection-specific outcomes", async()=>{
+ const h=roleHarness();await h.services.sessions.identify();
+ const owner=createChatMediaOwner(h.services,{saveResource:async()=>({status:"saved"})});owner.start();
+ async function open(role:string){owner.activate(role);(await h.next("session.imageHistory")).ok(index(role,["shared","other"]));await tick();owner.select("shared:2");}
+ await open("a");const first=owner.add(), a=await h.next("roles.assets.add");
+ await open("b");const second=owner.add(), b=await h.next("roles.assets.add");
+ await open("a");assert.equal(owner.getSnapshot().action,"saving");await owner.add();assert.equal(h.pending.length,0);
+ await open("b");b.reject(new ClientApiError("lost","disconnected","unknown"));await second;
+ assert.equal(owner.getSnapshot().action,"unknown");owner.step(1);assert.equal(owner.getSnapshot().action,"idle");assert.equal(owner.getSnapshot().notice,"");
+ owner.select("shared:2");a.ok({role:testRole("a")});(await h.next("roles.list")).ok({roles:[testRole("a"),testRole("b")]});await first;
+ assert.equal(owner.getSnapshot().roleId,"b");assert.equal(owner.getSnapshot().action,"unknown","another role's completion cannot clear this uncertainty");
+ await open("a");assert.equal(owner.getSnapshot().action,"added");
+ owner.dispose();h.services.sessions.disconnect();
+});
+
+test("explicit selection survives initial loading and failed-index retry, and a later intent owns reconciliation",async()=>{
+ const h=roleHarness();await h.services.sessions.identify();
+ const owner=createChatMediaOwner(h.services,{saveResource:async()=>({status:"saved"})});owner.activate("joye");
+ const first=await h.next("session.imageHistory");owner.select("older:2");
+ assert.equal(owner.getSnapshot().selectedKey,"older:2");first.ok(index("joye",["older","newest"]));await tick();
+ assert.equal(owner.getSnapshot().selectedKey,"older:2");
+ owner.activate("other");(await h.next("session.imageHistory")).reject(new Error("index unavailable"));await tick();
+ owner.select("older:2");owner.refresh();const retry=await h.next("session.imageHistory");owner.select("newest:3");
+ retry.ok(index("other",["older","newest","automatic-latest"]));await tick();
+ assert.equal(owner.getSnapshot().selectedKey,"newest:3","explicit current selection beats automatic newest");
+ owner.refresh();const removed=await h.next("session.imageHistory");owner.select("absent:0");removed.ok(index("other",["remaining"]));await tick();
+ assert.equal(owner.getSnapshot().selectedKey,"remaining:2","full authority may retire a missing requested slot");
+ owner.dispose();h.services.sessions.disconnect();
+});
+
+
+test("a late device save settles only its resource after selection changes",async()=>{
+ const h=roleHarness();await h.services.sessions.identify();const saving=deferred<{status:"saved"}>();
+ const owner=createChatMediaOwner(h.services,{saveResource:()=>saving.promise});owner.activate("joye");
+ (await h.next("session.imageHistory")).ok(index("joye",["old","other"]));await tick();owner.select("old:2");
+ const work=owner.save();owner.select("other:3");assert.equal(owner.getSnapshot().action,"idle");
+ saving.resolve({status:"saved"});await work;assert.equal(owner.getSnapshot().action,"idle");assert.equal(owner.getSnapshot().notice,"");
+ owner.select("old:2");assert.equal(owner.getSnapshot().action,"saved");assert.equal(owner.getSnapshot().notice,"图片已保存");
+ owner.dispose();h.services.sessions.disconnect();
+});
+
+
+test("disposing the media owner retires a late accepted copy without applying its role or starting refresh",async()=>{
+ const h=roleHarness();await h.services.sessions.identify();const owner=createChatMediaOwner(h.services,{saveResource:async()=>({status:"saved"})});owner.activate("joye");
+ (await h.next("session.imageHistory")).ok(index("joye",["image"]));await tick();const work=owner.add(),request=await h.next("roles.assets.add");
+ owner.dispose();request.ok({role:testRole()});await work;assert.equal(h.pending.length,0);assert.equal(h.services.sessions.getSnapshot().roles.length,0);
+ h.services.sessions.disconnect();
 });
