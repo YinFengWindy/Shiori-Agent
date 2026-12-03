@@ -3,7 +3,7 @@ from __future__ import annotations
 from core.roles.errors import RoleNotFoundError
 from client_api.resources import ClientResources
 from client_api.contracts.protocol import event_payload, response_payload
-from client_api.contracts.events import EVENT_MODELS
+from client_api.contracts.events import SESSION_EVENT_MODELS
 
 from shiori_sdk.errors import public_validation_message, summarize_exception_for_user
 
@@ -719,7 +719,7 @@ class DesktopBridgeService:
     async def _emit_event(self, emit_event, payload: dict[str, Any]) -> None:
         if payload.get("type") == "event":
             method = payload["method"]
-            if method in EVENT_MODELS and method != "roles.updated":
+            if method in SESSION_EVENT_MODELS:
                 business = payload["payload"]
                 key = business.get("session_key") or business.get("session", {}).get(
                     "key"

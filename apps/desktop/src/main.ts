@@ -50,7 +50,6 @@ import { createNativeRuntime } from "./native/runtime.js";
 import { revokeNativeSessionsOnBridgeEvent } from "./native/lifecycle.js";
 import type { PluginNativeSessions } from "./native/sessions.js";
 import { BrowserVoiceRecorder } from "./voice/recorder.js";
-import { configureSettingsConfigPath } from "./settings.js";
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk/contract";
 import type { LocalAssetTransport, SurfaceSettledPayload } from "./bridge/shared.js";
 
@@ -239,7 +238,6 @@ function showOrCreateDesktopWindow(): BrowserWindow {
 void app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
   ensureDesktopRuntimeConfig(runtimePaths);
-  configureSettingsConfigPath(runtimePaths.configPath);
   process.env.SHIORI_DESKTOP_USER_DATA_DIR = app.getPath("userData");
   // Opaque per-plugin persistence under userData/plugin-data.
   const activePluginData = new PluginDataStore({

@@ -1,7 +1,6 @@
 import type { ChatSession } from "../shared/types";
 import type { SessionMessage } from "@yinfengwindy/shiori-sdk";
-import type { ChatEvent, ChatState, SessionSnapshot } from "./types";
-import { isClientEventMethod } from "../api/clientDecoder";
+import type { ChatEvent, ChatState } from "./types";
 import { isRecord } from "../shared/isRecord";
 import { applyChatStreamDelta, applyChatToolStarted, applyChatToolCompleted, failChatStream, finishChatStream, finalizeChatCancellation } from "../chat/chatStreamingState";
 import type { createChatOperations } from "./chatOperations";
@@ -13,7 +12,7 @@ export function createChatSessionEvents<S extends ChatSession>(
   state: ChatState<S>, reads: ReturnType<typeof createChatSessionReads<S>>,
   operations: ReturnType<typeof createChatOperations<S>>,
 ) {
-  let connectionId = "", epoch = "", watermark = 0, lifetime = 0, repairingGap = false;
+  let lifetime = 0, repairingGap = false;
   let gapTimer: ReturnType<typeof setTimeout> | undefined;
   const gapRoles = new Set<string>();
   const buffered = new Map<string, ChatEvent[]>();
@@ -38,15 +37,6 @@ export function createChatSessionEvents<S extends ChatSession>(
     });
   }
   function receive(event: ChatEvent): boolean {
-    if (!isClientEventMethod(event.method)) return false;
-    if (!connectionId || event.connection_id !== connectionId || event.epoch !== epoch || event.watermark === undefined) return false;
-    if (event.watermark <= watermark) return false;
-    const gap = event.watermark !== watermark + 1;
-    watermark = event.watermark;
-    if (gap) {
-      for (const id of state.roleIds()) gapRoles.add(id);
-      repairGap();
-    }
     if (event.method === "roles.updated") return true;
     const p = event.payload;
     const key = typeof p.session_key === "string" ? p.session_key : isRecord(p.session) ? String(p.session.key ?? "") : "";
@@ -117,20 +107,13 @@ export function createChatSessionEvents<S extends ChatSession>(
     if (rows.length) state.write(roleId, { ...session, messages: [...session.messages, ...rows] });
   }
   return { receive,
-    connection: () => connectionId ? { connectionId, epoch } : undefined,
-    observeConnection(connection: { connectionId: string; epoch: string }) {
-      connectionId = connection.connectionId; epoch = connection.epoch; watermark = 0;
-    },
-    observeSnapshot(snapshot: SessionSnapshot<S>) {
-      if (!snapshot.connectionId) return false;
-      if (connectionId && (snapshot.connectionId !== connectionId || snapshot.epoch !== epoch)) return false;
-      connectionId = snapshot.connectionId; epoch = snapshot.epoch;
-      watermark = Math.max(watermark, snapshot.watermark ?? 0);
-      return true;
+    repairGap: () => {
+      for (const id of state.roleIds()) gapRoles.add(id);
+      repairGap();
     },
     flush: (roleId: string) => { const pending = buffered.get(roleId) ?? []; buffered.delete(roleId); for (const event of pending) applyStream(roleId, event); restoreFailure(roleId); },
     reset: () => {
-      lifetime++; connectionId = ""; epoch = ""; watermark = 0; repairingGap = false; buffered.clear(); failures.clear(); gapRoles.clear();
+      lifetime++; repairingGap = false; buffered.clear(); failures.clear(); gapRoles.clear();
       if (gapTimer !== undefined) clearTimeout(gapTimer);
       gapTimer = undefined;
     } };

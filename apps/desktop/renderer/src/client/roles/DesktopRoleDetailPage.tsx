@@ -4,7 +4,7 @@ import { RoleAccountsPanel } from "../../accounts/RoleAccountsPanel";
 import { useRoleAffectionContribution } from "../../plugins/affectionUiRegistry";
 import { usePluginEnabledState } from "../../plugins/usePluginEnabledState";
 import { PluginRoleSettingsSlot } from "../../plugins/PluginRoleSettingsSlot";
-import { useSettingsSnapshot } from "../../roles/useSettingsSnapshot";
+import { useSettingsController } from "../../../../../client/src/settings/SettingsContext";
 
 /** The shared archive receives only the extension panels available on Windows. */
 export function DesktopRoleDetailPage(props: RoleDetailPageProps) {
@@ -19,9 +19,9 @@ export function DesktopRoleDetailPage(props: RoleDetailPageProps) {
 }
 
 function DesktopRoleCapabilities(props: RoleDetailPageProps) {
-  const settings = useSettingsSnapshot();
+  const settings = useSettingsController();
   return <PluginRoleSettingsSlot roleId={props.activeRole?.id ?? null}
       moodCatalog={props.roleForm.moodCatalog} drafts={props.roleForm.pluginSettings} snapshots={props.activeRole?.plugin_state}
-      disabled={!props.bridgeReady} devMode={settings?.advanced.devMode === true}
+      disabled={!props.bridgeReady} devMode={settings.snapshot?.advanced.dev_mode === true}
       onChange={pluginSettings => props.onUpdateRoleForm(current => ({ ...current, pluginSettings }))} />;
 }

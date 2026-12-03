@@ -3,13 +3,13 @@ import { useState } from "react";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { TitleBar } from "../shell/TitleBar";
 import { SettingsPage } from "../settings/SettingsPage";
-import type { SettingsPageController } from "../settings/useSettingsPageController";
+import type { SettingsPageController } from "../../../../client/src/settings/useSettingsPageController";
 import { useSettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
 import { MascotOnStage } from "../shared/mascot/MascotOnStage";
 import { SceneBackdrop } from "../shared/scene/SceneBackdrop";
 import { scenePhaseAt } from "../shared/scene/timeOfDay";
 import { onboardingSecondaryClass } from "./onboardingStyles";
-import type { useOnboardingController } from "./useOnboardingController";
+import type { useOnboardingController } from "../../../../client/src/onboarding/useOnboardingController";
 import { OnboardingStage } from "./OnboardingStage";
 
 const noop = () => undefined;

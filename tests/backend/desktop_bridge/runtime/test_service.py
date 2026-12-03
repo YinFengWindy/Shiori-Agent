@@ -756,6 +756,18 @@ async def test_plugin_wire_routes_events_and_reports_disabled_contexts(
             },
         )
         assert reloaded.error is None
+        from desktop_bridge.operation_context import PROCESS_EPOCH
+
+        public_update = next(
+            event
+            for event in events
+            if event["id"] == "reload-probe" and event["method"] == "runtime.applied"
+        )
+        assert public_update["payload"] == {
+            "epoch": PROCESS_EPOCH,
+            "generation": bridge.app.generation,
+            "changed": False,
+        }
         cancelled = await pending
         assert cancelled.error is not None
         assert cancelled.error.code == "plugin_reloading"

@@ -35,7 +35,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     onMedia: authorization.registerMedia,
   }), [api, authorization]);
   const files = useMemo(() => createWebFiles(api.request, media), [api, media]);
-  const services = useMemo(() => ({ request: api.request, sessions: store, resources: media }), [api, store, media]);
+  const services = useMemo(() => ({ request: api.request, sessions: store, subscribeEvents: store.subscribeEvents, resources: media }), [api, store, media]);
   function clearAuthorization() {
     if (authorization.scope) {
       clearChatDraftScope(authorization.scope);

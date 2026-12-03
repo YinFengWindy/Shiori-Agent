@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import RootModel
 
 from .roles import ROLE_RESPONSE_MODELS
+from .settings import SETTINGS_RESPONSE_MODELS
 
 from .resources import (
     ClientFilePolicy,
@@ -121,6 +122,7 @@ class ClientCancelResult(ClientDTO):
 
 RESPONSE_MODELS = {
     **ROLE_RESPONSE_MODELS,
+    **SETTINGS_RESPONSE_MODELS,
     "files.policy": ClientFilePolicy,
     "files.describe": ClientPreparedAttachmentsResult,
     "files.discard": DiscardAttachmentsResult,

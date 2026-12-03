@@ -84,88 +84,6 @@ export type VoicePlaybackCommand =
   | { command: "play"; id: string; audioBase64: string; format: "mp3" | "wav" }
   | { command: "cancel" };
 
-/** Editable model registration persisted in config.toml. */
-export type ModelRegistrationFormData = {
-  id: string;
-  provider: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  effort: "none" | "low" | "high" | "max";
-  /** Required for conversation; empty only for an incomplete draft. */
-  modelContextWindow?: number | null;
-  /** Optional auto compaction trigger, below the window; empty uses the global ratio. */
-  modelAutoCompactTokenLimit?: number | null;
-};
-
-export type SettingsFormData = {
-  models: {
-    registrations: ModelRegistrationFormData[];
-  };
-  advanced: {
-    maxTokens: number;
-    maxIterations: number;
-    devMode: boolean;
-    streamingEnabled: boolean;
-    memoryWindow: number;
-    /** Completed original turns preferred after compaction; zero protects only the current turn. */
-    compactionRetainedTurns?: number;
-    /** Maximum tokens in the normalized working summary. Defaults to 2000. */
-    summaryTokenLimit?: number;
-    searchEnabled: boolean;
-    spawnEnabled: boolean;
-    /** Preserves the core scene observation switch across unrelated settings saves. */
-    sceneObservationEnabled?: boolean;
-    /** Input-budget policy, preserved by ordinary settings saves. */
-    contextTriggerRatio?: number;
-    contextTargetRatio?: number;
-    contextSafetyMarginTokens?: number;
-  };
-  pendingRoleModelUpdates?: PendingRoleModelUpdate[];
-};
-
-/** Deferred role-reference changes committed atomically with the settings. */
-export type PendingRoleModelUpdate = {
-  roleId: string;
-  runtimeConfig: Record<string, unknown>;
-};
-
-export type SettingsSnapshot = {
-  configPath: string;
-  formData: SettingsFormData;
-  /** Active backend version; omitted only by the local configuration reader. */
-  generation?: number;
-};
-
-/** Optimistic concurrency and retry identity for a settings transaction. */
-export type SettingsSaveOptions = {
-  expectedGeneration?: number;
-  operationId?: string;
-};
-
-/** Configuration and role-binding transaction accepted by runtime.apply. */
-export type RuntimeApplyRequest = {
-  /** Ordinary settings drafts preserve current plugin configuration inside the host transaction. */
-  preserve_plugins?: boolean;
-  /**
-   * Written into preserved `[plugins.scene].observation_enabled`.
-   * Omitted means the save does not touch that key.
-   */
-  scene_observation_enabled?: boolean;
-  config_toml: string;
-  expected_generation?: number;
-  operation_id: string;
-  role_model_updates: { role_id: string; runtime_config: Record<string, unknown> }[];
-};
-
-/** Result of applying settings to the active backend runtime. */
-export type SaveSettingsResult = {
-  ok: boolean;
-  generation?: number;
-  changed?: boolean;
-  error?: NonNullable<BridgeResponse["error"]>;
-};
-
 /** Window chrome actions exposed through the preload bridge. */
 export type WindowControlAction = "minimize" | "toggleMaximize" | "close";
 
@@ -282,8 +200,6 @@ export type DesktopApi = {
   }>;
   /** Quits and relaunches the application; resolves false when the caller window may not do so. */
   relaunchApp(): Promise<boolean>;
-  readSettings(): Promise<SettingsSnapshot>;
-  saveSettings(formData: SettingsFormData, options?: SettingsSaveOptions): Promise<SaveSettingsResult>;
   /** Controls the custom frameless Electron window chrome. */
   windowControl(action: WindowControlAction): Promise<void>;
   /** Returns the current custom window state used by the frameless title bar. */

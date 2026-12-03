@@ -7,6 +7,7 @@ import type { ClientMessage, ClientRole, ClientSessionSnapshot, ClientSessionSum
 import { findRetryableChatErrorKey } from "../chat/chatFailedTurn";
 import { createClientSessionStore } from "./clientSessionStore";
 import { OperationJournal } from "./operationJournal";
+import type { ClientEventNotification } from "../api/clientEvents";
 
 function storage(): Storage {
   const data = new Map<string, string>();
@@ -115,6 +116,40 @@ test("one connection cursor advances for catalog and unopened-role events, ignor
     await tick();
     assert.equal(view.store.receive(event("roles.updated", 5, {})), false);
   } finally { view.close(); }
+});
+
+test("business subscribers share chat admission and are notified when a snapshot overtakes their unread events", async () => {
+  const view = harness();
+  const received: ClientEventNotification[] = [];
+  const off = view.store.subscribeEvents(notification => received.push(notification));
+  const event = (watermark: number) => ({ method: "roles.updated", payload: {}, connection_id: "connection-1", epoch: "epoch-1", watermark });
+  try {
+    await view.open();
+    view.store.resetConnection({ connectionId: "connection-1", epoch: "epoch-1" });
+    assert.equal(received.length, 0, "repeated ready must preserve the active cursor and domain reads");
+    assert.equal(view.store.receive(event(1)), true);
+    assert.equal(view.store.receive({ ...event(900), method: "plugins.changed" }), false);
+    assert.equal(view.store.receive({ ...event(2), payload: { private_config: "must not pass" } }), false);
+    assert.equal(view.store.receive(event(2)), true);
+    assert.deepEqual(received.filter(item => item.type === "event").map(item => item.event.watermark), [1, 2]);
+    const reading = view.store.sync("joye"), response = await view.next("session.sync");
+    response.ok(snapshot("joye", { watermark: 6, observed_watermark: 6 }));
+    await reading;
+    assert.deepEqual(received.at(-1), { type: "resync", reason: "snapshot" });
+    assert.equal(view.store.receive(event(5)), false, "snapshot and event admission must share the same cursor");
+    assert.equal(view.store.receive(event(6)), false);
+    assert.equal(view.store.receive(event(8)), true);
+    assert.deepEqual(received.slice(-2), [{ type: "resync", reason: "gap" }, { type: "event", event: event(8) }]);
+    view.store.disconnect();
+    assert.deepEqual(received.at(-1), { type: "disconnected" });
+    view.store.resetConnection({ connectionId: "connection-2", epoch: "epoch-2" });
+    assert.deepEqual(received.at(-1), { type: "resync", reason: "connection" });
+    assert.equal(view.store.receive(event(9)), false);
+    assert.equal(view.store.receive({ ...event(1), connection_id: "connection-2", epoch: "epoch-2" }), true);
+    view.store.revoke();
+    assert.deepEqual(received.at(-1), { type: "revoked" });
+    assert.equal(view.store.getSnapshot().scope, "");
+  } finally { off(); view.close(); }
 });
 
 test("a stale page cannot resurrect messages after a new revision or role removal", async () => {

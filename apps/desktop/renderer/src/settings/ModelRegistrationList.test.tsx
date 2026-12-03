@@ -4,17 +4,19 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ModelRegistrationList } from "./ModelRegistrationList.js";
+import { createModelRegistration } from "./modelRegistration";
 
 describe("ModelRegistrationList", () => {
   it("renders compact registration previews and a labeled create action", () => {
     const markup = renderToStaticMarkup(
       <ModelRegistrationList
         registrations={[{
+          ...createModelRegistration(),
           id: "registration-1",
           provider: "openai",
           model: "gpt-agent",
-          baseUrl: "https://agent.example",
-          apiKey: "secret",
+          base_url: "https://agent.example",
+          credentialEdit: { action: "replace", value: "secret" },
           effort: "high",
         }]}
         onCreate={() => undefined}

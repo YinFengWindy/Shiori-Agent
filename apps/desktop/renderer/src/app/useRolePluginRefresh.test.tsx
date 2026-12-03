@@ -26,7 +26,7 @@ async function fixture(enabled = true) {
   });
   const view = await mountTestComponent(null);
   const sessions = createClientSessionStore({ request: api.request, storage: window.localStorage, scope: () => "instance:device" });
-  const services = { request: api.request, sessions, resources: createClientResources() };
+  const services = { request: api.request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
   const plugins = createDesktopRolePluginAdapter(services);
   await sessions.refreshRoles();
   let editor!: ReturnType<typeof useRoleEditor>, refresh!: () => Promise<void>;

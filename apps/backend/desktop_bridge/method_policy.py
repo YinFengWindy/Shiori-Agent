@@ -54,6 +54,19 @@ class MethodPolicy:
 _DEFAULT_POLICY = MethodPolicy()
 
 METHOD_POLICIES: dict[str, MethodPolicy] = {
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.READ_ONLY,
+            admission_exempt=True,
+            handler=Handler.SETTINGS,
+        )
+        for method in ("settings.read", "settings.operation", "models.removalPlan")
+    },
+    "settings.apply": MethodPolicy(
+        concurrency=Concurrency.SETTINGS_APPLY,
+        admission_exempt=True,
+        handler=Handler.SETTINGS,
+    ),
     "chat.operation": MethodPolicy(
         concurrency=Concurrency.READ_ONLY, admission_exempt=True
     ),
@@ -151,7 +164,11 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
     ),
     # A network probe of an unsaved draft: it must not hold the serial
     # mutation lane (or a read slot) for up to its 20s deadline.
-    "models.test": MethodPolicy(concurrency=Concurrency.INTEGRATION),
+    "models.test": MethodPolicy(
+        concurrency=Concurrency.INTEGRATION,
+        admission_exempt=True,
+        handler=Handler.SETTINGS,
+    ),
     "roles.tasks.list": MethodPolicy(
         concurrency=Concurrency.READ_ONLY,
         admission_exempt=True,

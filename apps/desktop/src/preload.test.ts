@@ -56,6 +56,17 @@ test("preload exposes generic staged file selection without granting archive med
   await assert.rejects(failing.pickFiles(options), /copy failed/);
 });
 
+test("preload retires raw settings helpers and retains the ordinary structured request transport", async () => {
+  const response = { id: "safe", type: "response", method: "settings.read", error: null, payload: { models: [], epoch: "epoch", generation: 1 } };
+  const api = await loadPreload(async (channel) => {
+    assert.equal(channel, "desktop:invoke");
+    return { value: response, assets: [] };
+  });
+  assert.equal("readSettings" in api, false);
+  assert.equal("saveSettings" in api, false);
+  assert.equal(await api.invoke({ method: "settings.read", payload: {} }), response);
+});
+
 test("preload extracts actual File paths and caches only the main process imported image grants", async () => {
   const file = new File(["image"], "photo.png");
   const staged = "D:/workspace/imports/photo.png";

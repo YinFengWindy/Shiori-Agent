@@ -55,7 +55,15 @@ def test_dedicated_handlers_cover_exactly_the_settings_and_role_task_methods():
         for name, policy in METHOD_POLICIES.items()
         if policy.handler is Handler.PLUGIN_CONFIG
     }
-    assert settings == {"runtime.status", "runtime.apply"}
+    assert settings == {
+        "runtime.status",
+        "runtime.apply",
+        "settings.read",
+        "settings.apply",
+        "settings.operation",
+        "models.removalPlan",
+        "models.test",
+    }
     assert role_tasks == {"roles.tasks.list", "roles.tasks.cancel"}
     assert plugin_config == {"plugin.config.get", "plugin.config.set"}
     assert method_policy("runtime.apply").concurrency is Concurrency.SETTINGS_APPLY

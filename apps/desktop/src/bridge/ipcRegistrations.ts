@@ -18,7 +18,6 @@ import { activePluginIds } from "../plugins/activePluginIds.js";
 import { importLocalAssets } from "../assets/localAssetImport.js";
 import type { LocalAssetRegistry } from "../assets/localAssetRegistry.js";
 import { pickNativeDirectory, pickNativeFilePaths, pickNativeFiles } from "./nativeFilePicker.js";
-import { applyRuntimeSettings, readRuntimeSettings } from "../settingsRuntime.js";
 import { openExternalLink } from "../externalLinks.js";
 import type {
   LocalAssetOpenRequest,
@@ -26,8 +25,6 @@ import type {
   LocalAssetReference,
   LocalAssetTransport,
   RendererDiagnosticPayload,
-  SettingsFormData,
-  SettingsSaveOptions,
 } from "./shared.js";
 import type { WindowControlAction } from "./shared.js";
 
@@ -128,6 +125,9 @@ export function registerDesktopIpcHandlers(
   host.handle("desktop:application-session-id", () => applicationSessionId);
   host.handle("desktop:invoke", async (_event, request: { method: string; payload: Record<string, unknown> }) => {
     if (request.method === "files.importLocal" || request.method === "resources.resolveLocal") throw new Error("此操作仅限原生文件适配器");
+    // Host TOML access remains main-only. A plugin's scoped `<id>.runtime.status`
+    // is a different contract and continues through its existing RPC owner.
+    if (request.method === "runtime.status" || request.method === "runtime.apply") throw new Error("请通过结构化设置接口访问实例配置");
     const invoke = async () => {
       const response = await bridge.invoke(await attributePluginCommunication(_event.sender, request));
       if (request.method === "plugins.list" && !response.error) {
@@ -224,13 +224,6 @@ export function registerDesktopIpcHandlers(
     if (isSurfaceWindow(host.windowFromWebContents(event.sender))) return false;
     relaunchApp();
     return true;
-  });
-  host.handle("desktop:settings-read", async () => {
-    return readRuntimeSettings(bridge);
-  });
-  host.handle("desktop:settings-save", async (_event, formData: SettingsFormData, options?: SettingsSaveOptions) => {
-    const result = await applyRuntimeSettings(bridge, formData, options);
-    return result;
   });
   host.handle("desktop:window-control", (event, action: WindowControlAction) => {
     const window = host.windowFromWebContents(event.sender);

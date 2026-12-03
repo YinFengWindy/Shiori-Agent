@@ -87,7 +87,7 @@ async def probe_model_connection(
         detail = summarize_exception_for_user(error)
         # Pattern-based scrubbing cannot recognise every key shape; the exact
         # submitted key is known here, so remove any echo of it verbatim.
-        if len(registration.api_key) >= 4:
+        if registration.api_key:
             detail = detail.replace(registration.api_key, "***REDACTED***")
         status = getattr(error, "status_code", None)
         code, message = {

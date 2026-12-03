@@ -1,92 +1,54 @@
-/// <reference types="node" />
-
+import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { SettingsFormData } from "../../../src/bridge/shared.js";
-import { SettingsSectionContent } from "./SettingsSectionContent.js";
+import { act } from "react";
+import { mountWithClientNavigation } from "../shared/testing/clientNavigation";
+import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
+import { SettingsControllerProvider } from "../../../../client/src/settings/SettingsContext";
+import { useSettingsPageController } from "../../../../client/src/settings/useSettingsPageController";
+import { settingsDraft } from "../../../../client/src/settings/settingsDraft";
+import { testSettings } from "../../../../client/src/settings/settingsTestHarness";
+import { roleHarness } from "../../../../client/src/roles/roleTestHarness";
+import { SettingsSectionContent } from "./SettingsSectionContent";
 
-function createSettingsFormData(): SettingsFormData {
-  return {
-    models: {
-      registrations: [{ id: "00000000-0000-4000-a000-000000000001", provider: "openai", model: "gpt-agent", apiKey: "agent-key", baseUrl: "https://agent.example", effort: "high" }],
-    },
-    advanced: {
-      maxTokens: 4000,
-      maxIterations: 10,
-      devMode: false,
-      streamingEnabled: false,
-      memoryWindow: 20,
-      searchEnabled: true,
-      spawnEnabled: true,
-      contextTriggerRatio: 0.75, contextTargetRatio: 0.4, contextSafetyMarginTokens: 4096
-    },
-  };
+async function mountSection(sectionId: string, subsectionId: string) {
+  const h = roleHarness(), snapshot = testSettings();
+  snapshot.models = [{ id: "registry", provider: "openai", model: "gpt-agent", base_url: "https://agent.example", effort: "high",
+    model_context_window: 1000, model_auto_compact_token_limit: null, credential: { kind: "literal", configured: true, available: true } }];
+  function Harness() {
+    const controller = useSettingsPageController({ services: h.services, lifetime: "test", ready: true, activate: true });
+    return <ClientApplicationProvider services={h.services}><SettingsControllerProvider controller={controller}>
+      {controller.draft ? <SettingsSectionContent sectionId={sectionId} subsectionId={subsectionId} draft={controller.draft} updateDraft={controller.updateDraft} /> : null}
+    </SettingsControllerProvider></ClientApplicationProvider>;
+  }
+  const view = await mountWithClientNavigation(<Harness />);
+  const read = await h.next("settings.read");
+  await act(() => read.ok(snapshot));
+  return view;
 }
 
 describe("SettingsSectionContent", () => {
-  const draft = createSettingsFormData();
-  const updateDraft = () => undefined;
-
-  it("routes every settings domain to its editor", () => {
-    const cases = [
-      { sectionId: "models", subsectionId: "catalog", expected: "gpt-agent" },
-      { sectionId: "advanced", subsectionId: "general", expected: "max_tokens" },
-    ] as const;
-
-    cases.forEach(({ sectionId, subsectionId, expected }) => {
-      const markup = renderToStaticMarkup(
-        <SettingsSectionContent
-          sectionId={sectionId}
-          subsectionId={subsectionId}
-          draft={draft}
-          updateDraft={updateDraft}
-        />,
-      );
-      assert.match(markup, new RegExp(expected));
+  it("routes every settings domain to its shared editor", async () => {
+    for (const [sectionId, subsectionId, expected] of [["models", "catalog", "gpt-agent"], ["advanced", "general", "max_tokens"]]) {
+      const view = await mountSection(sectionId, subsectionId);
+      try { assert.match(view.container.innerHTML, new RegExp(expected)); }
+      finally { await view.cleanup(); }
+    }
+  });
+  it("shows safe model previews without mounting credential detail inputs", async () => {
+    const view = await mountSection("models", "catalog");
+    try {
+      assert.match(view.container.innerHTML, />gpt-agent</);
+      assert.match(view.container.innerHTML, /agent\.example</);
+      assert.doesNotMatch(view.container.innerHTML, /value="gpt-agent"/);
+      assert.equal(view.container.querySelector('input[type="password"]'), null);
+    } finally { await view.cleanup(); }
+  });
+  for (const sectionId of ["does-not-exist", "about"]) {
+    it(`rejects an editor route for ${sectionId}`, () => {
+      assert.throws(() => renderToStaticMarkup(<SettingsSectionContent sectionId={sectionId} subsectionId="whatever"
+        draft={settingsDraft(testSettings())} updateDraft={() => {}} />), new RegExp(sectionId));
     });
-  });
-
-  it("shows model registration previews without exposing detail fields", () => {
-    const markup = renderToStaticMarkup(
-      <SettingsSectionContent
-        sectionId="models"
-        subsectionId="catalog"
-        draft={draft}
-        updateDraft={updateDraft}
-      />,
-    );
-
-    assert.doesNotMatch(markup, />名称</);
-    assert.match(markup, />gpt-agent</);
-    assert.match(markup, /agent\.example</);
-    assert.doesNotMatch(markup, /value="gpt-agent"/);
-    assert.doesNotMatch(markup, /agent-key/);
-  });
-
-  it("throws instead of silently rendering nothing for an unregistered section id", () => {
-    assert.throws(() => renderToStaticMarkup(
-      <SettingsSectionContent
-        sectionId="does-not-exist"
-        subsectionId="whatever"
-        draft={draft}
-        updateDraft={updateDraft}
-      />,
-    ), /does-not-exist/);
-  });
-
-  it("throws instead of silently rendering nothing for a standalone (non-editor) section id", () => {
-    // "about" and "plugins" are registered as "standalone" — SettingsPage
-    // routes those away before ever reaching SettingsSectionContent, so
-    // reaching here with one is itself the invariant violation being tested.
-    assert.throws(() => renderToStaticMarkup(
-      <SettingsSectionContent
-        sectionId="about"
-        subsectionId="updates"
-        draft={draft}
-        updateDraft={updateDraft}
-      />,
-    ), /about/);
-  });
-
+  }
 });

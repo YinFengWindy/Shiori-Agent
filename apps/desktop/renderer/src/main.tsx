@@ -60,7 +60,7 @@ import { closeRoleDetailWithTransition, openRoleDetailWithTransition } from "./r
 import { type RoleWorkspaceSectionId } from "./roles/RoleWorkspaceSidebar";
 import { type SettingsSectionId } from "./settings/SettingsSidebar";
 import { useSettingsSubsectionMemory } from "./settings/useSettingsSubsectionMemory";
-import { useSettingsPageController } from "./settings/useSettingsPageController";
+import { useSettingsPageController } from "../../../client/src/settings/useSettingsPageController";
 import { pluginUiRegistry } from "./plugins/pluginUiRegistry";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { setInFlightChatTurns } from "./shared/chatTurnActivity";
@@ -75,7 +75,9 @@ import "./styles.css";
 import "./shared/adv/adv.css";
 import "./shared/mascot/mascot.css";
 import "./onboarding/onboarding.css";
-import { useOnboardingController } from "./onboarding/useOnboardingController";
+import { useOnboardingController } from "../../../client/src/onboarding/useOnboardingController";
+import { useDesktopOnboardingHost } from "./client/onboarding/useDesktopOnboardingHost";
+import { SettingsControllerProvider } from "../../../client/src/settings/SettingsContext";
 import { StartupSplash } from "./app/StartupSplash";
 import { useStartupSplash } from "./app/useStartupSplash";
 import { useMascotEnabled } from "./shared/mascot/useMascotEnabled";
@@ -88,7 +90,7 @@ function App(): React.ReactElement {
   const [activeRoleId, setActiveRoleId] = useState("");
   const [request] = useState(() => createDesktopClientApi().request);
   const clientSession = useSharedChatSession({ request, reportSendFailure });
-  const services = useMemo(() => ({ request, sessions: clientSession, resources: desktopResources }), [request, clientSession]);
+  const services = useMemo(() => ({ request, sessions: clientSession, subscribeEvents: clientSession.subscribeEvents, resources: desktopResources }), [request, clientSession]);
   const clientSnapshot = useClientSessionSnapshot(clientSession);
   const { roles, unreadCounts } = clientSnapshot;
   const activeSession = clientSnapshot.sessions[activeRoleId] ?? null;
@@ -498,22 +500,24 @@ function App(): React.ReactElement {
     });
   }
 
-  const onboarding = useOnboardingController(openRole, bridgeLifecycle);
   const settingsController = useSettingsPageController({
-    bridgeReady,
-    activate: onboarding.visible ? onboarding.settingsOpen : mainView.kind === "settings"
+    services, lifetime, ready: bridgeReady,
+    activate: mainView.kind === "role-detail" || mainView.kind === "settings"
       && pluginUiRegistry.getSettingsSection(settingsSection)?.kind === "editor",
   });
+  const onboardingHost = useDesktopOnboardingHost({ scope: clientSnapshot.scope, lifetime, bridge: bridgeLifecycle, openRole });
+  const onboarding = useOnboardingController({ services, settings: settingsController.owner, host: onboardingHost,
+    ready: bridgeReady && Boolean(clientSnapshot.scope && onboardingHost.sessionId), lifetime });
   // The startup splash is the workspace's; the first-run guide has its own scene.
   const startupSplash = useStartupSplash(health, mascotEnabled && !onboarding.visible);
   if (onboarding.visible) {
-    return <ClientApplicationProvider services={services}><ClientNavigationProvider navigation={navigation}>
+    return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <OnboardingPage roleCreation={roleCreation} controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
-    </ClientNavigationProvider></ClientApplicationProvider>;
+    </ClientNavigationProvider></SettingsControllerProvider></ClientApplicationProvider>;
   }
 
   return (
-    <ClientApplicationProvider services={services}><ClientNavigationProvider navigation={navigation}>
+    <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <DesktopAppFrame
         sidebarCollapsed={leftSidebar.collapsed}
         windowMaximized={windowMaximized}
@@ -678,7 +682,7 @@ function App(): React.ReactElement {
         <StartupSplash phase={startupSplash.phase} leaving={startupSplash.leaving} windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
       ) : null}
       <PluginTrustHost ready={health === "online" && !startupSplash.phase} />
-    </ClientNavigationProvider></ClientApplicationProvider>
+    </ClientNavigationProvider></SettingsControllerProvider></ClientApplicationProvider>
   );
 }
 

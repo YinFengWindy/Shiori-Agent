@@ -26,7 +26,8 @@ function fixture() {
   const values = new Map<string, string>();
   const storage: Storage = { get length() { return values.size; }, clear: () => values.clear(), key: index => [...values.keys()][index] ?? null,
     getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }, removeItem: key => { values.delete(key); } };
-  const services = { request, resources: createClientResources(), sessions: createClientSessionStore({ request, storage, scope: () => "instance:device" }) };
+  const sessions = createClientSessionStore({ request, storage, scope: () => "instance:device" });
+  const services = { request, resources: createClientResources(), sessions, subscribeEvents: sessions.subscribeEvents };
   services.sessions.setRoles([persisted]);
   const plugins = createDesktopRolePluginAdapter(services, async ({ method, payload }) => {
     assert.equal(method, "roles.updateLocal"); assert.ok(isLocalUpdate(payload)); writes.push(payload);

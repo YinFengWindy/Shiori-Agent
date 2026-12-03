@@ -1,11 +1,12 @@
 import type { RoleCreationController } from "../../../../client/src/roles/useRoleCreation";
+import { useClientApplication } from "../../../../client/src/application/ClientApplication";
 import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
-import { OnboardingErrorCard } from "./OnboardingErrorCard";
-import { OnboardingModelStep } from "./OnboardingModelStep";
-import { OnboardingRoleStep } from "./OnboardingRoleStep";
-import { OnboardingWorkspaceStep } from "./OnboardingWorkspaceStep";
+import { OnboardingErrorCard } from "../../../../client/src/onboarding/OnboardingErrorCard";
+import { OnboardingModelStep } from "../../../../client/src/onboarding/OnboardingModelStep";
+import { OnboardingRoleStep } from "../../../../client/src/onboarding/OnboardingRoleStep";
+import { OnboardingWorkspaceStep } from "../../../../client/src/onboarding/OnboardingWorkspaceStep";
 import type { OnboardingReaction, OnboardingScene } from "./onboardingScript";
-import type { useOnboardingController } from "./useOnboardingController";
+import type { useOnboardingController } from "../../../../client/src/onboarding/useOnboardingController";
 
 /** Picks the floating card for the current scene: a step's form, or the error area. */
 export function OnboardingStepCard({ roleCreation, scene, controller, role, roles, locked, onSelectRole, onBusyChange, onReact }: {
@@ -19,6 +20,7 @@ export function OnboardingStepCard({ roleCreation, scene, controller, role, role
   onBusyChange: (busy: boolean) => void;
   onReact: (reaction: OnboardingReaction) => void;
 }) {
+  const { resources } = useClientApplication();
   if (scene === "offline" || scene === "failed") {
     return (
       <OnboardingErrorCard title={scene === "offline" ? "连接桥" : "进入 Shiori"} error={controller.error}
@@ -32,8 +34,11 @@ export function OnboardingStepCard({ roleCreation, scene, controller, role, role
     <fieldset disabled={frozen} className="contents">
       {scene === "model" ? <OnboardingModelStep onSaved={controller.refresh} onBusyChange={onBusyChange} onReact={onReact} /> : null}
       {scene === "role" ? <OnboardingRoleStep creation={roleCreation} onSaved={async roleId => {
+        const generation = resources.generation;
         const refreshed = await controller.refresh();
-        return Boolean(refreshed?.roles.some(item => item.id === roleId));
+        if (generation !== resources.generation || !refreshed?.roles.some(item => item.id === roleId)) return false;
+        window.localStorage.setItem("miraDesktop.activeRoleId", roleId);
+        return true;
       }} onBusyChange={onBusyChange} onReact={onReact} /> : null}
       {scene === "workspace" && role ? (
         <OnboardingWorkspaceStep roles={roles} role={role} entering={controller.entering} onSelect={onSelectRole} onEnter={controller.enterWorkspace} />

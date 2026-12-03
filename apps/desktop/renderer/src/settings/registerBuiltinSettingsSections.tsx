@@ -2,9 +2,9 @@ import { IdentitySettingsSection } from "../identities/IdentitySettingsSection";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { PluginManagementSection } from "../plugins/PluginManagementSection";
 import { AboutSettingsPage } from "./AboutSettingsPage";
-import { AdvancedSettingsSection } from "./AdvancedSettingsSection";
-import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
-import { ModelsSettingsSection } from "./ModelsSettingsSection";
+import { AdvancedSettingsSection } from "../../../../client/src/settings/AdvancedSettingsSection";
+import { AppearanceSettingsSection } from "../../../../client/src/settings/AppearanceSettingsSection";
+import { ModelsSettingsSection } from "../../../../client/src/settings/ModelsSettingsSection";
 import { MobileAccessSettingsSection } from "./MobileAccessSettingsSection";
 
 /** Wraps the standalone About page so it fits the registry's uniform component shape. */

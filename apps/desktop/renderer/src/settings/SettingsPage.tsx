@@ -1,17 +1,19 @@
 import { Suspense, useEffect } from "react";
 import { pluginUiRegistry, type EditorSettingsSectionEntry, type StandaloneSettingsSectionEntry } from "../plugins/pluginUiRegistry";
-import { SettingsSaveFeedback } from "./SettingsSaveFeedback";
-import { SettingsSavedIndicator } from "./SettingsSavedIndicator";
-import { SettingsPageLayout, settingsPageSurfaceClass } from "./SettingsPageLayout";
+import { SettingsSaveFeedback } from "../../../../client/src/settings/SettingsSaveFeedback";
+import { SettingsSavedIndicator } from "../../../../client/src/settings/SettingsSavedIndicator";
+import { SettingsPageLayout, settingsPageSurfaceClass } from "../../../../client/src/settings/SettingsPageLayout";
 import { SettingsSectionContent } from "./SettingsSectionContent";
-import { SettingsStatus } from "./SettingsStatusSlot";
-import { SettingsSubsectionNav } from "./SettingsSubsectionNav";
+import { SettingsStatus } from "../../../../client/src/settings/SettingsStatusSlot";
+import { SettingsSubsectionNav } from "../../../../client/src/settings/SettingsSubsectionNav";
 import type { SettingsSectionId } from "./SettingsSidebar";
 import { resolveSettingsSubsectionId } from "./settingsSectionMetadata";
-import type { SettingsSubsection } from "./settingsPageTypes";
-import type { SettingsPageController } from "./useSettingsPageController";
+import type { SettingsSubsection } from "../../../../client/src/settings/settingsPageTypes";
+import type { SettingsPageController } from "../../../../client/src/settings/useSettingsPageController";
 import { cardClass, cx } from "@yinfengwindy/shiori-sdk";
 import { InlineError } from "../shared/feedback/InlineError";
+import { ClientNotice } from "../../../../client/src/feedback/ClientNotice";
+import { primaryButtonClass } from "../shared/styles";
 
 type SettingsPageProps = {
   controller: SettingsPageController;
@@ -143,10 +145,11 @@ function EditableSettingsPage({
   currentSubsectionId,
   onChangeSubsection,
 }: EditableSettingsPageProps) {
-  if (controller.loadError) {
+  if (controller.loadError && !controller.draft) {
     return (
       <section className={cx(settingsPageSurfaceClass, "grid h-full place-items-center")} data-testid="settings-page">
-        <InlineError layout="card" className="mx-8" persona="settingsLoadFailed" title="设置加载失败" message={controller.loadError} detail={controller.loadDetail} />
+        <InlineError layout="card" className="mx-8" persona="settingsLoadFailed" title="设置加载失败" message={controller.loadError} detail={controller.loadDetail}
+          actions={<button type="button" className={primaryButtonClass} disabled={controller.loading} onClick={() => { void controller.load(); }}>重新加载</button>} />
       </section>
     );
   }
@@ -162,13 +165,14 @@ function EditableSettingsPage({
   return (
     <SettingsPageLayout
       feedback={
-        <SettingsSaveFeedback
+        <><SettingsSaveFeedback
           phase={controller.savePhase}
           message={controller.statusMessage}
           detail={controller.statusDetail}
           onRetry={controller.retrySave}
           onReload={controller.reloadSettings}
-        />
+        />{controller.loadError ? <ClientNotice tone="error" message={controller.loadError}
+          action={{ label: "重新加载", busy: controller.loading, run: async () => { await controller.load(); } }} /> : null}</>
       }
     >
       <SettingsStatus><SettingsSavedIndicator phase={controller.savePhase} /></SettingsStatus>

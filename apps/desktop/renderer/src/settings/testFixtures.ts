@@ -1,9 +1,4 @@
-import type { SettingsFormData } from "../../../src/bridge/shared.js";
-
-/** Builds independent complete settings drafts for transaction tests. */
-export function createSettingsDraft(): SettingsFormData {
-  return {
-    models: { registrations: [] },
-    advanced: { maxTokens: 4000, maxIterations: 10, devMode: false, streamingEnabled: false, memoryWindow: 20, compactionRetainedTurns: 2, summaryTokenLimit: 2000, searchEnabled: true, spawnEnabled: true, contextTriggerRatio: 0.75, contextTargetRatio: 0.4, contextSafetyMarginTokens: 4096 },
-  };
-}
+import { settingsDraft } from "../../../../client/src/settings/settingsDraft";
+import { testSettings } from "../../../../client/src/settings/settingsTestHarness";
+/** Full editable fixture derived from the generated safe snapshot. */
+export function createSettingsDraft() { return settingsDraft(testSettings()); }

@@ -6,7 +6,7 @@ import { act } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { appearancePrefsStorageKey } from "../shared/appearancePrefs";
 import { resetAppearancePrefsCache } from "../shared/useAppearancePrefs";
-import type { SettingsFormData } from "../shared/types";
+import type { SettingsFormData } from "../../../../client/src/settings/settingsPageTypes";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
 import { createSettingsDraft } from "./testFixtures";
 
@@ -63,14 +63,14 @@ describe("AppearanceSettingsSection", () => {
   it("edits streaming_enabled (moved here from 高级) through the shared settings draft", async () => {
     resetAppearancePrefsCache();
     const draft = createSettingsDraft();
-    draft.advanced.streamingEnabled = true;
+    draft.streaming_enabled = true;
     let saved: SettingsFormData | null = null;
     const view = await mountTestComponent(renderSection(draft, (next) => { saved = next; }));
     try {
       const toggle = view.container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="实时显示回复"]');
       assert.equal(toggle?.getAttribute("aria-checked"), "true");
       await act(async () => toggle!.click());
-      assert.equal(saved!.advanced.streamingEnabled, false);
+      assert.equal(saved!.streaming_enabled, false);
     } finally {
       await view.cleanup();
     }

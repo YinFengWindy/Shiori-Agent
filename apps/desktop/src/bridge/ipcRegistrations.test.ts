@@ -116,6 +116,24 @@ function setup(overrides: {
 }
 
 describe("desktop ipc window boundaries", () => {
+  it("renderer configuration access cannot bypass the safe API while plugin-scoped managed status remains available", async () => {
+    const forwarded: string[] = [];
+    const ipc = setup({ invoke: async ({ method }) => {
+      forwarded.push(method);
+      return { id: "reply", type: "response", method, error: null, payload: { installed: true, mode: "managed" } };
+    } });
+    const sender = ipc.windows.main.webContents;
+    assert.equal(ipc.channels.handled.includes("desktop:settings-read"), false);
+    assert.equal(ipc.channels.handled.includes("desktop:settings-save"), false);
+    await assert.rejects(ipc.invokeHandler("desktop:invoke", sender, { method: "runtime.status", payload: {} }), /结构化设置/);
+    await assert.rejects(ipc.invokeHandler("desktop:invoke", sender, { method: "runtime.apply", payload: { config_toml: "private" } }), /结构化设置/);
+    assert.equal(forwarded.length, 0);
+    const response = await ipc.invokeHandler("desktop:invoke", sender, {
+      method: "sensevoice_asr.runtime.status", payload: { __plugin_context: { plugin_id: "sensevoice_asr", generation: "generation", owner: "owner" } },
+    });
+    assert.deepEqual(response, { value: { id: "reply", type: "response", method: "sensevoice_asr.runtime.status", error: null, payload: { installed: true, mode: "managed" } }, assets: [] });
+  });
+
   it("native role preparation stages the selected bytes under the exact draft context and refuses ambiguous targets", async () => {
     const root = await mkdtemp(join(tmpdir(), "shiori-role-preparation-"));
     try {

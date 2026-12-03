@@ -6,14 +6,14 @@ test("a registration completes with only a valid window; the auto compaction thr
   const draft = { ...createModelRegistration(), model: "same-model" };
   assert.equal(hasModelCapacity(draft), false);
   assert.equal(isModelRegistrationComplete(draft), false);
-  assert.equal(isModelRegistrationComplete({ ...draft, modelContextWindow: 128000 }), true);
-  assert.equal(isModelRegistrationComplete({ ...draft, modelContextWindow: 128000, modelAutoCompactTokenLimit: 100000 }), true);
+  assert.equal(isModelRegistrationComplete({ ...draft, model_context_window: 128000 }), true);
+  assert.equal(isModelRegistrationComplete({ ...draft, model_context_window: 128000, model_auto_compact_token_limit: 100000 }), true);
   for (const capacities of [
-    { modelContextWindow: 0 },
-    { modelContextWindow: 1.5 },
-    { modelContextWindow: 128000, modelAutoCompactTokenLimit: 0 },
-    { modelContextWindow: 128000, modelAutoCompactTokenLimit: 128000 },
-    { modelContextWindow: 128000, modelAutoCompactTokenLimit: 1.5 },
+    { model_context_window: 0 },
+    { model_context_window: 1.5 },
+    { model_context_window: 128000, model_auto_compact_token_limit: 0 },
+    { model_context_window: 128000, model_auto_compact_token_limit: 128000 },
+    { model_context_window: 128000, model_auto_compact_token_limit: 1.5 },
   ]) {
     assert.equal(hasModelCapacity({ ...draft, ...capacities }), false);
   }

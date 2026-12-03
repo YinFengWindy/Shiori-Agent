@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, type ComponentProps } from "react";
+import React, { act, useMemo, type ComponentProps } from "react";
 import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { SettingsPage as SettingsView } from "./SettingsPage";
-import { useSettingsPageController } from "./useSettingsPageController";
+import { useSettingsPageController } from "../../../../client/src/settings/useSettingsPageController";
+import { SettingsControllerProvider } from "../../../../client/src/settings/SettingsContext";
+import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
+import { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
+import { createClientResources } from "../../../../client/src/resources/clientResources";
+import { createDesktopClientApi } from "../client/desktopClientApi";
 import { useSettingsSubsectionMemory } from "./useSettingsSubsectionMemory";
 import { mobileAccessTestHost } from "./mobileAccessTestFixtures";
 
@@ -13,8 +18,15 @@ const alwaysVisible = () => true;
 const noopChangeSubsection = () => undefined;
 
 function SettingsPage({ bridgeReady, ...props }: Omit<ComponentProps<typeof SettingsView>, "controller"> & { bridgeReady: boolean }) {
-  const controller = useSettingsPageController({ bridgeReady, activate: pluginUiRegistry.getSettingsSection(props.section)?.kind === "editor" });
-  return <SettingsView {...props} controller={controller} />;
+  const services = useMemo(() => {
+    const request = createDesktopClientApi().request;
+    const sessions = createClientSessionStore({ request, storage: window.localStorage, scope: () => "test:local" });
+    return { request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
+  }, []);
+  const controller = useSettingsPageController({ services, lifetime: "test:local", ready: bridgeReady, activate: pluginUiRegistry.getSettingsSection(props.section)?.kind === "editor" });
+  return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={controller}>
+    <SettingsView {...props} controller={controller} />
+  </SettingsControllerProvider></ClientApplicationProvider>;
 }
 
 test("phone connection settings route uses its own control API without reading the model settings draft", async () => {
@@ -24,7 +36,10 @@ test("phone connection settings route uses its own control API without reading t
     activeSubsections={{}} onChangeSubsection={noopChangeSubsection}
   />, { windowGlobals: { miraDesktop: {
     ...host.miraDesktop,
-    readSettings: async () => { throw new Error("remote controls must not read model configuration"); },
+    invoke: async (request: Parameters<typeof host.miraDesktop.invoke>[0]) => {
+      assert.notEqual(request.method, "settings.read");
+      return host.miraDesktop.invoke(request);
+    },
   } } });
   try {
     assert.ok(view.container.querySelector('[data-testid="settings-page"] [aria-label="允许手机连接"]'));
@@ -60,7 +75,7 @@ test("the about route stays available while the backend is offline", async () =>
         getState: async () => ({ revision: 0, currentVersion: "0.2.0", phase: "unsupported", latestVersion: null, progress: 0, error: null }),
         onState: () => () => undefined,
       },
-      readSettings: async () => { settingsReads += 1; throw new Error("backend offline"); },
+      invoke: async () => { settingsReads += 1; throw new Error("backend offline"); },
     },
   });
   try {
@@ -111,7 +126,6 @@ test("the plugin route places every discovered row inside the settings scroll ar
           },
         };
       },
-      readSettings: async () => { throw new Error("standalone route must not read the shared draft"); },
     },
   });
   try {

@@ -7,7 +7,7 @@ export type PublicEvent = ClientEvent;
 /** Own one authenticated socket. A new connection never replays pending commands. */
 export class WebConnection {
   private socket: WebSocket | null = null;
-  private pending = new Map<string, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private pending = new Map<string, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void; timer?: ReturnType<typeof setTimeout> }>();
   private listeners = new Set<(event: PublicEvent) => void>();
   private generation = 0;
   private ready = false;
@@ -71,7 +71,10 @@ export class WebConnection {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new ClientApiError("连接未就绪", "connection", "rejected"));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new ClientApiError("请求结果尚未确认", "connection")); }, 30000);
+      // Accepted settings work may drain/rebuild a runtime. A transport closure
+      // ends our wait as unknown; elapsed wall time never establishes rejection.
+      const timer = method === "settings.apply" ? undefined
+        : setTimeout(() => { this.pending.delete(id); reject(new ClientApiError("请求结果尚未确认", "connection")); }, 30000);
       this.pending.set(id, { resolve, reject, timer });
       try { this.socket!.send(JSON.stringify({ id, method, payload })); }
       catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }

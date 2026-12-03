@@ -4,6 +4,7 @@ from typing import Any
 from pydantic import Field
 
 from .models import ClientDTO, ClientMessage, ClientSessionSummary
+from .settings import ClientSettingsApplied
 
 
 class ClientRolesUpdated(ClientDTO):
@@ -79,8 +80,7 @@ class ClientToolCompleted(ClientToolStarted):
     result_preview: str
 
 
-EVENT_MODELS = {
-    "roles.updated": ClientRolesUpdated,
+SESSION_EVENT_MODELS = {
     "session.updated": ClientSessionUpdated,
     "chat.message": ClientChatMessage,
     "chat.delta": ClientChatDelta,
@@ -89,4 +89,10 @@ EVENT_MODELS = {
     "chat.cancelled": ClientTurnEvent,
     "chat.tool.started": ClientToolStarted,
     "chat.tool.completed": ClientToolCompleted,
+}
+
+EVENT_MODELS = {
+    "runtime.applied": ClientSettingsApplied,
+    "roles.updated": ClientRolesUpdated,
+    **SESSION_EVENT_MODELS,
 }
