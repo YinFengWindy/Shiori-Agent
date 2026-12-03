@@ -5,6 +5,7 @@ import { desktopClientHost, desktopResources } from "../client/desktopClientHost
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import React, { useLayoutEffect, useState, type ReactNode } from "react";
+import { createChatContextOwner } from "../../../../client/src/chat/chatContextOwner";
 import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
 import { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
 import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
@@ -70,9 +71,10 @@ function ConversationFixture({ role, roleId, session, children }: { role: Client
     const sessions = createClientSessionStore({ request, scope: () => "desktop-test", storage });
     sessions.setRoles(role ? [role] : []);
     sessions.updateSession(roleId, () => session);
-    return { request, sessions, subscribeEvents: sessions.subscribeEvents, resources: desktopResources };
+    return { context: createChatContextOwner({ request, sessions }), request, sessions, subscribeEvents: sessions.subscribeEvents, resources: desktopResources };
   });
   useLayoutEffect(() => {
+    services.context.start();
     let current = true;
     // Real startup establishes identity before publishing its loaded role/session.
     void services.sessions.identify().then(identified => {
@@ -80,7 +82,7 @@ function ConversationFixture({ role, roleId, session, children }: { role: Client
       services.sessions.setRoles(role ? [role] : []);
       services.sessions.updateSession(roleId, () => session);
     });
-    return () => { current = false; };
+    return () => { current = false; services.context.dispose(); };
   }, [services, role, roleId, session]);
   return <ClientApplicationProvider services={services}><ClientHostProvider host={desktopClientHost}>
     <TestClientNavigation>{children}</TestClientNavigation>
@@ -111,6 +113,7 @@ function chatSurfaceElement(
 ) {
   return (
     <ConversationFixture role={activeRole} roleId={activeRoleId} session={options.activeSession === undefined ? createSession() : options.activeSession}><ChatSurface
+      chatImagesLoading={false} onOpenModelSettings={() => undefined}
       activeRoleId={activeRoleId}
       bridgeReady
       chatLatestImagePath=""
@@ -375,7 +378,7 @@ describe("ChatSurface", () => {
     assert.match(markup, /notes\.md/);
   });
 
-  it("keeps the status tab disabled and falls back to images when no status illustration exists", () => {
+  it("keeps the status tab operable when the role has only a mood and no illustration or thought", () => {
     const markup = renderChatSurface(createRole(), "mira", {
       currentMood: "开心",
       moodIllustrationUrl: "",
@@ -384,9 +387,9 @@ describe("ChatSurface", () => {
     });
 
     assert.match(markup, /aria-label="图片"/);
-    // Unavailable but still focusable, so its tooltip can say why.
-    assert.match(markup, /aria-label="状态"[^>]*aria-disabled="true"/);
-    assert.match(markup, /aria-label="图片" aria-pressed="true"/);
+    assert.doesNotMatch(markup, /aria-label="状态"[^>]*aria-disabled="true"/);
+    assert.match(markup, /aria-label="状态" aria-pressed="true"/);
+    assert.match(markup, />开心</);
     // Segments rely on the global focus-visible ring instead of opting out of it.
     assert.doesNotMatch(markup, /<button class="[^"]*focus:ring-0[^"]*"[^>]*aria-label="图片"/);
     assert.doesNotMatch(markup, />使用回退立绘</);

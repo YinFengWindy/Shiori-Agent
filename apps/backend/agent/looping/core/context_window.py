@@ -96,8 +96,18 @@ class _ContextWindowMixin:
                 )
             if runtime is None:
                 return await inspect()
-            with runtime.activate_model("chat"):
-                return await inspect()
+            with runtime.activate_model("chat") as snapshot:
+                state = await inspect()
+                # The public bridge derives a non-secret identity from this actual
+                # immutable selection; provider connection hashes remain internal.
+                state["model_selection"] = {
+                    "registration_id": snapshot.registration_id,
+                    "model": snapshot.model,
+                    "effort": snapshot.effort,
+                    "role_id": snapshot.role_id,
+                    "purpose": snapshot.purpose,
+                }
+                return state
 
         try:
             if compact and runtime and context:

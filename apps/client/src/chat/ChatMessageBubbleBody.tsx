@@ -1,3 +1,4 @@
+import type { ChatMessageReference } from "../shared/types";
 import React from "react";
 import { ChatMarkdownContent } from "./ChatMarkdownContent";
 import { ChatReplyMetrics } from "./ChatReplyMetrics";
@@ -39,7 +40,7 @@ export function hasChatMessageBubbleContent(message: SessionMessage): boolean {
 
 type ChatMessageBubbleBodyProps = {
   message: SessionMessage;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
 };
 
 /** Everything inside one chat bubble: quote, thinking, tool calls, text and the finished-reply footer. */
@@ -63,7 +64,7 @@ export function ChatMessageBubbleBody({ message, onJumpToMessage }: ChatMessageB
             className={cx(replyQuoteButtonClass, focusResetClass, "mb-2 block max-w-[420px]")}
             type="button"
             aria-label="跳转到被引用消息"
-            onClick={() => onJumpToMessage(storedReplyPreview.messageId)}
+            onClick={() => onJumpToMessage({ messageId: storedReplyPreview.messageId })}
           >
             <StoredReplyQuote preview={storedReplyPreview} />
           </button>

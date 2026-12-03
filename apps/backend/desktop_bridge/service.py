@@ -29,6 +29,7 @@ from agent.tools.message_push import MessagePushTool
 from agent.turns.turn_pushes import current_turn_pushes
 from bus.event_bus import EventBus
 from bus.events_context import ContextWindowChanged
+from .context_projection import all_contexts_invalidated
 from bus.events_lifecycle import InitiatedMessageCommitted, ReplyMessageCommitted
 from shiori_sdk.role_events import RoleCreated, RoleDeleted
 from shiori_sdk.memory.committed import TurnCommitted
@@ -284,15 +285,21 @@ class DesktopBridgeService:
             self.register_desktop_push_channel(push_tool)
 
     async def _on_context_window_changed(self, event: ContextWindowChanged) -> None:
+        role_id = self.app_service.role_id_from_desktop_session_key(event.session_key)
+        if not role_id or self.role_store.get_role(role_id) is None:
+            return
+        user_context = event.context_key == "user"
         await self._broadcast_event(
             BridgeEvent(
                 id="",
                 type="event",
                 method="chat.context.updated",
                 payload={
+                    "scope": "user" if user_context else "role",
+                    "role_id": role_id,
                     "session_key": event.session_key,
-                    "context_key": event.context_key,
-                    "busy": event.busy,
+                    "context_key": "user" if user_context else None,
+                    "busy": event.busy if user_context else None,
                 },
             ).to_dict()
         )
@@ -420,6 +427,7 @@ class DesktopBridgeService:
     def _on_identity_change(self) -> None:
         """Pushes ``identities.updated`` after a bind, unbind or newly known chat."""
         self._schedule_change_push("identities.updated", {})
+        self._schedule_change_push("chat.context.updated", all_contexts_invalidated())
 
     def _schedule_change_push(self, method: str, payload: dict[str, Any]) -> None:
         # Account and identity changes arrive synchronously inside plugin

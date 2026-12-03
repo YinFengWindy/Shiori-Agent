@@ -3,6 +3,9 @@ import { mergeSessionMessage, getSessionPaginationState } from "../app/sessionMe
 import type { ChatState, ChatTransport, SessionSnapshot } from "./types";
 import { getChatMessageMatchStrength } from "../chat/chatMessageMatching";
 
+/** A stale revision requires one navigator-owned reconciliation, never an internal retry loop. */
+export type AroundReadResult = "loaded" | "stale" | "unavailable" | "superseded";
+
 /** Owns role generations, authoritative refresh and history-page invalidation. */
 export function createChatSessionReads<S extends ChatSession>(transport: ChatTransport<S>, state: ChatState<S>) {
   const generations = new Map<string, number>();
@@ -100,9 +103,28 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
     } catch (error) { if (life === lifetime && generation === (generations.get(roleId) ?? 0)) recovery.failed(error); return false; }
     finally { if (life === lifetime) loading.delete(roleId); }
   }
+  async function loadAround(roleId: string, messageId: string): Promise<AroundReadResult> {
+    const before = snapshots.get(roleId), session = state.read(roleId);
+    if (!before || !session) return "stale";
+    const life = lifetime, generation = generations.get(roleId) ?? 0, recovery = state.beginRead(roleId);
+    try {
+      const result = await transport.around(roleId, messageId);
+      if (life !== lifetime || generation !== (generations.get(roleId) ?? 0)) return "superseded";
+      const snapshot = snapshots.get(roleId), latest = state.read(roleId);
+      if (!latest || latest.key !== session.key) return "superseded";
+      if (snapshot?.revision !== result.revision || snapshot.epoch !== result.epoch) return "stale";
+      const messages = result.around.messages.reduce((rows, message) => mergeSessionMessage(rows, message), latest.messages);
+      state.write(roleId, { ...latest, messages });
+      recovery.recovered();
+      return "loaded";
+    } catch (failure) {
+      if (life !== lifetime || generation !== (generations.get(roleId) ?? 0)) return "superseded";
+      recovery.failed(failure); return "unavailable";
+    }
+  }
   return {
-    sync, loadOlder, invalidate,
-    snapshot: (roleId: string) => snapshots.get(roleId),
+    sync, loadOlder, loadAround, invalidate,
+    snapshot: (roleId: string): Readonly<SessionSnapshot<S>> | undefined => snapshots.get(roleId),
     syncing: (roleId: string) => refreshes.has(roleId),
     onSync: (callback: (roleId: string) => Promise<void>) => { afterSync = callback; },
     onSnapshot: (callback: (snapshot: SessionSnapshot<S>) => boolean) => { acceptSnapshot = callback; },

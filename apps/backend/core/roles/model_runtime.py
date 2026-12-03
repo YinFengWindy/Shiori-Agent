@@ -59,15 +59,7 @@ class RoleModelRuntime:
 
     def resolve(self, role_id: str, purpose: ModelPurpose) -> RoleModelSnapshot:
         """Captures the role selection once for chat or image-bearing input."""
-        registration = self._selected_registration(role_id, purpose)
-        role = self._roles.get_role(role_id)
-        if role is None:
-            raise RoleNotFoundError(role_id)
-        effort = registration.effort
-        effort_key = f"{'dialogue' if purpose == 'chat' else 'visual'}_model_effort"
-        role_effort = str(role.runtime_config.get(effort_key) or "").strip().lower()
-        if role_effort in _VALID_EFFORTS:
-            effort = role_effort
+        registration, effort = self._selection(role_id, purpose)
         extra_body = {} if effort == "none" else {"reasoning_effort": effort}
         key = (registration.id, effort)
         provider = self._providers.get(key)
@@ -95,6 +87,31 @@ class RoleModelRuntime:
             role_id=role_id,
             purpose=purpose,
         )
+
+    def public_selection(
+        self, role_id: str, purpose: ModelPurpose = "chat"
+    ) -> dict[str, str]:
+        """Read the actual non-secret selection without creating or calling a provider."""
+        registration, effort = self._selection(role_id, purpose)
+        return {
+            "registration_id": registration.id,
+            "model": registration.model,
+            "effort": effort,
+            "role_id": role_id,
+            "purpose": purpose,
+        }
+
+    def _selection(self, role_id: str, purpose: ModelPurpose):
+        registration = self._selected_registration(role_id, purpose)
+        role = self._roles.get_role(role_id)
+        if role is None:
+            raise RoleNotFoundError(role_id)
+        effort = registration.effort
+        effort_key = f"{'dialogue' if purpose == 'chat' else 'visual'}_model_effort"
+        role_effort = str(role.runtime_config.get(effort_key) or "").strip().lower()
+        if role_effort in _VALID_EFFORTS:
+            effort = role_effort
+        return registration, effort
 
     def availability(self, role_id: str, purpose: ModelPurpose = "chat"):
         """Reports configuration availability without instantiating a provider."""

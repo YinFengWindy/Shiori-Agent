@@ -1,52 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
-import { getChatMessageDomKey } from "../chat/chatMessageIdentity";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useLatestRef } from "@yinfengwindy/shiori-sdk";
+import { useClientApplication } from "../application/ClientApplication";
+import { createMessageNavigator } from "../chat/messageNavigator";
 import type { ChatMessageNavigationScroller } from "../chat/useChatScrollController";
-import type { ChatSession } from "../shared/types";
+import type { ChatMessageReference } from "../shared/types";
 
-type NavigationRequest = { scope: string; messageKey: string };
-
-/** Pins a loaded message until the shared list mounts it and finishes scrolling. */
-export function useWebMessageNavigation(
-  draftScope: string,
-  roleId: string,
-  session: ChatSession | null,
-) {
-  const scope = roleId && session?.key === `role:${roleId}`
-    ? JSON.stringify([draftScope, session.key])
-    : "";
-  const [pending, setPending] = useState<NavigationRequest | null>(null);
-  const current = pending?.scope === scope ? pending : null;
-
-  // Leaving a role or authorization scope also discards its unfinished navigation.
-  useEffect(() => {
-    setPending(request => request?.scope === scope ? request : null);
-  }, [scope]);
-
-  const jumpToMessage = useCallback((key: string) => {
-    const messageKey = key.trim();
-    if (!scope || !messageKey || !session?.messages.some((message, index) => (
-      getChatMessageDomKey(message, index) === messageKey
-    ))) return;
-    setPending(request => request?.scope === scope && request.messageKey === messageKey
-      ? request
-      : { scope, messageKey });
-  }, [scope, session]);
-
-  const onMessageNavigationTargetMounted = useCallback((
-    messageKey: string,
-    target: HTMLElement,
-    scrollToMessage: ChatMessageNavigationScroller,
-  ) => {
-    const request = current;
-    if (!request || request.messageKey !== messageKey) return;
-    scrollToMessage(target, () => {
-      setPending(latest => latest === request ? null : latest);
-    });
-  }, [current]);
-
-  return {
-    highlightedMessageKey: current?.messageKey ?? "",
-    jumpToMessage,
-    onMessageNavigationTargetMounted,
-  };
+/** Adapts browser navigation and real list mounts to the shared message intent owner. */
+export function useWebMessageNavigation(roleId: string, active: boolean,
+  navigate: (roleId: string, current: () => boolean) => Promise<boolean>) {
+  const { sessions } = useClientApplication();
+  const latest = useLatestRef(navigate);
+  const navigator = useMemo(() => createMessageNavigator({ sessions, navigate: (id, current) => latest.current(id, current) }), [sessions, latest]);
+  const snapshot = useSyncExternalStore(navigator.subscribe, navigator.getSnapshot, navigator.getSnapshot);
+  useEffect(() => sessions.subscribe(() => navigator.reconcile()), [sessions, navigator]);
+  useEffect(() => () => navigator.cancel(), [navigator]);
+  useEffect(() => { navigator.observeRole(active ? roleId : ""); }, [navigator, roleId, active]);
+  function jumpToMessage(target: ChatMessageReference) { void navigator.locate({ roleId, ...target }); }
+  return { navigator, error: snapshot.error, highlightedMessageKey: snapshot.roleId === roleId ? snapshot.highlightedMessageKey : "", jumpToMessage,
+    onMessageNavigationTargetMounted: (key: string, element: HTMLElement, scroll: ChatMessageNavigationScroller) => navigator.mounted(roleId, key, element, scroll) };
 }

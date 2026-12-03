@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mergeSessionMessagePage, mergeSessionMessagesAround, parseSessionMessagesAround, mergeOpenedSessionSnapshot, mergeSessionMessage, mergeSessionSummaryAndMessage } from "./sessionMessagePagination.js";
+import { mergeSessionMessagePage, mergeOpenedSessionSnapshot, mergeSessionMessage, mergeSessionSummaryAndMessage } from "./sessionMessagePagination.js";
 import type { SessionMessage, SessionPayload, SessionSummary } from "@yinfengwindy/shiori-sdk";
 
 function createSummary(): SessionSummary {
@@ -293,31 +293,6 @@ describe("loaded session pages", () => {
     assert.equal(merged.pagination?.has_more, false);
   });
 
-  it("merges search context by persisted message id without resetting the older-page cursor", () => {
-    const current = createSession([{ id: "role:shiori:9", seq: 9, role: "assistant", content: "最新" }]);
-    current.pagination = {
-      limit: 50,
-      has_more: true,
-      oldest_seq: 9,
-      newest_seq: 9,
-      total_count: 10,
-      before_seq: null,
-      next_before_seq: 9,
-    };
-    const around = parseSessionMessagesAround({
-      session_key: current.key,
-      target_message_id: "role:shiori:2",
-      messages: [
-        { id: "role:shiori:0", seq: 0, role: "user", content: "前文" },
-        { id: "role:shiori:2", seq: 2, role: "assistant", content: "命中", is_target: true },
-      ],
-    });
-
-    assert.ok(around);
-    const merged = mergeSessionMessagesAround(current, around);
-    assert.deepEqual(merged.messages.map((message) => message.id), ["role:shiori:0", "role:shiori:2", "role:shiori:9"]);
-    assert.equal(merged.pagination?.next_before_seq, 9);
-  });
 
   it("keeps loaded historical messages when reopening the active session returns only its newest page", () => {
     const current = createSession([

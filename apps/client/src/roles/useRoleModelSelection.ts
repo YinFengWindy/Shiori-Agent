@@ -106,6 +106,7 @@ export function useRoleModelSelection({ services, roleId, ready }: {
             return false;
         const id = role.id, token = Symbol(), resourceGeneration = services.resources.generation;
         pending.current = { owner, token };
+        const finishContextUpdate = services.context.beginModelUpdate(id);
         const patch: RoleRuntimePatch = {};
         if (kind === "dialogue")
             patch.dialogue_model_registration_id = value;
@@ -131,6 +132,7 @@ export function useRoleModelSelection({ services, roleId, ready }: {
             return false;
         }
         finally {
+            finishContextUpdate();
             if (pending.current?.token === token) {
                 pending.current = null;
                 setOperation(previous => previous.owner === owner ? { ...previous, saving: false } : previous);

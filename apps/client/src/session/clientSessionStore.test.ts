@@ -369,3 +369,51 @@ test("unread counts only new proactive assistant messages and no-op selectors re
     assert.equal(view.store.getSnapshot().unreadCounts.joye, undefined);
   } finally { view.close(); }
 });
+
+
+test("around merges the current live rows, preserves render identity and the older cursor, and rejects obsolete revisions", async () => {
+  const view = harness();
+  try {
+    const base = snapshot();
+    await view.open({ page: { ...base.page, messages: [{id:"recent",seq:20,role:"user",content:"recent"}], has_more:true,next_before_seq:20,oldest_seq:20 }, active_turn:{turn_id:"live",status:"running"} });
+    const around = view.store.loadAround("joye", "old"), response = await view.next("session.messagesAround");
+    view.store.updateSession("joye", current => current ? { ...current, messages: current.messages.map(row=>({...row,render_id:"stable"})) } : current);
+    view.store.receive({method:"chat.delta",connection_id:"connection-1",epoch:"epoch-1",watermark:1,payload:{session_key:"role:joye",turn_id:"live",content_delta:"stream",thinking_delta:""}});
+    response.ok({role_id:"joye",epoch:"epoch-1",revision:1,session:summary(),around:{session_key:"role:joye",target_message_id:"old",messages:[{id:"old",seq:2,role:"assistant",content:"old"},{id:"recent",seq:20,role:"user",content:"recent"}],has_more_before:true,has_more_after:true,oldest_seq:2,newest_seq:20,total_count:20,context:8}});
+    assert.equal(await around,"loaded");
+    assert.equal(view.store.readSession("joye")?.pagination?.next_before_seq,20);
+    assert.equal(view.store.readSession("joye")?.messages.find(row=>row.id==="recent")?.render_id,"stable");
+    assert.equal(view.store.readSession("joye")?.messages.at(-1)?.content,"stream");
+    const stale = view.store.loadAround("joye","removed"), old = await view.next("session.messagesAround");
+    old.ok({role_id:"joye",epoch:"epoch-1",revision:0,session:summary("joye",0),around:{session_key:"role:joye",target_message_id:"removed",messages:[{id:"removed",seq:1,role:"user",content:"undone"}],has_more_before:false,has_more_after:true,oldest_seq:1,newest_seq:1,total_count:20,context:8}});
+    assert.equal(await stale,"stale");
+    assert.equal(view.store.readSession("joye")?.messages.some(row=>row.id==="removed"),false);
+    assert.equal(view.pending.filter(item=>item.method==="session.sync").length,1,"around owner never starts a second retry budget");
+  } finally { view.close(); }
+});
+
+test("context notifications reach domain subscribers without entering the unknown-turn buffer or starting chat sync", async () => {
+  const view = harness();
+  try {
+    await view.open();
+    const notifications: ClientEventNotification[]=[];
+    view.store.subscribeEvents(event=>notifications.push(event));
+    assert.equal(view.store.receive({method:"chat.context.updated",connection_id:"connection-1",epoch:"epoch-1",watermark:1,payload:{scope:"user",role_id:"joye",session_key:"role:joye",context_key:"user",busy:true}}),true);
+    await tick();
+    assert.equal(view.pending.length,1);
+    assert.equal(notifications.at(-1)?.type,"event");
+    assert.deepEqual(view.store.getSnapshot().turns,{});
+  } finally { view.close(); }
+});
+
+
+test("a local quote preserves its visible content without sending a synthetic DOM key as persisted identity",async()=>{
+ const view=harness(); try {
+  await view.open();
+  const work=view.store.send("joye",{content:"quoted",attachments:[],replyTarget:{messageId:"",messageKey:"assistant-0",content:"streaming",sender:"Joye",preview:"streaming"}});
+  const wire=await view.next("chat.send");
+  assert.equal("reply_to_message_id" in wire.payload,false);
+  assert.equal(wire.payload.reply_to_content,"streaming");
+  wire.ok(accepted(wire.payload)); assert.equal(await work,true);
+ } finally {view.close();}
+});

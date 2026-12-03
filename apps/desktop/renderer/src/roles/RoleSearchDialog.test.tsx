@@ -14,19 +14,19 @@ function dialog(query: string, searching = false) {
   );
 }
 
-const emptyOf = (container: HTMLElement) => container.querySelector('[data-testid="role-search-empty"]');
+const emptyOf = () => document.querySelector('[data-testid="role-search-empty"]');
 
 describe("RoleSearchDialog", () => {
   it("has 吟风 say 没找到 for a query without results, but not before one is typed or while searching", async () => {
     resetAppearancePrefsCache();
     const view = await mountTestComponent(dialog(""));
     try {
-      assert.match(emptyOf(view.container)?.textContent ?? "", /搜索角色名或消息内容/);
+      assert.match(emptyOf()?.textContent ?? "", /搜索角色名或消息内容/);
       await view.render(dialog("凛", true));
-      assert.equal(emptyOf(view.container)?.querySelector('[data-testid="mascot-medium"]'), null);
+      assert.equal(emptyOf()?.querySelector('[data-testid="mascot-medium"]') ?? null, null);
       await view.render(dialog("凛"));
-      assert.equal(emptyOf(view.container)?.querySelector('[data-testid="mascot-medium"]')?.getAttribute("data-expression"), "confused");
-      assert.match(emptyOf(view.container)?.textContent ?? "", /没找到耶/);
+      assert.equal(emptyOf()?.querySelector('[data-testid="mascot-medium"]')?.getAttribute("data-expression"), "confused");
+      assert.match(emptyOf()?.textContent ?? "", /没找到耶/);
     } finally {
       await view.cleanup();
     }
@@ -38,7 +38,7 @@ describe("RoleSearchDialog", () => {
     try {
       window.localStorage.setItem(appearancePrefsStorageKey, JSON.stringify({ version: 1, backdropMotion: true, mascot: false }));
       await view.render(dialog("凛"));
-      assert.equal(emptyOf(view.container)?.textContent, "没有找到匹配结果");
+      assert.equal(emptyOf()?.textContent, "没有找到匹配结果");
     } finally {
       await view.cleanup();
       resetAppearancePrefsCache();

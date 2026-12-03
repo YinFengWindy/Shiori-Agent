@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildDesktopViewModel } from "./desktopSelectors";
 import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
-import type { ClientMediaItem } from "../../../../client/src/api/responses.generated";
 import type { RoleFormState } from "../shared/types";
 import { act, createElement, useState } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
@@ -16,11 +15,6 @@ import { useRoleEditor } from "../../../../client/src/roles/useRoleEditor";
 import { useRoleAssets } from "../../../../client/src/roles/useRoleAssets";
 import { useClientSessionSnapshot } from "../../../../client/src/session/useClientSessionSnapshot";
 
-
-function imageResource(id: string): ClientMediaItem {
-  return { id, index: 0, kind: "image", name: "scene.png", mime_type: "image/png", size_bytes: 10,
-    availability: "available", source_id: null, url: "shiori-asset://resource/" + id, version: "1" };
-}
 
 function createRole(overrides: Partial<RoleRecord> = {}): RoleRecord {
   const value = clientRoleFixture({ ...overrides, illustration_resources: overrides.illustrations?.map(asset_key => ({ asset_key, resource: roleImageFixture("asset-" + asset_key) })) ?? [] });
@@ -76,7 +70,7 @@ describe("desktopSelectors", () => {
       const [activeRoleId, setActiveRoleId] = useState("mira");
       select = setActiveRoleId;
       background = buildDesktopViewModel({ roles: snapshot.roles, activeRoleId, mainView: { kind: "chat" }, roleForm: editor.draft,
-        activeSession: session, selectedChatImageKey: "", health: "online", sendingSessions: {}, cancellingSessions: {} }).chatBackgroundUrl;
+        activeSession: session, health: "online", sendingSessions: {}, cancellingSessions: {} }).chatBackgroundUrl;
       return null;
     }
     const view = await mountTestComponent(createElement(Harness));
@@ -116,7 +110,7 @@ describe("desktopSelectors", () => {
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
       activeSession: createSession(),
-      selectedChatImageKey: "",
+
       health: "online",
       sendingSessions: { "role:mira": "mira" },
       cancellingSessions: { "role:mira": "mira" },
@@ -126,112 +120,6 @@ describe("desktopSelectors", () => {
     assert.equal(viewModel.isVisibleChatSending, true);
     assert.equal(viewModel.bridgeReady, true);
     assert.equal(viewModel.isVisibleChatCancelling, true);
-  });
-
-  it("keeps duplicate latest images distinct when selection uses the history entry key", () => {
-    const session = createSession();
-    session.messages = [
-      {
-        id: "message-1",
-        role: "assistant",
-        content: "first",
-        media: [], ...{ media_items: [imageResource("latest")] },
-      },
-      {
-        id: "message-2",
-        role: "assistant",
-        content: "second",
-        media: [], ...{ media_items: [imageResource("latest")] },
-      },
-    ];
-
-    const viewModel = buildDesktopViewModel({
-      roles: [createRole()],
-      activeRoleId: "mira",
-      mainView: { kind: "chat" },
-      roleForm: createRoleForm(),
-      activeSession: session,
-      selectedChatImageKey: "message-2:0",
-      health: "online",
-      sendingSessions: {},
-      cancellingSessions: {},
-    });
-
-    assert.equal(viewModel.selectedChatImageIndex, 1);
-    assert.equal(viewModel.selectedChatImagePosition, 2);
-    assert.equal(viewModel.selectedChatImageEntry?.messageId, "message-2");
-    assert.equal(viewModel.resolvedChatImageRef, "latest");
-  });
-
-  it("keeps indexed images outside the loaded page while adding incremental media", () => {
-    const session = createSession();
-    session.messages = [{
-      id: "role:mira:9",
-      role: "assistant",
-      content: "最新图片",
-      media: [], ...{ media_items: [imageResource("latest")] },
-    }];
-
-    const viewModel = buildDesktopViewModel({
-      roles: [createRole()],
-      activeRoleId: "mira",
-      mainView: { kind: "chat" },
-      roleForm: createRoleForm(),
-      activeSession: session,
-      imageHistoryMessages: [{
-        id: "role:mira:1",
-        seq: 1,
-        timestamp: "2026-07-04T12:00:00+08:00",
-        media: [], ...{ media_items: [imageResource("older")] },
-      }],
-      selectedChatImageKey: "role:mira:1:0",
-      health: "online",
-      sendingSessions: {},
-      cancellingSessions: {},
-    });
-
-    assert.equal(viewModel.chatImageHistory.length, 2);
-    assert.equal(viewModel.selectedChatImageEntry?.messageId, "role:mira:1");
-    assert.equal(viewModel.resolvedChatImageRef, "older");
-  });
-
-  it("uses the complete media projection when the visible chat page is paginated", () => {
-    const session = createSession();
-    session.pagination = {
-      limit: 50,
-      has_more: true,
-      oldest_seq: 50,
-      newest_seq: 99,
-      total_count: 100,
-      before_seq: null,
-      next_before_seq: 50,
-    };
-    session.messages = [{
-      id: "role:mira:99",
-      seq: 99,
-      role: "assistant",
-      content: "当前页消息",
-    }];
-
-    const viewModel = buildDesktopViewModel({
-      roles: [createRole()],
-      activeRoleId: "mira",
-      mainView: { kind: "chat" },
-      roleForm: createRoleForm(),
-      activeSession: session,
-      imageHistoryMessages: [{
-        id: "role:mira:4",
-        timestamp: "2026-07-04T12:00:00+08:00",
-        media: [], ...{ media_items: [imageResource("old")] },
-      }],
-      selectedChatImageKey: "",
-      health: "online",
-      sendingSessions: {},
-      cancellingSessions: {},
-    });
-
-    assert.equal(viewModel.chatImageHistory.length, 1);
-    assert.equal(viewModel.selectedChatImageEntry?.messageId, "role:mira:4");
   });
 
   it("does not turn a legacy path outside the actual role library into a media resource", () => {
@@ -250,7 +138,7 @@ describe("desktopSelectors", () => {
         },
       }),
       activeSession: session,
-      selectedChatImageKey: "",
+
       health: "online",
       sendingSessions: {},
       cancellingSessions: {},
@@ -281,7 +169,7 @@ describe("desktopSelectors", () => {
         },
       }),
       activeSession: session,
-      selectedChatImageKey: "",
+
       health: "online",
       sendingSessions: {},
       cancellingSessions: {},
@@ -300,7 +188,7 @@ describe("desktopSelectors", () => {
       mainView: { kind: "chat" },
       roleForm: createRoleForm(),
       activeSession: session,
-      selectedChatImageKey: "",
+
       health: "online",
       sendingSessions: {},
       cancellingSessions: {},

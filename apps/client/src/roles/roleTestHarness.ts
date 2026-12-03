@@ -1,3 +1,4 @@
+import { createChatContextOwner } from "../chat/chatContextOwner";
 import assert from "node:assert/strict";
 import { createClientApi } from "../api/clientApi";
 import { createClientSessionStore } from "../session/clientSessionStore";
@@ -18,7 +19,7 @@ export function roleHarness() {
     const api = createClientApi((method, payload) => { const reply = deferred<unknown>(); pending.push({ method, payload, reply }); return reply.promise; });
     const storage: Storage = { length: 0, clear() { }, getItem() { return null; }, key() { return null; }, removeItem() { }, setItem() { } };
     const sessions = createClientSessionStore({ request: api.request, storage, scope: () => "instance:owner" });
-    const services = { request: api.request, sessions, resources: createClientResources(), subscribeEvents: sessions.subscribeEvents };
+    const services = { context: createChatContextOwner({request: api.request, sessions}), request: api.request, sessions, resources: createClientResources(), subscribeEvents: sessions.subscribeEvents };
     return { services, async next(method: ClientMethod) { await new Promise<void>(resolve => setImmediate(resolve)); const index = pending.findIndex(item => item.method === method); assert.notEqual(index, -1, `expected ${method}`); const [item] = pending.splice(index, 1); return { payload: item.payload, ok(payload: unknown) { item.reply.resolve({ id: "request", type: "response", method, payload, error: null }); }, reject: item.reply.reject }; }, pending };
 }
 /** Resource descriptor for presentation fixtures; its ID deliberately stays stable. */

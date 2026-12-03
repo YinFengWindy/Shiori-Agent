@@ -1,13 +1,10 @@
 """Translate only named media positions in already typed business DTOs."""
 
-from pathlib import Path
-
 from pydantic import BaseModel
 
 from .contracts.models import (
     ClientMessage,
     ClientRole,
-    ClientSessionMetadata,
 )
 from .media import RemoteMedia
 from .contracts.resources import ClientResource
@@ -79,13 +76,6 @@ class RemoteMediaProjection:
                     "media": [item.url or "" for item in items],
                 }
             )
-        if isinstance(value, ClientSessionMetadata):
-            location = value.active_illustration
-            if location and Path(location).is_absolute():
-                return value.model_copy(
-                    update={"active_illustration": self.media.grant(location)}
-                )
-            return value
         updates = {}
         for field in value.model_fields_set:
             nested = getattr(value, field)

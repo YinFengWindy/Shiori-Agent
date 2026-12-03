@@ -34,20 +34,6 @@ class DesktopAppService:
         self.sync_desktop_session_thread(aggregate.session, role_id=aggregate.role.id)
         return aggregate
 
-    async def update_display_state(
-        self,
-        role_id: str,
-        *,
-        active_illustration: str | None,
-    ) -> Session:
-        aggregate = await self.role_service.open_role_async(role_id)
-        session = self.role_service.sessions.update_display_state(
-            aggregate.role,
-            active_illustration=active_illustration,
-        )
-        self.sync_desktop_session_thread(session, role_id=aggregate.role.id)
-        return session
-
     async def apply_desktop_push(
         self,
         chat_id: str,

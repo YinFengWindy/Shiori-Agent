@@ -1,3 +1,4 @@
+import { createChatContextOwner } from "../../../../../client/src/chat/chatContextOwner";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClientRole } from "../../../../../client/src/api/responses.generated";
@@ -27,7 +28,7 @@ function fixture() {
   const storage: Storage = { get length() { return values.size; }, clear: () => values.clear(), key: index => [...values.keys()][index] ?? null,
     getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }, removeItem: key => { values.delete(key); } };
   const sessions = createClientSessionStore({ request, storage, scope: () => "instance:device" });
-  const services = { request, resources: createClientResources(), sessions, subscribeEvents: sessions.subscribeEvents };
+  const services = { context: createChatContextOwner({ request: request, sessions }), request, resources: createClientResources(), sessions, subscribeEvents: sessions.subscribeEvents };
   services.sessions.setRoles([persisted]);
   const plugins = createDesktopRolePluginAdapter(services, async ({ method, payload }) => {
     assert.equal(method, "roles.updateLocal"); assert.ok(isLocalUpdate(payload)); writes.push(payload);

@@ -31,6 +31,7 @@ from desktop_bridge.runtime.role_tasks import RuntimeRoleTasks
 from desktop_bridge.runtime.settings_form import settings_form_write
 from desktop_bridge.runtime.settings_requests import handle_settings_request
 from desktop_bridge.operation_context import PROCESS_EPOCH
+from desktop_bridge.context_projection import all_contexts_invalidated
 from desktop_bridge.service import DesktopBridgeService
 
 if TYPE_CHECKING:
@@ -226,6 +227,14 @@ class ReloadableDesktopService:
                 if method == "plugins.activation.report":
                     result = await self.plugin_management.report_activation(payload)
                     if result["changed"]:
+                        await self.publish_event(
+                            {
+                                "id": request_id,
+                                "type": "event",
+                                "method": "chat.context.updated",
+                                "payload": all_contexts_invalidated(),
+                            }
+                        )
                         # Renderer readiness changes the roster, not the runtime
                         # generation. Refresh contributions without invalidating
                         # unrelated communication contexts or background scopes.
@@ -450,6 +459,14 @@ class ReloadableDesktopService:
                     "plugin_ids": list(plugin_ids),
                     "disabled_plugin_ids": list(disabled_plugin_ids),
                 },
+            }
+        )
+        await entry.service.publish_event(
+            {
+                "id": operation_id,
+                "type": "event",
+                "method": "chat.context.updated",
+                "payload": all_contexts_invalidated(),
             }
         )
         # Replacement also fires for rollback. Only an established committed

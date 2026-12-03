@@ -5,6 +5,7 @@ from pydantic import Field
 
 from .models import ClientDTO, ClientMessage, ClientSessionSummary
 from .settings import ClientSettingsApplied
+from .chat_tools import ClientContextUpdated
 
 
 class ClientRolesUpdated(ClientDTO):
@@ -92,6 +93,7 @@ SESSION_EVENT_MODELS = {
 }
 
 EVENT_MODELS = {
+    "chat.context.updated": ClientContextUpdated,
     "runtime.applied": ClientSettingsApplied,
     "roles.updated": ClientRolesUpdated,
     **SESSION_EVENT_MODELS,

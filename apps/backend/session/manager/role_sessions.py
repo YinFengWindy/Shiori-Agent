@@ -34,20 +34,6 @@ class _RoleSessionsMixin:
         self.save(session)
         return session
 
-    def update_role_session_display_state(
-        self,
-        role_id: str,
-        *,
-        active_illustration: str | None = None,
-    ) -> Session:
-        session = self.get_or_create(self.role_session_key(role_id))
-        if active_illustration is None:
-            session.metadata.pop("active_illustration", None)
-        else:
-            session.metadata["active_illustration"] = str(active_illustration)
-        self.save(session)
-        return session
-
     def delete_role_session(self, role_id: str) -> bool:
         """删除角色的共享会话，连同该角色各群的旁听记录、开关与整理游标（#541）。
 
@@ -65,7 +51,6 @@ class _RoleSessionsMixin:
         role_name: str,
         role_prompt: str,
         role_runtime_config: dict[str, Any] | None = None,
-        valid_illustrations: list[str] | None = None,
     ) -> Session:
         session = self.get_or_create(self.role_session_key(role_id))
         self._clear_shared_session_transport_metadata(session)
@@ -74,10 +59,6 @@ class _RoleSessionsMixin:
         session.metadata["role_prompt"] = role_prompt
         if role_runtime_config is not None:
             session.metadata["role_runtime_config"] = dict(role_runtime_config)
-        if valid_illustrations is not None:
-            active = str(session.metadata.get("active_illustration") or "").strip()
-            if active and active not in valid_illustrations:
-                session.metadata.pop("active_illustration", None)
         self.save(session)
         return session
 
@@ -94,16 +75,3 @@ class _RoleSessionsMixin:
             "session_key_override",
         ):
             session.metadata.pop(key, None)
-
-    def normalize_role_session_display_state(
-        self,
-        role_id: str,
-        *,
-        valid_illustrations: list[str],
-    ) -> Session:
-        session = self.get_or_create(self.role_session_key(role_id))
-        active = str(session.metadata.get("active_illustration") or "").strip()
-        if active and active not in valid_illustrations:
-            session.metadata.pop("active_illustration", None)
-        self.save(session)
-        return session

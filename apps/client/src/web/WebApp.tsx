@@ -1,10 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Images, ArrowClockwise, Gear } from "@phosphor-icons/react";
+import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass } from "@yinfengwindy/shiori-sdk";
 import { ChatSurface } from "../chat/ChatSurface";
 import { ChatImageLightbox } from "../chat/ChatImageLightbox";
-import { collectChatImageHistoryFromMessages, findChatImageHistoryIndex } from "../chat/chatImageHistory";
-import { ClientHostProvider } from "../platform/ClientHost";
+import { useChatMedia } from "../chat/useChatMedia";
+import { useChatContext } from "../chat/useChatContext";
+import { ChatContextRing } from "../chat/ChatContextRing";
+import { isCompactCommand } from "../chat/chatContextActions";
+import { ChatModelMenu } from "../chat/ChatModelMenu";
+import { ChatStatusCore } from "../chat/ChatStatusCore";
+import { createRoleFormFromRole, createEmptyRoleForm } from "../roles/roleFormState";
+import { resolveCurrentMood, resolveCurrentMoodUpdatedAt, resolveCurrentThought, resolveMoodIllustration } from "../roles/roleMoodSelectors";
+import { WebSearchDialog } from "./WebSearchDialog";
+import { WebStatusDialog } from "./WebStatusDialog";
+import { ClientHostProvider, useClientHost } from "../platform/ClientHost";
 import { RoleList } from "../roles/RoleList";
 import { copyTextToClipboard } from "../shared/clipboard";
 import { primaryButtonClass } from "../shared/styles";
@@ -90,6 +99,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   onboarding: ReturnType<typeof useOnboardingController>;
 }) {
   const [settingsSection, setSettingsSection] = useState<React.ComponentProps<typeof WebSettingsWorkspace>["section"]>("models");
+  const host = useClientHost();
   const activity = useWindowActivity();
   const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible && view.kind === "chat" });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
@@ -99,12 +109,27 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const [name, setName] = useState("我的手机");
   const [pairing, setPairing] = useState(false);
   const role = conversation.role;
-  const images = collectChatImageHistoryFromMessages(conversation.session?.messages ?? []);
-  const imageIndex = view.imageKey ? findChatImageHistoryIndex(images, view.imageKey) : -1;
-  const image = images[imageIndex];
-  const { highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
-    useWebMessageNavigation(snapshot.scope, view.roleId, conversation.session);
+  const media = useChatMedia(view.roleId, client.status === "ready" && view.kind === "chat");
+  const images = media.entries, image = media.selectedEntry;
+  const currentMedia = media.scope === snapshot.scope && media.roleId === view.roleId && client.status === "ready";
+  const mediaError = currentMedia ? media.error : "", mediaNotice = currentMedia ? media.notice : "";
+  const { navigator, error: navigationError, highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
+    useWebMessageNavigation(view.roleId, client.status === "ready" && view.kind === "chat", (roleId, current) => routes.openRole(roleId, current));
+  const context = useChatContext(view.roleId, conversation.session?.key ?? "", client.status === "ready" && view.kind === "chat", chat.sending);
+  const moodSource = { activeSession: conversation.session, detailRole: role,
+    roleForm: role ? createRoleFormFromRole(role) : createEmptyRoleForm(), useRoleForm: false };
+  const currentMood = resolveCurrentMood(moodSource);
+  const selectImage = media.select;
+  const selectedRouteImage = useRef("");
+  useEffect(() => {
+    if (!view.imageKey) { selectedRouteImage.current = ""; return; }
+    if (selectedRouteImage.current !== view.imageKey && images.some(entry => entry.historyKey === view.imageKey)) {
+      selectedRouteImage.current = view.imageKey; selectImage(view.imageKey);
+    }
+  }, [view.imageKey, images, selectImage]);
   const { openRole, backToRoles, openImage, closeImage } = routes;
+  const showImage = (key: string) => { media.select(key); openImage(key); };
+  const stepImage = (offset: number) => { const next = images[media.selectedIndex + offset]; if (next) showImage(next.historyKey); };
   const openSettings = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "" }); };
   async function pair() {
     if (pairing) return;
@@ -118,7 +143,9 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
           <ClientNotice tone="error" message={client.authError || "连接已断开"}
             action={{ label: "重新连接", busy: client.status === "connecting", run: client.connect }} />
         ) : null}
-        <ClientNotice tone="error" message={conversation.error || snapshot.errors[""] || ""} />
+        <ClientNotice tone="error" message={conversation.error || snapshot.errors[""] || navigationError || ""} />
+        <ClientNotice tone="error" message={mediaError} action={mediaError ? { label: "重新读取图片", busy: media.loading, run: media.refresh } : undefined} />
+        <ClientNotice tone="info" message={mediaNotice} />
         {chat.status === "pairing" ? (
           <form className={cx(cardClass, "m-auto grid w-full max-w-sm gap-4 p-6")}
             onSubmit={event => { event.preventDefault(); void pair(); }}>
@@ -143,6 +170,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
             <aside className="client-roles border-line-soft">
               <header className="flex items-center justify-between p-4">
                 <button type="button" className={iconButtonClass} aria-label="角色管理" onClick={backToRoles}>Shiori</button>
+                <button type="button" className={iconButtonClass} aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></button>
                 <button type="button" className={iconButtonClass} aria-label="设置" onClick={openSettings}><Gear /></button>
                 <button className={iconButtonClass} type="button" aria-label="重新连接" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </header>
@@ -159,6 +187,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
             </aside>
             <section className={cx("client-chat min-h-0 min-w-0", view.kind !== "chat" && "client-role-workspace")}>
               {view.kind === "roles-list" ? <nav className="client-toolbar flex items-center justify-end gap-2 border-b border-line-soft px-3 py-2">
+                <button type="button" className={iconButtonClass} aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></button>
                 <button type="button" className={iconButtonClass} aria-label="打开设置" onClick={openSettings}><Gear /></button>
                 <button type="button" className={iconButtonClass} aria-label="重新连接后端" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </nav> : null}
@@ -169,9 +198,11 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                   <nav className="client-toolbar flex items-center gap-2 border-b border-line-soft px-3 py-2">
                     <button type="button" className={iconButtonClass} aria-label="打开设置" onClick={openSettings}><Gear /></button>
                     <button type="button" className={iconButtonClass} aria-label="返回角色列表" onClick={backToRoles}><ArrowLeft /></button>
-                    <span className="flex-1 text-ink-muted" role="status">{chat.status === "offline" ? "连接已断开" : chat.status === "connecting" ? "正在连接…" : ""}</span>
+                    <button type="button" className={iconButtonClass} aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></button>
+                    <button type="button" className={iconButtonClass} aria-label="查看角色状态" onClick={() => routes.openTool("status")}><Smiley /></button>
+                    <span className="flex-1 text-ink-muted" role="status">{chat.status === "offline" ? "连接已断开" : chat.status === "connecting" ? "正在连接…" : media.loading ? "正在读取图片…" : ""}</span>
                     <button type="button" className={iconButtonClass} aria-label="查看聊天图片" disabled={!images.length}
-                      onClick={() => openImage(images.at(-1)!.historyKey)}><Images /></button>
+                      onClick={() => showImage(image?.historyKey ?? images.at(-1)!.historyKey)}><Images /></button>
                   </nav>
                   <ChatSurface
                     onOpenRoleDetail={() => void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "" })}
@@ -180,7 +211,10 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                     highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
                     onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
                     visibleIllustrationUrl={role.chat_background_resource?.url ?? ""} windowVisible
-                    onOpenChatImagePreview={({ historyKey }) => openImage(historyKey)}
+                    onOpenChatImagePreview={({ historyKey }) => showImage(historyKey)}
+                    composerLeading={<ChatModelMenu activeRoleId={view.roleId} bridgeReady={client.status === "ready"} onOpenSettings={openSettings} />}
+                    composerTrailing={<ChatContextRing status={context.status} busy={context.busy} notice={context.notice} unavailable={context.unavailable} onCompact={context.compact} />}
+                    onComposerCommand={async content => { if (!isCompactCommand(content)) return false; await context.compact(); return true; }}
                     onJumpToMessage={jumpToMessage}
                     onCopyMessage={text => void copyTextToClipboard(text).catch(error => setError(String(error)))}
                     onSendMessage={chat.send} onCancelChat={() => void chat.cancel()} onLoadOlderMessages={chat.loadOlder}
@@ -191,13 +225,22 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
             </section>
           </div>
         )}
+        <WebSearchDialog open={view.tool === "search"} onClose={routes.closeTool}
+          onSelect={result => { void navigator.locate({ roleId: result.roleId, ...(result.matchedMessageId ? { messageId: result.matchedMessageId } : {}) }); }} />
+        <WebStatusDialog open={view.tool === "status"} onClose={routes.closeTool}>
+          <ChatStatusCore roleId={view.roleId} currentMood={currentMood} moodScope={view.roleId + "|" + conversation.session?.key}
+            moodUpdatedAt={resolveCurrentMoodUpdatedAt(conversation.session, view.roleId)}
+            moodIllustrationUrl={host.assetUrl(resolveMoodIllustration(moodSource))} roleSelfView={resolveCurrentThought(conversation.session, view.roleId)} />
+        </WebStatusDialog>
         <ChatImageLightbox
-          open={Boolean(image)} imagePath={image?.resourceId ?? ""}
-          canGoToNext={imageIndex >= 0 && imageIndex < images.length - 1} canGoToPrevious={imageIndex > 0}
+          open={Boolean(view.imageKey && image)} imagePath={image?.resourceId ?? ""}
+          canGoToNext={media.canNext} canGoToPrevious={media.canPrevious}
           canLocateMessage={Boolean(image)} onClose={closeImage}
-          onGoToNext={() => openImage(images[imageIndex + 1]!.historyKey)}
-          onGoToPrevious={() => openImage(images[imageIndex - 1]!.historyKey)}
-          onLocateMessage={() => { closeImage(); if (image) jumpToMessage(image.messageId); }}
+          onGoToNext={() => stepImage(1)} onGoToPrevious={() => stepImage(-1)}
+          notice={mediaNotice}
+          save={{ enabled: Boolean(image), busy: media.action === "saving", run: () => void media.save() }}
+          addToLibrary={{ enabled: Boolean(image) && media.action !== "unknown", busy: media.action === "saving", run: () => void media.add() }}
+          onLocateMessage={() => { if (image) void navigator.locate({ roleId: view.roleId, messageId: image.messageId }); }}
         />
       </main>
   );

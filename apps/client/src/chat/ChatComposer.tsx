@@ -1,3 +1,4 @@
+import type { ChatMessageReference } from "../shared/types";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Stop, ArrowClockwise, X } from "@phosphor-icons/react";
 import { ChatComposerAttachments } from "./ChatComposerAttachments";
@@ -33,7 +34,7 @@ type ChatComposerProps = {
   paneHeight?: number;
   onSendMessage: (request: ChatSendRequest) => Promise<boolean>;
   onCancelChat: () => void;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
   /** Reports the composer card's rendered height so the message list can keep clear of it. */
   onHeightChange?: (height: number) => void;
 };

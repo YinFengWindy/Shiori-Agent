@@ -1,3 +1,4 @@
+import type { ChatMessageReference } from "../shared/types";
 import { useClientHost } from "../platform/ClientHost";
 import type { ChatRole, ChatSession } from "../shared/types";
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -66,7 +67,7 @@ export type ChatSurfaceProps = {
   windowVisible: boolean;
   onOpenChatImagePreview: (target: { historyKey: string }) => void;
   onOpenRoleDetail?: () => void;
-  onJumpToMessage: (messageKey: string) => void;
+  onJumpToMessage: (target: ChatMessageReference) => void;
   onBeginAttachmentDrag?: (path: string) => void;
   onCopyMessage: (content: string) => void;
   onSendMessage: (request: ChatSendRequest) => Promise<boolean>;
@@ -267,7 +268,8 @@ export function ChatSurface({
     // Authorization scopes namespace drafts; the session still belongs to its role.
     if (!content || !draftKey || activeSession?.key !== `role:${activeRoleId}`) return;
     updateChatDraft(draftKey, (current) => ({ ...current, replyTarget: {
-      messageId: messageKey,
+      messageId: message.id ?? "",
+      ...(!message.id ? { messageKey } : {}),
       content,
       sender,
       preview: summarizeChatReplyContent(content),

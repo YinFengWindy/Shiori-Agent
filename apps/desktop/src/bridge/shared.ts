@@ -166,7 +166,6 @@ export type DesktopApi = {
     prepare(id: string, context: import("./clientResources.generated.js").ClientFileContext): Promise<import("./clientResources.generated.js").ClientPreparedAttachment>;
     release(id: string): Promise<void>;
     pluginImage(ref: string): Promise<string>;
-    addToRole(ref: string, roleId: string): Promise<BridgeResponse>;
     save(ref: string): Promise<import("./clientResources.generated.js").ClientResourceSaveResult>;
     open(ref: string): Promise<void>;
   };

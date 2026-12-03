@@ -1,3 +1,4 @@
+import { createChatContextOwner } from "../../../../client/src/chat/chatContextOwner";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, useEffect } from "react";
@@ -26,7 +27,7 @@ async function fixture(enabled = true) {
   });
   const view = await mountTestComponent(null);
   const sessions = createClientSessionStore({ request: api.request, storage: window.localStorage, scope: () => "instance:device" });
-  const services = { request: api.request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
+  const services = { context: createChatContextOwner({ request: api.request, sessions }), request: api.request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
   const plugins = createDesktopRolePluginAdapter(services);
   await sessions.refreshRoles();
   let editor!: ReturnType<typeof useRoleEditor>, refresh!: () => Promise<void>;

@@ -1,3 +1,4 @@
+import { createChatContextOwner } from "../../../../client/src/chat/chatContextOwner";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act, useMemo, type ComponentProps } from "react";
@@ -21,7 +22,7 @@ function SettingsPage({ bridgeReady, ...props }: Omit<ComponentProps<typeof Sett
   const services = useMemo(() => {
     const request = createDesktopClientApi().request;
     const sessions = createClientSessionStore({ request, storage: window.localStorage, scope: () => "test:local" });
-    return { request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
+    return { context: createChatContextOwner({ request: request, sessions }), request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
   }, []);
   const controller = useSettingsPageController({ services, lifetime: "test:local", ready: bridgeReady, activate: pluginUiRegistry.getSettingsSection(props.section)?.kind === "editor" });
   return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={controller}>

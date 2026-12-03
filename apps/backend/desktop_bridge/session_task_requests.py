@@ -82,23 +82,13 @@ class DesktopSessionTaskRequestHandler:
             message_id = str(payload.get("message_id") or "").strip()
             if not message_id:
                 raise ValueError("message_id 不能为空")
-            requested_session_key = self._desktop_session_key(payload, required=False)
+            session_key = self._desktop_session_key(payload, required=True)
             raw_context = payload.get("context")
-            around = self._session_presenter.serialize_around(
+            return self._session_presenter.serialize_around(
                 message_id,
+                session_key=session_key,
                 context=5 if raw_context is None else int(raw_context),
             )
-            if not around.get("messages"):
-                raise ValueError(f"消息不存在: {message_id}")
-            session_key = str(around.get("session_key") or "")
-            if requested_session_key and requested_session_key != session_key:
-                raise ValueError("message_id 不属于指定会话")
-            return {
-                "around": around,
-                "role_id": self._app_service.role_id_from_desktop_session_key(
-                    session_key
-                ),
-            }
         if method == "session.search":
             query = str(payload.get("query") or "").strip()
             if not query:
@@ -107,26 +97,15 @@ class DesktopSessionTaskRequestHandler:
             return self._session_presenter.serialize_search(
                 query,
                 session_key=session_key,
-                role=payload.get("role"),
+                current_role_ids=[
+                    r.id for r in self._role_service.repository.list_roles()
+                ],
                 limit=int(payload.get("limit") or 20),
                 offset=int(payload.get("offset") or 0),
             )
         if method == "session.imageHistory":
             session_key = self._desktop_session_key(payload, required=True)
             return self._session_presenter.serialize_image_history(session_key)
-        if method == "session.updateDisplayState":
-            active_illustration = payload.get("active_illustration")
-            session = await self._app_service.update_display_state(
-                str(payload.get("role_id") or "").strip(),
-                active_illustration=(
-                    str(active_illustration) if active_illustration else None
-                ),
-            )
-            return await self._session_payload(
-                request_id=request_id,
-                session=session,
-                emit_event=emit_event,
-            )
         if method == "roles.tasks.list":
             role_id = self._role_id(payload)
             self._role_service.repository.get_required(role_id)

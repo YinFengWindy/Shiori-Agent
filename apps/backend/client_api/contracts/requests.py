@@ -16,7 +16,7 @@ from pydantic.json_schema import SkipJsonSchema
 from .roles import ROLE_REQUEST_MODELS
 from .settings import SETTINGS_REQUEST_MODELS
 
-CLIENT_API_VERSION = 4
+CLIENT_API_VERSION = 5
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
 
 
@@ -37,6 +37,22 @@ class PageRequest(RoleRequest):
 
     before_seq: Annotated[int, Field(ge=1, le=2**63 - 1)] | None = None
     limit: Annotated[int, Field(ge=1, le=100)] = 50
+
+
+class SearchRequest(ClientPayload):
+    """Search current roles' main chats, with visibility before paging."""
+
+    query: Annotated[str, Field(min_length=1, max_length=4096, pattern=r"\S")]
+    role_id: Identifier | None = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 20
+    offset: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0
+
+
+class AroundRequest(RoleRequest):
+    """Locate one persisted message belonging to this role's main chat."""
+
+    message_id: Annotated[str, Field(min_length=1, pattern=r"\S")]
+    context: Annotated[int, Field(ge=0, le=100)] = 5
 
 
 class SendRequest(RoleRequest):
@@ -129,6 +145,11 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "session.openByRole": RoleRequest,
     "session.sync": RoleRequest,
     "session.messagesPage": PageRequest,
+    "session.search": SearchRequest,
+    "session.messagesAround": AroundRequest,
+    "session.imageHistory": RoleRequest,
+    "chat.context.status": RoleRequest,
+    "chat.context.compact": RoleRequest,
     "chat.send": SendRequest,
     "chat.operation": OperationRequest,
     "chat.cancel": CancelRequest,

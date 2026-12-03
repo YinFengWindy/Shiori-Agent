@@ -112,7 +112,6 @@ class RoleSessionService:
             role_name=role.name,
             role_prompt=role.system_prompt,
             role_runtime_config=role.runtime_config,
-            valid_illustrations=list(role.illustrations),
         )
 
     def mark_message_delivery(
@@ -145,22 +144,6 @@ class RoleSessionService:
         session.clear()
         self._session_manager.save(session)
         return session
-
-    def update_display_state(
-        self,
-        role: RoleRecord,
-        *,
-        active_illustration: str | None,
-    ) -> Session:
-        session = self._session_manager.update_role_session_display_state(
-            role.id,
-            active_illustration=active_illustration,
-        )
-        return (
-            self.open_by_role(role)
-            if session.metadata.get("role_name") != role.name
-            else session
-        )
 
     def delete(self, role_id: str) -> bool:
         clean_role_id = _clean_role_id(role_id)

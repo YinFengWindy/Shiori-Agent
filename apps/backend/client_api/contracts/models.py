@@ -157,7 +157,6 @@ class ClientSessionMetadata(ClientDTO):
     current_mood: str = ""
     current_mood_updated_at: str = ""
     current_thought: str = ""
-    active_illustration: str | None = None
 
 
 class ClientSessionSummary(ClientDTO):

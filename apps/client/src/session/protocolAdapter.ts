@@ -26,6 +26,8 @@ export function registerResponseMedia(payload: ClientResponseMap[keyof ClientRes
   if ("export_id" in payload) register(payload.resource);
   if ("resources" in payload) payload.resources.forEach(register);
   if ("attachments" in payload) payload.attachments.forEach(item => register(item.resource));
+  if ("around" in payload) payload.around.messages.forEach(message => registerMessageMedia(message, register));
+  if ("media_items" in payload) payload.media_items.forEach(message => message.media_items.forEach(register));
   if ("page" in payload) payload.page.messages.forEach(message => registerMessageMedia(message, register));
   if ("message" in payload && payload.message && typeof payload.message !== "string") registerMessageMedia(payload.message, register);
   if ("message_payload" in payload && payload.message_payload) registerMessageMedia(payload.message_payload, register);
@@ -56,6 +58,15 @@ export function createChatTransport(options: {
         activeTurn: payload.active_turn ? { turnId: payload.active_turn.turn_id, cancelling: payload.active_turn.status === "cancelling" } : null,
         watermark: payload.watermark, observedWatermark: payload.observed_watermark, connectionId: payload.connection_id };
     },
+    async around(roleId, messageId) {
+      const payload = await options.request("session.messagesAround", { role_id: roleId, message_id: messageId });
+      requireSessionKey(payload.session.key, roleId);
+      requireSessionKey(payload.around.session_key, roleId);
+      if (payload.role_id !== roleId || payload.around.target_message_id !== messageId || !payload.around.messages.some(message => message.id === messageId)) {
+        throw new ClientApiError("定位消息与请求不一致", "invalid_response");
+      }
+      return payload;
+    },
     async page(roleId, before, limit) {
       const payload = await options.request("session.messagesPage", { role_id: roleId, before_seq: before, limit });
       requireSessionKey(payload.session.key, roleId);
@@ -65,7 +76,7 @@ export function createChatTransport(options: {
       const { request, roleId, operationId, turnId, messageId } = operation;
       const result = await options.request("chat.send", { role_id: roleId, content: request.content, media: request.attachments,
         operation_id: operationId, turn_id: turnId, client_message_id: messageId,
-        ...(request.replyTarget ? { reply_to_message_id: request.replyTarget.messageId, reply_to_content: request.replyTarget.content, reply_to_sender: request.replyTarget.sender } : {}) });
+        ...(request.replyTarget ? { ...(request.replyTarget.messageId ? { reply_to_message_id: request.replyTarget.messageId } : {}), reply_to_content: request.replyTarget.content, reply_to_sender: request.replyTarget.sender } : {}) });
       // The durable sender always supplies operation IDs. Legacy /compact and SDK
       // sends remain valid API variants but cannot establish a durable acceptance.
       if (!("found" in result)) throw new ClientApiError("发送响应缺少操作回执", "invalid_response");

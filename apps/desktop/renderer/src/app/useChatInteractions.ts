@@ -1,7 +1,5 @@
 import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import type React from "react";
-import { findChatMessageElement } from "../chat/chatMessageDom";
-import { prefersReducedMotion } from "../shared/reducedMotion";
 import { copyTextToClipboard } from "../shared/clipboard";
 import { type SessionPayload, errorMessage } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView } from "../shared/types";
@@ -19,7 +17,6 @@ type UseChatInteractionsArgs = {
   ) => void;
   openRole: (roleId: string, roleOverride?: RoleRecord | null, options?: { recordHistory?: boolean }) => Promise<boolean>;
   feedback: FeedbackReporter;
-  setHighlightedMessageKey: React.Dispatch<React.SetStateAction<string>>;
 };
 
 /** Owns chat-scoped desktop actions that do not need to live in the root component. */
@@ -32,7 +29,6 @@ export function useChatInteractions({
   openRoleWorkspace,
   openRole,
   feedback,
-  setHighlightedMessageKey,
 }: UseChatInteractionsArgs) {
   async function openRoleDetail(roleId: string): Promise<void> {
     const role = roles.find((item) => item.id === roleId) ?? null;
@@ -82,26 +78,10 @@ export function useChatInteractions({
     }
   }
 
-  function jumpToChatMessage(messageKey: string): void {
-    const normalizedMessageKey = messageKey.trim();
-    if (!normalizedMessageKey) {
-      return;
-    }
-    setHighlightedMessageKey((current) => (
-      current === normalizedMessageKey ? "" : current
-    ));
-    window.requestAnimationFrame(() => {
-      setHighlightedMessageKey(normalizedMessageKey);
-      const target = findChatMessageElement(normalizedMessageKey);
-      target?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
-    });
-  }
-
   return {
     openRoleDetail,
     openRoleAssets,
     beginAttachmentDrag,
     copyChatMessage,
-    jumpToChatMessage,
   };
 }

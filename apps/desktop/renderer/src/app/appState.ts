@@ -22,12 +22,6 @@ export async function waitForMinimumRoleCardBusy(startedAt: number): Promise<voi
   await new Promise((resolve) => window.setTimeout(resolve, minRoleCardBusyMs - elapsed));
 }
 
-export type SearchableSessionRecord = {
-  roleId: string;
-  roleName: string;
-  roleAvatarAbs: string | null;
-  session: SessionPayload;
-};
 
 export type NavigationEntry = {
   view: AppMainView;
@@ -48,10 +42,6 @@ export type WorkspaceFeedback = {
   message: string;
 };
 
-export type PendingMessageNavigation = {
-  roleId: string;
-  messageKey: string;
-};
 
 /** Clones a main-view value so history entries stay immutable. */
 /** Stable string identity of a view (kind plus its role / page target), for change detection. */

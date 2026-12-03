@@ -160,13 +160,17 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   async function retry(roleId: string, errorKey: string) { if (await ensureScope(roleId) === null) return false; report("", roleId); return retryTurn(roleId, errorKey); }
   async function cancel(roleId: string) { if (await ensureScope(roleId) === null) return false; return owner.cancel(roleId); }
   async function loadOlder(roleId: string) { if (await ensureScope(roleId) === null) return false; return owner.loadOlder(roleId); }
+  async function loadAround(roleId: string, messageId: string) {
+    if (await ensureScope(roleId) === null) return "superseded" as const;
+    return owner.loadAround(roleId, messageId);
+  }
   function observeRole(roleId: string, isVisible = true) {
     visibleRole = roleId; visible = isVisible;
     const snapshot = state.getSnapshot();
     if (isVisible && snapshot.unreadCounts[roleId]) state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [roleId]: 0 } });
   }
   function consumeEvent(event: ClientEvent) {
-    owner.receive(event);
+    if (event.method !== "chat.context.updated") owner.receive(event);
     if (event.method === "runtime.applied" || event.method === "roles.updated" || event.method === "session.updated" || event.method === "chat.message") {
       if (refreshTimer === undefined) refreshTimer = setTimeout(() => { refreshTimer = undefined; void refreshRoles().catch(error => report(String(error))); }, 200);
     }
@@ -196,7 +200,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     },
     disconnect,
     revoke() { const scope = state.getSnapshot().scope; disconnect(); owner.revoke(scope); errorOwners.clear(); state.reset(""); events.revoke(); },
-    observeRole, refreshRoles, sync, loadOlder, send, cancel, retry,
+    observeRole, refreshRoles, sync, loadOlder, loadAround, readSnapshot: owner.readSnapshot, send, cancel, retry,
     receive, report, updateSession, setRoles, retainRoles,
     removeRole(roleId: string) { owner.invalidate(roleId); setRoles(roles => roles.filter(role => role.id !== roleId)); },
     readSession: (roleId: string) => state.getSnapshot().sessions[roleId] ?? null,
