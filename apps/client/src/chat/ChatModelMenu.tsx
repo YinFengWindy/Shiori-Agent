@@ -1,5 +1,5 @@
 import { CaretUp } from "@phosphor-icons/react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { modelEffortLabels } from "../shared/modelEffortLabels";
 import { cx } from "@yinfengwindy/shiori-sdk";

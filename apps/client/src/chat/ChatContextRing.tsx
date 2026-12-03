@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { compactPressableClass, cx } from "@yinfengwindy/shiori-sdk";
 import { contextUsageLabel, type ChatContextStatus } from "./chatContextState";
