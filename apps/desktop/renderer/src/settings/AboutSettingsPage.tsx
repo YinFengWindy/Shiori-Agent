@@ -83,7 +83,10 @@ export function AboutSettingsPage() {
             {state?.latestVersion ? <p className="m-0 mt-0.5 break-all text-caption text-ink-muted">新版本 v{state.latestVersion}</p> : null}
           </div>
           <div className="flex flex-wrap gap-2.5">
-            <button type="button" disabled={presentation.busy} onClick={() => void (presentation.install ? install() : check())} className={cx(primaryButtonSurfaceClass, compactButtonSizeClass)}>
+            <button type="button" disabled={presentation.busy || presentation.install && !state?.latestVersion} onClick={() => {
+              if (presentation.install) { if (state?.latestVersion) void install(state.latestVersion); }
+              else void check();
+            }} className={cx(primaryButtonSurfaceClass, compactButtonSizeClass)}>
               <ArrowClockwise size={16} aria-hidden="true" />
               {presentation.actionLabel}
             </button>

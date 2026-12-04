@@ -16,6 +16,7 @@ export type DesktopUpdateState = {
 export type DesktopUpdateApi = {
   getState(): Promise<DesktopUpdateState>;
   check(): Promise<DesktopUpdateState>;
-  install(): Promise<void>;
+  /** Installs exactly the downloaded version the caller confirmed. */
+  install(expectedVersion: string): Promise<void>;
   onState(listener: (state: DesktopUpdateState) => void): () => void;
 };

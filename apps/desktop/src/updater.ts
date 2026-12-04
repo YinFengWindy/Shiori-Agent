@@ -22,7 +22,7 @@ export function registerDesktopUpdates(
   });
   ipcMain.handle("desktop:update-state", () => controller.getState());
   ipcMain.handle("desktop:update-check", () => controller.check());
-  ipcMain.handle("desktop:update-install", () => controller.install());
+  ipcMain.handle("desktop:update-install", (_event, expectedVersion: string) => controller.install(expectedVersion));
   if (packaged) void controller.check().catch(() => { /* The controller publishes and logs startup failures. */ });
   return controller;
 }

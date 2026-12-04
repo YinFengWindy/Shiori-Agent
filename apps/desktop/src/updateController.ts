@@ -74,9 +74,10 @@ export class DesktopUpdateController {
     return this.checking;
   }
 
-  /** Installs only a completely downloaded update and relaunches the application. */
-  install() {
+  /** Installs only the confirmed downloaded version and relaunches the application. */
+  install(expectedVersion: string) {
     if (!this.options.engine || this.state.phase !== "downloaded" && !(this.state.phase === "error" && this.state.errorPhase === "installing")) throw new Error("更新尚未下载完成");
+    if (!expectedVersion || expectedVersion !== this.state.latestVersion) throw new Error("更新版本已改变，请重新确认安装");
     this.update({ phase: "installing", error: null });
     try {
       this.options.engine.quitAndInstall(false, true);

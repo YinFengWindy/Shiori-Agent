@@ -78,7 +78,8 @@ const runtimePaths = resolveDesktopRuntimePaths({
 });
 const bridge = new DesktopBridgeClient(runtimePaths.bridge);
 // Backend reconnects inherit the same app session; new trust waits for a new app launch.
-process.env.SHIORI_DESKTOP_APPLICATION_SESSION_ID = randomUUID();
+const desktopHostEpoch = randomUUID();
+process.env.SHIORI_DESKTOP_APPLICATION_SESSION_ID = desktopHostEpoch;
 const localAssets = new LocalAssetRegistry();
 const trayLifecycleEnabled = process.platform === "win32";
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -196,6 +197,12 @@ function requestAppQuit(): void {
   app.quit();
 }
 
+/** Relaunches through the same graceful quit path used by the tray. */
+function relaunchDesktopApplication(): void {
+  app.relaunch();
+  requestAppQuit();
+}
+
 
 function shouldHideDesktopWindowOnClose(): boolean {
   return shouldHideDesktopWindowOnClosePolicy({
@@ -260,11 +267,12 @@ void app.whenReady().then(async () => {
   registerLocalAssetProtocol(protocol, localAssets, ref => resolveDesktopClientResource(bridge, ref));
   const pluginUiResources = new PluginUiResources(resolve(privateWorkspaceRoot, "plugins"), resolve(dirname(rendererDist), "assets"));
   protocol.handle(pluginUiScheme, (request) => pluginUiResources.load(request.url));
-  void startBridge(bridge);
   const currentVersion = !app.isPackaged && process.env.SHIORI_DEV_VERSION || app.getVersion();
-  registerDesktopUpdates(app.isPackaged, currentVersion, (error) => {
+  const desktopUpdates = registerDesktopUpdates(app.isPackaged, currentVersion, (error) => {
     logDesktopDiagnostic({ scope: "main", event: "updater.check.failed", payload: { error } });
   });
+  app.once("will-quit", () => desktopUpdates.dispose());
+  void startBridge(bridge);
   // DesktopSurface (#181). No pet-specific code remains on this side: since
   // #181-C the pet's controller lives in `plugins/desktop_pet/background/` and
   // reaches these primitives over IPC like any other plugin would.
@@ -367,10 +375,7 @@ void app.whenReady().then(async () => {
     onPluginDeactivated: (pluginId) => { sessions.revoke(pluginId); activeDesktopSurfaces.destroyAllForPlugin(pluginId); },
     // Same quit path as the tray (bridge stopped gracefully in before-quit),
     // with the next launch scheduled first.
-    relaunchApp: () => {
-      app.relaunch();
-      requestAppQuit();
-    },
+    relaunchApp: relaunchDesktopApplication,
   });
   getOrCreateDesktopWindow();
   notificationActivation.markReady();
