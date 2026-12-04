@@ -137,7 +137,8 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
 
   function showListening(result: ClientListeningState | null) {
     const view = state.view;
-    if (result && view.kind === "info" && view.threadId === result.thread_id
+    // The root snapshot survives chat/member navigation within this authorized conversation.
+    if (result && "threadId" in view && view.threadId === result.thread_id
       && state.conversations?.some(item => item.thread_id === result.thread_id && item.account_id === view.accountId && !item.is_user_chat)) {
       publish({ ...state, listening: result });
     }

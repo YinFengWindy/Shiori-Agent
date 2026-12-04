@@ -124,6 +124,42 @@ test("authoritative thread loss retires its draft and prevents a late accepted r
   } finally { owner.dispose(); }
 });
 
+test("same-conversation chat and member pages retain current listening reads for the return to information", async () => {
+  const { owner, services, next, pending } = await setup(), threadId = conversation().thread_id;
+  const listening = { thread_id: threadId, enabled: true, daily_cap: null, default_daily_cap: 10, toggles: [] };
+  const info = { kind: "info" as const, accountId: "account", threadId };
+  try {
+    owner.navigate(info);
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "stored" });
+    (await next("phone.listening.state")).ok(listening);
+    (await next("phone.conversation.activity")).ok({ thread_id: threadId, recent_activity: "activity" });
+    (await next("phone.conversation.members")).ok({ thread_id: threadId, members: [member("A")] }); await settle();
+    const cap = owner.getSnapshot().drafts.find(draft => draft.kind === "cap")!.identity;
+    owner.edit(cap, "cap", "25");
+    owner.navigate({ kind: "chat", accountId: "account", threadId });
+    services.sessions.receive({ method: "accounts.updated", connection_id: "first", epoch: "epoch", watermark: 1, payload: { account_id: "unrelated" } });
+    (await next("accounts.list")).ok({ accounts: [] });
+    (await next("phone.conversations.list")).ok({ conversations: [conversation()] }); await settle();
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "stored" });
+    (await next("phone.listening.state")).ok(listening); await settle();
+    assert.equal(owner.getSnapshot().listening?.enabled, true);
+
+    owner.navigate({ kind: "member", accountId: "account", threadId, senderId: "A", from: "info" });
+    (await next("phone.member.profile")).ok({ member: member("A") }); await settle();
+    const older = owner.readDraft(cap), oldRead = await next("phone.listening.state");
+    const newer = owner.readDraft(cap), newRead = await next("phone.listening.state");
+    const current = { ...listening, default_daily_cap: 42, toggles: [{ enabled: true, operator: "user", at: "2026-12-04T12:00:00Z" }] };
+    newRead.ok(current); await newer;
+    oldRead.ok({ ...listening, enabled: false }); await older;
+    owner.navigate(info);
+    (await next("phone.conversation.activity")).ok({ thread_id: threadId, recent_activity: "activity" });
+    (await next("phone.conversation.members")).ok({ thread_id: threadId, members: [member("A")] }); await settle();
+    assert.deepEqual(owner.getSnapshot().listening, current);
+    assert.equal(owner.getSnapshot().drafts.find(draft => draft.identity === cap)?.fields.cap, "25");
+    assert.equal(pending.some(request => request.method === "phone.listening.state"), false);
+  } finally { owner.dispose(); }
+});
+
 test("member writes patch only edited fields and preserve typing after submission and remote rereads", async () => {
   const { owner, next } = await setup(), threadId = conversation().thread_id;
   const identity = owner.openDraft("member", threadId, "A");
