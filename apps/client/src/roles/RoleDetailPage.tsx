@@ -34,6 +34,8 @@ export type RoleDetailPageProps = {
   onUpdateRoleForm: React.Dispatch<React.SetStateAction<RoleFormState>>;
   onResetRoleForm: () => void;
   onSaveRole: () => void;
+  /** Retain root-owned drafts and apply this entire tab change only after approval. */
+  onRequestTabChange: (next: RoleDetailTabId, commit: () => void) => Promise<boolean>;
 };
 
 /** Renders the focused role archive editor: a character header over a shared draft across task tabs. */
@@ -54,6 +56,7 @@ export function RoleDetailPage({
   onUpdateRoleForm,
   onResetRoleForm,
   onSaveRole,
+  onRequestTabChange,
 }: RoleDetailPageProps) {
   const toFileUrl = useRoleAssetUrl();
   const pageRef = useRef<HTMLElement | null>(null);
@@ -114,7 +117,7 @@ export function RoleDetailPage({
           canGoToChat={bridgeReady && Boolean(activeRole)}
           saveState={saveState}
           onBack={onBackToList}
-          onChangeTab={(tab) => { setTabSwitched(true); setActiveTab(tab); }}
+          onChangeTab={(tab) => { void onRequestTabChange(tab, () => { setTabSwitched(true); setActiveTab(tab); }); }}
           onGoToChat={onGoToChat}
           onReset={onResetRoleForm}
           onSave={onSaveRole}

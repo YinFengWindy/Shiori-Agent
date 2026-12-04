@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -81,6 +81,7 @@ def commit_external_layers(
             group_environment.apply(role_id, update, updated_at=updated_at)
         for update in member_updates:
             members.apply(role_id, update)
+            group_environment.notify_committed(role_id)
     return True
 
 
@@ -93,6 +94,7 @@ def edit_group_environment(
     summary: str | None = None,
     label: str,
     updated_at: datetime,
+    validate: Callable[[], object] | None = None,
 ) -> GroupEnvironmentSnapshot:
     """Edits supplied fields under the consolidation lock; empty text clears a field.
 
@@ -101,6 +103,8 @@ def edit_group_environment(
     failure; a database commit failure restores the old note.
     """
     with EXTERNAL_MEMORY_WRITE_LOCK:
+        if validate is not None:
+            validate()
         previous = environment.read(role_id, thread_id)
         next_note = previous.group_note if group_note is None else group_note.strip()
         next_summary = previous.recent_activity if summary is None else summary.strip()
@@ -139,4 +143,5 @@ def edit_group_environment(
                         [error, restore_error],
                     ) from error
             raise
+        environment.notify_committed(role_id, thread_id)
         return environment.read(role_id, thread_id)

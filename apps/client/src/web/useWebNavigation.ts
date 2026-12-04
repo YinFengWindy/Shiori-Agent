@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import type { ClientNavigation } from "../navigation/ClientNavigation";
+import type { ClientEditorIdentity } from "../navigation/clientLeaveGuard";
 import { createWebHistory, type WebViewState } from "./webHistory";
 
 /** Bind browser events to the shell's history transaction, without owning a second route. */
@@ -8,9 +9,10 @@ export function useWebNavigation(options: {
   lifetime: string;
   view: WebViewState;
   navigation: ClientNavigation;
+  retainedEditors(view: WebViewState): readonly ClientEditorIdentity[];
   commit(view: WebViewState): void;
   report(error: unknown): void;
-  /** Only the currently active editor can declare unload would lose changes. */
+  /** Includes hidden root-owned children and existing settings changes. */
   hasUnsavedChanges?: boolean;
 }) {
   const latest = useLatestRef(options);
@@ -19,6 +21,7 @@ export function useWebNavigation(options: {
     const controller = createWebHistory({
       lifetime: options.lifetime, isCurrent: () => latest.current.lifetime === options.lifetime, history: window.history, url: () => location.href,
       navigation: () => latest.current.navigation, view: () => latest.current.view,
+      retainedEditors: view => latest.current.retainedEditors(view),
       commit: view => latest.current.commit(view), report: error => latest.current.report(error),
     });
     owner.current = controller;
@@ -45,5 +48,6 @@ export function useWebNavigation(options: {
     openImage: (key: string) => owner.current?.openImage(key),
     closeImage: () => owner.current?.closeImage(),
     goBack: () => owner.current?.goBack(),
+    requestRetained: (commit: () => void) => latest.current.navigation.request({ retainedEditors: latest.current.retainedEditors(latest.current.view), commit }),
   };
 }

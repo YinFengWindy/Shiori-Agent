@@ -1,13 +1,9 @@
 import type { ClientNavigation } from "../navigation/ClientNavigation";
+import type { ClientEditorIdentity } from "../navigation/clientLeaveGuard";
 import { isRecord } from "../shared/isRecord";
 
 /** The browser shell's currently implemented destinations. */
-export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" };
-/** Both editor surfaces keep the same owner; creation uses its one durable target. */
-export function webViewDraftKey(view: WebViewState): string | null {
-  return view.kind === "role-detail" || view.kind === "role-assets" ? `role:${view.roleId}:edit`
-    : view.kind === "role-create" ? `role:${view.draftId}:create` : null;
-}
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone" };
 /** The root route carries no hidden role or upload target. */
 export function webRoleListView(): WebViewState { return { kind: "roles-list", roleId: "", imageKey: "", draftId: "" }; }
 type Entry = WebViewState & { owner: "shiori-client"; lifetime: string; index: number; overlayToken: string };
@@ -17,7 +13,7 @@ function entry(value: unknown, lifetime: string): Entry | null {
   if (!isRecord(value) || value.owner !== "shiori-client" || value.lifetime !== lifetime
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
     || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets" && value.kind !== "settings")
-    || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status")
+    || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status" && value.tool !== "tasks" && value.tool !== "phone")
     || typeof value.draftId !== "string" || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
   return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken, ...(value.tool ? { tool: value.tool } : {}) };
 }
@@ -30,6 +26,8 @@ export function createWebHistory(options: {
   url(): string;
   navigation(): Pick<ClientNavigation, "request" | "requestBack" | "overlays">;
   view(): WebViewState;
+  /** Resolve exact retained identities from live root owners, never history data. */
+  retainedEditors(view: WebViewState): readonly ClientEditorIdentity[];
   commit(view: WebViewState): void;
   report(error: unknown): void;
 }) {
@@ -68,7 +66,7 @@ export function createWebHistory(options: {
       await options.navigation().requestBack(null);
       return;
     }
-    const allowed = await options.navigation().request({ nextDraftKey: webViewDraftKey(work.target), commit: () => {
+    const allowed = await options.navigation().request({ retainedEditors: options.retainedEditors(work.target), commit: () => {
       if (!live() || transaction !== work) return;
       work.phase = "replaying";
       history.go(work.target.index - current.index);
@@ -137,7 +135,7 @@ export function createWebHistory(options: {
   async function openView(view: WebViewState, isCurrent: () => boolean = () => true) {
     if (transaction || !live() || !isCurrent()) return false;
     let committed = false;
-    const allowed = await options.navigation().request({ nextDraftKey: webViewDraftKey(view), commit: () => {
+    const allowed = await options.navigation().request({ retainedEditors: options.retainedEditors(view), commit: () => {
       if (!live() || !isCurrent()) return;
       const next = { ...current, ...view, overlayToken: "" };
       if (!view.tool) delete next.tool;
@@ -162,7 +160,10 @@ export function createWebHistory(options: {
     openView,
     openTool(tool: WebViewState["tool"]) {
       if (!live() || transaction) return;
-      options.commit({ ...options.view(), tool });
+      const next = { ...options.view(), tool };
+      void options.navigation().request({ retainedEditors: options.retainedEditors(next), commit: () => {
+        if (live() && !transaction) options.commit(next);
+      } }).catch(fail);
     },
     closeTool() {
       if (!live() || transaction) return;

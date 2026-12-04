@@ -72,7 +72,7 @@ function compaction(patch: Partial<NonNullable<ClientContextState["result"]>>): 
 
 test("unknown compaction shows observed staged failure through the real hook and ring without claiming a receipt or ongoing work",async()=>{
  const h=roleHarness(),owner=h.services.context;owner.start();await h.services.sessions.identify();
- function Harness(){const context=useChatContext("joye","role:joye",true,false);const navigation=useClientNavigation({lifetime:"ui",editor:null});return React.createElement(ClientNavigationProvider,{navigation,children:React.createElement(ChatContextRing,{status:context.status,busy:context.busy,notice:context.notice,unavailable:context.unavailable,onCompact:context.compact})});}
+ function Harness(){const context=useChatContext("joye","role:joye",true,false);const navigation=useClientNavigation({lifetime:"ui",editorSources:[]});return React.createElement(ClientNavigationProvider,{navigation,children:React.createElement(ChatContextRing,{status:context.status,busy:context.busy,notice:context.notice,unavailable:context.unavailable,onCompact:context.compact})});}
  const view=await mountTestComponent(React.createElement(ClientApplicationProvider,{services:h.services,children:React.createElement(Harness)}));
  try{
   const initial=await h.next("chat.context.status");await act(async()=>{initial.ok(status);await new Promise<void>(r=>setImmediate(r));});

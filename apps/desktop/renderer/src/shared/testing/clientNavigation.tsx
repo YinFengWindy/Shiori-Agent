@@ -4,7 +4,7 @@ import { ClientNavigationProvider, useClientNavigation } from "../../../../../cl
 
 /** Real shell interaction owner for isolated desktop component tests. */
 export function TestClientNavigation({ children }: { children: ReactNode }) {
-  const navigation = useClientNavigation({ lifetime: "desktop-test", editor: null });
+  const navigation = useClientNavigation({ lifetime: "desktop-test", editorSources: [] });
   return <ClientNavigationProvider navigation={navigation}>{children}</ClientNavigationProvider>;
 }
 

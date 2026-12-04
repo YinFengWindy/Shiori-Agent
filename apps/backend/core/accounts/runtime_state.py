@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from uuid import uuid4
 
 from shiori_sdk.accounts.models import (
     AccountAccess,
@@ -35,6 +36,7 @@ class _Generation:
 
     # Accounts a live plugin instance of this generation registered.
     records: dict[str, AccountRecord] = field(default_factory=dict)
+    versions: dict[str, str] = field(default_factory=dict)
     live: dict[str, _LiveReport] = field(default_factory=dict)
     # Current and superseded plugin-instance tokens per account.
     last_tokens: dict[str, str] = field(default_factory=dict)
@@ -82,6 +84,7 @@ class AccountRuntimeState:
         """Drops a deleted account from every generation's index."""
         for state in self._generations.values():
             state.records.pop(account_id, None)
+            state.versions.pop(account_id, None)
             state.live.pop(account_id, None)
             state.last_tokens.pop(account_id, None)
             state.retired_tokens.pop(account_id, None)
@@ -111,6 +114,8 @@ class AccountRuntimeState:
     def register(self, row: AccountRecord, token: str, generation: str) -> None:
         """Indexes one account and starts or resumes it within a generation."""
         state = self.generation(generation)
+        if row.id not in state.records or state.last_tokens.get(row.id) != token:
+            state.versions[row.id] = uuid4().hex
         state.records[row.id] = row
         previous_token = state.last_tokens.get(row.id)
         if previous_token != token:
@@ -156,6 +161,7 @@ class AccountRuntimeState:
         if state.last_tokens.get(account_id) == token:
             del state.last_tokens[account_id]
             state.records.pop(account_id, None)
+            state.versions.pop(account_id, None)
         retired = state.retired_tokens.get(account_id)
         if retired is not None:
             retired.discard(token)

@@ -179,7 +179,9 @@ class DesktopPhoneRequestHandler:
         messages: ThreadMessages,
         avatars: ChannelAvatarStore,
         listening: GroupListeningControl,
+        resources=None,
     ) -> None:
+        self._resources = resources
         self._conversations = conversations
         self._accounts = accounts
         self._identities = identities
@@ -193,6 +195,7 @@ class DesktopPhoneRequestHandler:
         """Handles one phone request; None for methods it does not own."""
         if method == "phone.conversations.list":
             role_id = required_text(payload, "role_id")
+            self._require_role(role_id)
             return {
                 "conversations": self._conversation_rows(
                     role_id, self._conversations.list_network_threads(role_id)
@@ -251,7 +254,12 @@ class DesktopPhoneRequestHandler:
         return role_id, thread
 
     def _role_thread(self, role_id: str, thread_id: str) -> ThreadRecord | None:
+        self._require_role(role_id)
         return self._conversations.role_channel_thread(role_id, thread_id)
+
+    def _require_role(self, role_id: str) -> None:
+        if not self._accounts.role_exists(role_id):
+            raise ValueError("角色不存在")
 
     def phone_messages(
         self,
@@ -294,7 +302,7 @@ class DesktopPhoneRequestHandler:
         def is_user(sender_id: str | None) -> bool:
             return sender_id is not None and bound.recognises(thread.channel, sender_id)
 
-        return [
+        rows = [
             phone_message(
                 message,
                 session_key=session_key,
@@ -304,6 +312,15 @@ class DesktopPhoneRequestHandler:
                 listened=listened,
             )
             for message in rows
+        ]
+
+        if self._resources is None:
+            return rows
+        from client_api.phone_resources import project_phone_message
+
+        return [
+            project_phone_message(self._resources, row, role_id, thread.id)
+            for row in rows
         ]
 
     def _member_names(
@@ -401,4 +418,22 @@ class DesktopPhoneRequestHandler:
                 )
             )
         rows.sort(key=lambda row: row[0], reverse=True)
-        return [row for _, row in rows]
+        result = [row for _, row in rows]
+        if self._resources is not None:
+            for row in result:
+                ref = self._resources.sign(
+                    {
+                        "kind": "phone_chat_avatar",
+                        "role_id": role_id,
+                        "thread_id": row["thread_id"],
+                    }
+                )
+                avatar = (
+                    self._resources.describe(ref, "local").model_dump()
+                    if row["avatar_abs"]
+                    else None
+                )
+                row.update(
+                    avatar_resource=avatar, avatar_abs=avatar["url"] if avatar else None
+                )
+        return result

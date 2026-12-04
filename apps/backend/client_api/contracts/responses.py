@@ -1,5 +1,8 @@
 """Typed business results, including honest legacy and recovery variants."""
 
+from .domains import DOMAIN_RESPONSE_MODELS
+from .phone import PHONE_RESPONSE_MODELS
+from .memory import MEMORY_RESPONSE_MODELS
 from typing import Any, Literal
 
 from pydantic import RootModel
@@ -127,6 +130,9 @@ class ClientCancelResult(ClientDTO):
 
 
 RESPONSE_MODELS = {
+    **DOMAIN_RESPONSE_MODELS,
+    **PHONE_RESPONSE_MODELS,
+    **MEMORY_RESPONSE_MODELS,
     **ROLE_RESPONSE_MODELS,
     **SETTINGS_RESPONSE_MODELS,
     "files.policy": ClientFilePolicy,

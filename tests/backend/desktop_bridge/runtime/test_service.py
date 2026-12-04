@@ -532,6 +532,7 @@ async def test_commit_failure_publishes_restored_instances_without_saving(
     assert [event["method"] for event in notifications] == [
         "plugins.reloaded",
         "chat.context.updated",
+        "memory.provider.updated",
     ]
     assert notifications[1]["payload"] == {
         "scope": "all",
@@ -564,6 +565,7 @@ async def test_partial_restore_publishes_current_failed_roster(rollback_runtime)
     assert [event["method"] for event in notifications] == [
         "plugins.reloaded",
         "chat.context.updated",
+        "memory.provider.updated",
     ]
     assert notifications[1]["payload"] == {
         "scope": "all",
@@ -660,10 +662,12 @@ async def test_cancelled_failed_save_still_publishes_restored_closure(rollback_r
     assert [event["id"] for event in notifications] == [
         "cancelled-failure",
         "cancelled-failure",
+        "cancelled-failure",
     ]
     assert [event["method"] for event in notifications] == [
         "plugins.reloaded",
         "chat.context.updated",
+        "memory.provider.updated",
     ]
     assert notifications[1]["payload"] == {
         "scope": "all",
@@ -1230,3 +1234,74 @@ async def test_graph_excluded_plugins_can_be_disabled_to_restore_the_provider(
             "consumer": "ACTIVE",
             "missing": "BLOCKED",
         }
+
+
+async def test_only_published_service_observes_process_account_identity_and_pairing(
+    local_bridge,
+):
+    from tests.backend.client_api.test_gateway import create_role
+
+    await create_role(local_bridge)
+    runtime = local_bridge.service
+    current = runtime._current.service
+    candidate = runtime._prepare(runtime.app.core)
+    events = []
+
+    async def receive(event):
+        events.append(event)
+
+    current.add_event_listener(receive)
+    candidate.add_event_listener(receive)
+    try:
+        record = runtime.roles.accounts.register(
+            plugin_id="qq",
+            platform="qq",
+            platform_account_id="one",
+            config_ref="saved",
+            token="token",
+            role_id="mira",
+            generation=runtime.roles.accounts._runtime.published_generation,
+        )
+        runtime.roles.identities.create_pairing_code()
+        await asyncio.sleep(0)
+        assert (
+            len([item for item in events if item["method"] == "accounts.updated"]) == 1
+        )
+        assert (
+            len(
+                [
+                    item
+                    for item in events
+                    if item["method"] == "identities.pairing.updated"
+                ]
+            )
+            == 1
+        )
+        current.observe_shared_state(False)
+        candidate.observe_shared_state(True)
+        events.clear()
+        runtime.roles.accounts.report(
+            record.record.id,
+            "token",
+            connection="online",
+            generation=runtime.roles.accounts._runtime.published_generation,
+        )
+        runtime.roles.identities.create_pairing_code()
+        await asyncio.sleep(0)
+        assert (
+            len([item for item in events if item["method"] == "accounts.updated"]) == 1
+        )
+        assert (
+            len(
+                [
+                    item
+                    for item in events
+                    if item["method"] == "identities.pairing.updated"
+                ]
+            )
+            == 1
+        )
+    finally:
+        current.remove_event_listener(receive)
+        await candidate.aclose()
+        current.observe_shared_state(True)

@@ -114,6 +114,7 @@ class DesktopPhoneMemoryRequestHandler:
                 group_note=note,
                 label="",
                 updated_at=datetime.now().astimezone(),
+                validate=lambda: self._external_thread(payload),
             )
             return {"thread_id": thread.id, "note": snapshot.group_note}
         if method == "phone.conversation.activity":
@@ -135,19 +136,27 @@ class DesktopPhoneMemoryRequestHandler:
             return {"member": member_row(profile) if profile is not None else None}
         if method == "phone.member.profile.save":
             role_id, thread, key = self._member(payload)
-            brief, text = payload.get("brief"), payload.get("profile")
-            if not isinstance(brief, str) or not isinstance(text, str):
-                raise ValueError("brief 与 profile 必须是文本")
+            patch = {
+                key: payload[key].strip()
+                for key in ("brief", "profile")
+                if key in payload and isinstance(payload[key], str)
+            }
+            if not patch:
+                raise ValueError("成员修改不能为空")
             with EXTERNAL_MEMORY_WRITE_LOCK:
+                role_id, thread, key = self._member(payload)
                 existing = self._existing_profile(role_id, thread, key)
-                saved = replace(existing, brief=brief.strip(), profile=text.strip())
+                saved = replace(existing, **patch)
                 self._members.write(role_id, saved)
+                self._group_environment.notify_committed(role_id)
             return {"member": member_row(saved)}
         if method == "phone.member.profile.delete":
             role_id, thread, key = self._member(payload)
             with EXTERNAL_MEMORY_WRITE_LOCK:
+                role_id, thread, key = self._member(payload)
                 _ = self._existing_profile(role_id, thread, key)
                 self._members.delete(role_id, key)
+                self._group_environment.notify_committed(role_id)
             return {"channel": key.channel, "sender_id": key.sender_id}
         return None
 
@@ -159,6 +168,8 @@ class DesktopPhoneMemoryRequestHandler:
         Fails unless the conversation is one of the role's external ones.
         """
         role_id = required_text(payload, "role_id")
+        if not self._accounts.role_exists(role_id):
+            raise ValueError("角色不存在")
         thread = self._conversations.role_channel_thread(
             role_id, required_text(payload, "thread_id")
         )

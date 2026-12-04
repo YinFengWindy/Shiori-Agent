@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from core.roles.errors import RoleNotFoundError
 from client_api.resources import ClientResources
 from client_api.contracts.protocol import event_payload, response_payload
@@ -125,8 +127,9 @@ class DesktopBridgeService:
         self._account_change_listener = self._on_account_change
         self._identity_change_listener = self._on_identity_change
         self._change_pushes = TaskCollector("Bridge change push")
-        role_store.accounts.add_change_listener(self._account_change_listener)
-        role_store.identities.add_change_listener(self._identity_change_listener)
+        self._shared_observation = False
+        if activate_transport:
+            self.observe_shared_state(True)
         self.config = config
         self.role_runtime_registry = role_runtime_registry
         registrations = getattr(config, "model_registrations", None)
@@ -165,7 +168,13 @@ class DesktopBridgeService:
         )
         self.role_service.add_role_deleted_listener(self._role_deleted_listener)
         self.role_service.add_role_created_listener(self._role_created_listener)
-        self.conversation_service = ConversationService(session_manager)
+        self.conversation_service = ConversationService(
+            session_manager,
+            role_exists=lambda role_id: role_store.get_role(role_id) is not None,
+        )
+        self._subagent_manager = subagent_manager
+        if subagent_manager is not None:
+            subagent_manager.add_change_listener(self._on_task_change)
         self.role_tasks = RoleTaskService(
             subagent_manager=subagent_manager,
             memory_optimizer=memory_optimizer,
@@ -182,6 +191,7 @@ class DesktopBridgeService:
             role_store,
             session_manager._store,
             card_resource=self.resolve_client_card_resource,
+            conversations=self.conversation_service,
         )
         self.session_presenter = DesktopSessionPresenter(
             self.conversation_service,
@@ -227,9 +237,13 @@ class DesktopBridgeService:
             messages=self.session_presenter,
             avatars=role_store.avatars,
             listening=group_listening,
+            resources=self.client_resources,
         )
         self.phone_listening = DesktopPhoneListeningRequestHandler(
             group_listening, self.phone
+        )
+        self.conversation_service.listening.switches.add_change_listener(
+            self._on_listening_change
         )
         self._listening_heard_listener = self._on_listening_heard
         self.conversation_service.listening.add_heard_listener(
@@ -238,7 +252,10 @@ class DesktopBridgeService:
         self.request_router = DesktopBridgeRequestRouter(
             accounts=DesktopAccountRequestHandler(role_store.accounts),
             identities=DesktopIdentityRequestHandler(
-                role_store.identities, role_store.avatars, role_store.accounts
+                role_store.identities,
+                role_store.avatars,
+                role_store.accounts,
+                resources=self.client_resources,
             ),
             phone=self.phone,
             phone_memory=DesktopPhoneMemoryRequestHandler(
@@ -414,11 +431,48 @@ class DesktopBridgeService:
 
     def _on_listening_heard(self, message: ListeningMessage) -> None:
         """Pushes ``phone.listening.heard`` so an open group chat shows the record."""
-        if not self._event_listeners:
+        if not self._event_listeners or not self._shared_observation:
             return
         update = self.phone_listening.heard_update(message)
         if update is not None:
             self._schedule_change_push(PHONE_LISTENING_HEARD, update)
+
+    def observe_shared_state(self, enabled: bool) -> None:
+        """Exactly the published service observes process-owned registry lifecycles."""
+        if self._shared_observation == enabled:
+            return
+        self._shared_observation = enabled
+        accounts, identities = self.role_store.accounts, self.role_store.identities
+        if enabled:
+            self.role_store.add_external_listener(self._on_external_memory_change)
+            accounts.add_change_listener(self._account_change_listener)
+            identities.add_change_listener(self._identity_change_listener)
+            identities.add_pairing_listener(self._on_pairing_change)
+        else:
+            self.role_store.remove_external_listener(self._on_external_memory_change)
+            accounts.remove_change_listener(self._account_change_listener)
+            identities.remove_change_listener(self._identity_change_listener)
+            identities.remove_pairing_listener(self._on_pairing_change)
+
+    def _on_listening_change(self, thread_id: str) -> None:
+        if not self._shared_observation:
+            return
+        thread = self.conversation_service.get_thread(thread_id) if thread_id else None
+        self._schedule_change_push(
+            "phone.listening.updated",
+            {"role_id": thread.role_id if thread else "", "thread_id": thread_id},
+        )
+
+    def _on_external_memory_change(self, role_id: str, thread_id: str) -> None:
+        self._schedule_change_push(
+            "phone.memory.updated", {"role_id": role_id, "thread_id": thread_id}
+        )
+
+    def _on_pairing_change(self, payload: dict) -> None:
+        self._schedule_change_push("identities.pairing.updated", payload)
+
+    def _on_task_change(self, role_id: str) -> None:
+        self._schedule_change_push("roles.tasks.updated", {"role_id": role_id})
 
     def _on_account_change(self, account_id: str) -> None:
         """Pushes ``accounts.updated`` so account views refresh without polling."""
@@ -438,6 +492,15 @@ class DesktopBridgeService:
         # Unwatched changes are dropped.
         if not self._event_listeners:
             return
+        loop = getattr(self, "_push_loop", None)
+        if loop is not None:
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is not loop:
+                loop.call_soon_threadsafe(self._schedule_change_push, method, payload)
+                return
         push = self._broadcast_event(
             BridgeEvent(
                 id=method, type="event", method=method, payload=payload
@@ -458,6 +521,7 @@ class DesktopBridgeService:
         plugin_events: bool = True,
     ) -> None:
         """Subscribe business events; only trusted transports receive plugin IPC."""
+        self._push_loop = asyncio.get_running_loop()
         self._event_listeners.add(listener)
         if plugin_events:
             self._plugin_event_listeners.add(listener)
@@ -506,6 +570,14 @@ class DesktopBridgeService:
 
         await self._broadcast_event(payload)
 
+    async def execute_memory_read(self, prepared):
+        """Single-generation invocation keeps the existing direct execution context."""
+        return await prepared.execute()
+
+    def client_conversations(self):
+        """Live external-thread owner for signed resource resolution."""
+        return self.conversation_service
+
     def client_session_store(self):
         """Current session persistence for process-owned resource resolution."""
         return self.session_manager._store
@@ -540,9 +612,11 @@ class DesktopBridgeService:
         )
         self.role_service.remove_role_deleted_listener(self._role_deleted_listener)
         self.role_service.remove_role_created_listener(self._role_created_listener)
-        self.role_store.accounts.remove_change_listener(self._account_change_listener)
-        self.role_store.identities.remove_change_listener(
-            self._identity_change_listener
+        self.observe_shared_state(False)
+        if self._subagent_manager is not None:
+            self._subagent_manager.remove_change_listener(self._on_task_change)
+        self.conversation_service.listening.switches.remove_change_listener(
+            self._on_listening_change
         )
         self.conversation_service.listening.remove_heard_listener(
             self._listening_heard_listener

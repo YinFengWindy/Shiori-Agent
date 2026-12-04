@@ -1,6 +1,6 @@
 import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { ClientApiError, isUncertainClientError, type ClientRequest } from "../api/clientApi";
-import type { ClientResource, ClientMessage, ClientOperationResult, ClientResponseMap } from "../api/responses.generated";
+import type { ClientResource, ClientMessage, ClientPhoneMessage, ClientOperationResult, ClientResponseMap } from "../api/responses.generated";
 import { getSessionPaginationState } from "../app/sessionMessagePagination";
 import type { ChatTransport, OperationReceipt, PendingOperation } from "./types";
 
@@ -9,8 +9,18 @@ export function registerMessageMedia(message: ClientMessage, register?: (item: C
   for (const item of message.media_items ?? []) register?.(item);
 }
 
+/** External messages expose their own named media, quote and sender slots. */
+export function registerPhoneMessageMedia(message: ClientPhoneMessage, register: (item: ClientResource) => void): void {
+  message.media_items.forEach(register);
+  message.quote?.media_items.forEach(register);
+  if (message.sender_avatar_resource) register(message.sender_avatar_resource);
+}
+
 /** Register only descriptors in a successfully decoded response. */
 export function registerResponseMedia(payload: ClientResponseMap[keyof ClientResponseMap], register: (item: ClientResource) => void): void {
+  if ("identities" in payload) for (const identity of payload.identities) if (identity.avatar_resource) register(identity.avatar_resource);
+  if ("conversations" in payload) for (const conversation of payload.conversations) if (conversation.avatar_resource) register(conversation.avatar_resource);
+  if ("thread_id" in payload && "messages" in payload) payload.messages.forEach(message => registerPhoneMessageMedia(message, register));
   if ("roles" in payload) for (const role of payload.roles) {
     if (role.avatar_resource) register(role.avatar_resource);
     if (role.chat_background_resource) register(role.chat_background_resource);
@@ -28,7 +38,7 @@ export function registerResponseMedia(payload: ClientResponseMap[keyof ClientRes
   if ("attachments" in payload) payload.attachments.forEach(item => register(item.resource));
   if ("around" in payload) payload.around.messages.forEach(message => registerMessageMedia(message, register));
   if ("media_items" in payload) payload.media_items.forEach(message => message.media_items.forEach(register));
-  if ("page" in payload) payload.page.messages.forEach(message => registerMessageMedia(message, register));
+  if ("page" in payload && payload.page && typeof payload.page === "object") payload.page.messages.forEach(message => registerMessageMedia(message, register));
   if ("message" in payload && payload.message && typeof payload.message !== "string") registerMessageMedia(payload.message, register);
   if ("message_payload" in payload && payload.message_payload) registerMessageMedia(payload.message_payload, register);
 }

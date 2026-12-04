@@ -36,14 +36,20 @@ class BridgeRequestDispatcher:
         # 注入而非进程级全局字典：generation 相关的 plugin.* 方法策略随服务实例变化
         self._policy_resolver = policy_resolver
 
-    def submit(self, request: dict[str, Any], operation: RequestOperation) -> None:
+    def submit(
+        self,
+        request: dict[str, Any],
+        operation: RequestOperation,
+        *,
+        policy: MethodPolicy | None = None,
+    ) -> None:
         """Schedules one request without blocking the stream reader."""
 
         if self._closed:
             raise RuntimeError("bridge request dispatcher 已关闭")
         method = str(request.get("method") or "").strip()
         task = asyncio.create_task(
-            self._run(method, operation),
+            self._run(method, operation, policy),
             name=f"desktop-bridge:{method or 'invalid'}",
         )
         self._tasks.add(task)
@@ -64,8 +70,13 @@ class BridgeRequestDispatcher:
             _ = await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
 
-    async def _run(self, method: str, operation: RequestOperation) -> None:
-        lane = self._policy_resolver(method).concurrency
+    async def _run(
+        self,
+        method: str,
+        operation: RequestOperation,
+        policy: MethodPolicy | None = None,
+    ) -> None:
+        lane = (policy or self._policy_resolver(method)).concurrency
         if lane in (Concurrency.SETTINGS_APPLY, Concurrency.PLUGIN_TRANSPORT):
             # The runtime transaction owns its serial lock. Waiting for old work
             # must leave transport capacity for health, cancellation and rejection.

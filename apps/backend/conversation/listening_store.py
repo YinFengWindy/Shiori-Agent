@@ -272,6 +272,15 @@ class GroupListeningStore:
         found.sort(key=lambda message: parse_local_iso(message.timestamp))
         return found
 
+    def get_message(self, thread_id: str, message_id: str) -> ListeningMessage | None:
+        """Resolve one persisted listening sender slot under its exact thread."""
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_COLUMNS} FROM listening_messages WHERE thread_id = ? AND id = ?",
+                (thread_id, message_id),
+            ).fetchone()
+        return _row_to_message(row) if row is not None else None
+
     def sender_names(
         self, thread_id: str, sender_ids: Collection[str]
     ) -> dict[str, str]:

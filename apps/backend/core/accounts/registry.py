@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import re
+import logging
 from dataclasses import replace
 from threading import RLock
 from typing import Callable
@@ -69,6 +70,8 @@ def _check_avatar(avatar: str) -> None:
 
 # Called with an account ID after its published snapshot changed or it was
 # added or removed; must not block, since it runs on the reporting call.
+logger = logging.getLogger(__name__)
+
 AccountChangeListener = Callable[[str], None]
 
 # Called with an account ID once ``AccountRegistry.delete`` removed the account,
@@ -115,20 +118,25 @@ class AccountRegistry:
             known for known in self._change_listeners if known != listener
         ]
 
-    def _published_view(self, account_id: str) -> AccountSnapshot | None:
+    def _published_view(self, account_id: str):
         """The published snapshot of an account, or None when it is not listed."""
         row = self._runtime.published.records.get(account_id)
-        return None if row is None else self._runtime.snapshot(row)
+        return (
+            None
+            if row is None
+            else (self._runtime.snapshot(row), self._runtime.published.versions[row.id])
+        )
 
-    def _notify_if_changed(
-        self, account_id: str, before: AccountSnapshot | None
-    ) -> None:
+    def _notify_if_changed(self, account_id: str, before) -> None:
         """Tells listeners when the published view of ``account_id`` changed."""
         with self._lock:
             after = self._published_view(account_id)
         if after != before:
             for listener in list(self._change_listeners):
-                listener(account_id)
+                try:
+                    listener(account_id)
+                except Exception:
+                    logger.exception("Account observer failed after persisted change")
 
     def role_exists(self, role_id: str) -> bool:
         """Whether an owner role still exists, for plugins pruning orphaned accounts."""
@@ -137,7 +145,14 @@ class AccountRegistry:
     def publish_generation(self, generation: str) -> None:
         """Makes one prepared plugin generation's index authoritative."""
         with self._lock:
+            ids = (
+                self._runtime.published.records.keys()
+                | self._runtime.generation(generation).records.keys()
+            )
+            before = {key: self._published_view(key) for key in ids}
             self._runtime.publish(generation)
+        for key in ids:
+            self._notify_if_changed(key, before[key])
 
     def drop_generation(self, generation: str) -> None:
         """Discards a candidate or retired generation's index."""
@@ -157,6 +172,64 @@ class AccountRegistry:
         """Returns one loaded account and its current plugin report."""
         with self._lock:
             return self._runtime.snapshot(self._published_record(account_id))
+
+    def list_versioned(self, role_id: str) -> list[tuple[AccountSnapshot, str]]:
+        """Read published snapshots and incarnation guards in one locked snapshot."""
+        with self._lock:
+            if not self._role_exists(role_id):
+                raise ValueError("角色不存在")
+            return [
+                (item, self._runtime.published.versions[item.record.id])
+                for item in self.list(role_id=role_id)
+            ]
+
+    def get_versioned(
+        self, account_id: str, role_id: str
+    ) -> tuple[AccountSnapshot, str]:
+        """Read and authorize the same published incarnation returned to a client."""
+        with self._lock:
+            row = self._published_record(account_id)
+            version = self._runtime.published.versions[account_id]
+            self._require_version(account_id, role_id, version)
+            return self._runtime.snapshot(row), version
+
+    def version(self, account_id: str) -> str:
+        """Opaque identity minted by actual registration, independent of reports."""
+        with self._lock:
+            self._published_record(account_id)
+            return self._runtime.published.versions[account_id]
+
+    def _require_version(self, account_id: str, role_id: str, version: str) -> None:
+        row = self._published_record(account_id)
+        if row.role_id != role_id or not self._role_exists(role_id):
+            raise PermissionError("账号不属于当前角色")
+        if self._runtime.published.versions[account_id] != version:
+            raise ValueError("账号已重新注册，请刷新后重试")
+
+    def patch_response_rules(
+        self, account_id: str, *, role_id: str, account_version: str, patch: dict
+    ) -> AccountSnapshot:
+        """Merge only edited permissions under the same lock as plugin persistence."""
+        from shiori_sdk.accounts.rules import (
+            response_rules_from_dict,
+            response_rules_to_dict,
+        )
+
+        with self._lock:
+            self._require_version(account_id, role_id, account_version)
+            row = self._published_record(account_id)
+            fields = {
+                "private_enabled",
+                "group_enabled",
+                "blocked_sender_ids",
+                "allow_full_tools",
+            }
+            if not patch or patch.keys() - fields:
+                raise ValueError("账号规则补丁无效")
+            rules = response_rules_from_dict(
+                {**response_rules_to_dict(row.response_rules), **patch}
+            )
+            return self.set_response_rules(account_id, rules)
 
     def _published_record(self, account_id: str) -> AccountRecord:
         row = self._runtime.published.records.get(account_id)
@@ -450,7 +523,9 @@ class AccountRegistry:
             if handlers.get(plugin_id) is handler:
                 del handlers[plugin_id]
 
-    async def delete(self, account_id: str, *, role_id: str) -> None:
+    async def delete(
+        self, account_id: str, *, role_id: str, account_version: str | None = None
+    ) -> None:
         """Deletes an owned account through its plugin, then drops it from the index.
 
         The plugin's plan is pure and fails before anything changes;
@@ -464,6 +539,8 @@ class AccountRegistry:
         async with self._delete_lock:
             with self._lock:
                 row = self._published_record(account_id)
+                if account_version is not None:
+                    self._require_version(account_id, role_id, account_version)
                 if row.role_id != role_id:
                     raise PermissionError("账号不属于该角色")
                 handler = self._runtime.published.delete_handlers.get(row.plugin_id)
@@ -502,6 +579,7 @@ class AccountRegistry:
     ) -> AccountSnapshot:
         """Has the owning plugin save new rules, then applies them to the index."""
         with self._lock:
+            before = self._published_view(account_id)
             self._ensure_not_deleting(account_id)
             row = self._published_record(account_id)
             handler = self._runtime.published.rules_handlers.get(row.plugin_id)
@@ -516,7 +594,9 @@ class AccountRegistry:
                         state.records[account_id] = replace(
                             current, response_rules=rules
                         )
-            return self._runtime.snapshot(self._published_record(account_id))
+            snapshot = self._runtime.snapshot(self._published_record(account_id))
+        self._notify_if_changed(account_id, before)
+        return snapshot
 
     def authorize(self, account_id: str, role_id: str) -> AccountAccess:
         """Captures an online, owned account for a later operation."""

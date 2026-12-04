@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { roleHarness } from "../roles/roleTestHarness";
+import { createMemoryProviderController } from "./memoryProviderController";
+test("same-generation provider event revokes old reads and disconnect clears private provider state", async () => {
+ const { services, next } = roleHarness();
+ services.sessions.resetConnection({ connectionId: "c", epoch: "e" });
+ const owner = createMemoryProviderController(services);
+ const initial = owner.refresh(), old = await next("memory.provider");
+ assert.equal(services.sessions.receive({ type: "event", method: "memory.provider.updated", payload: {}, connection_id: "c", epoch: "e", watermark: 1 }), true);
+ const fresh = await next("memory.provider");
+ fresh.ok({ plugin_id: "engine", provider_revision: "new-activation", status: "ready", error: "" });
+ await new Promise<void>(resolve => setImmediate(resolve));
+ const lifetime = owner.getSnapshot().lifetime;
+ old.ok({ plugin_id: "engine", provider_revision: "old-activation", status: "ready", error: "" });
+ await initial;
+ assert.equal(owner.getSnapshot().provider?.provider_revision, "new-activation");
+ services.sessions.disconnect();
+ assert.equal(owner.getSnapshot().provider, null);
+ assert.ok(owner.getSnapshot().lifetime > lifetime);
+ owner.dispose();
+});

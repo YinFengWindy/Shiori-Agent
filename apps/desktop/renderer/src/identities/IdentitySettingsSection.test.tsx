@@ -1,127 +1,84 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { act } from "react";
-import type { BridgeEvent } from "@yinfengwindy/shiori-sdk";
+import { before, test } from "node:test";
+import React, { act } from "react";
+import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import type { ClientIdentity } from "../../../../client/src/api/responses.generated";
+import { roleHarness, testHost, testResource } from "../../../../client/src/roles/roleTestHarness";
+import { TestClientNavigation } from "../shared/testing/clientNavigation";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
-import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 
-type Request = { method: string; payload: Record<string, unknown> };
-
-const identity = (id: string, scope: string, accountId = "", avatarPath: string | null = null) => ({
-  id, plugin_id: "qq", user_id: `10${id}`, scope, account_id: accountId, bound_at: "2026-09-29T08:00:00+00:00",
-  avatar_abs: avatarPath,
-});
-const account = {
-  id: "acc-1", plugin_id: "qq", platform: "qq", platform_account_id: "900", config_ref: "", display_name: "小栞",
-  avatar_url: "", role_id: "role-1", runtime_active: true, connection: "online", capabilities: [], error: "",
-  response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [] },
-};
-
-/** A fake host: `identities` is what `identities.list` returns now; every call is recorded. */
-function host(identities: Array<ReturnType<typeof identity>>) {
-  const state = { identities, calls: [] as Request[], listeners: [] as Array<(event: BridgeEvent) => void> };
-  const payloads: Record<string, () => unknown> = {
-    "identities.list": () => ({ identities: state.identities }),
-    "identities.pairing.create": () => ({ code: "ABCD2345", expires_at: new Date(Date.now() + 600_500).toISOString() }),
-    "identities.unbind": () => ({}),
-    "accounts.list": () => ({ accounts: [account] }),
-  };
-  const miraDesktop = {
-    localAssetUrl: (path: string) => `asset:${path}`,
-    onEvent: (listener: (event: BridgeEvent) => void) => {
-      state.listeners.push(listener);
-      return () => { state.listeners = state.listeners.filter((item) => item !== listener); };
-    },
-    invoke: async (request: Request) => {
-      state.calls.push(request);
-      return { id: "r", type: "response", method: request.method, error: null, payload: payloads[request.method]() };
-    },
-  };
-  const updated = () => act(async () => {
-    for (const listener of state.listeners) listener({ id: "e", type: "event", method: "identities.updated", payload: {} });
-  });
-  return { state, updated, options: { windowGlobals: { miraDesktop } } };
-}
-
-async function loadSection() {
+let IdentitySettingsSection: typeof import("./IdentitySettingsSection").IdentitySettingsSection;
+before(async () => {
   const environment = await mountTestComponent(null);
-  const { IdentitySettingsSection } = await import("./IdentitySettingsSection");
+  ({ IdentitySettingsSection } = await import("./IdentitySettingsSection"));
   await environment.cleanup();
+});
+const identity: ClientIdentity = { id: "binding", plugin_id: "qq", user_id: "101", scope: "platform", account_id: "", bound_at: "2026-09-29T08:00:00Z", avatar_abs: null, avatar_resource: null };
+function button(root: ParentNode, text: string) {
+  const found = Array.from(root.querySelectorAll("button")).find(item => item.textContent === text);
+  assert.ok(found, `missing ${text}`); return found;
+}
+async function setup(identities: ClientIdentity[] = []) {
+  const h = roleHarness(), host = testHost();
+  h.services.sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
+  let watermark = 0;
   pluginUiRegistry.registerAccountDetail({ slot: "account.detail", pluginId: "qq", label: "QQ", Component: () => null });
-  return IdentitySettingsSection;
+  const element = () => <ClientApplicationProvider services={h.services}><ClientHostProvider host={host}><TestClientNavigation><IdentitySettingsSection /></TestClientNavigation></ClientHostProvider></ClientApplicationProvider>;
+  const view = await mountTestComponent(element());
+  await act(async () => (await h.next("identities.list")).ok({ identities }));
+  return { ...h, view, element, async updated(next: ClientIdentity[]) {
+    await act(async () => {
+      assert.equal(h.services.sessions.receive({ type: "event", method: "identities.updated", payload: {}, connection_id: "connection", epoch: "epoch", watermark: ++watermark }), true);
+      (await h.next("identities.list")).ok({ identities: next });
+    });
+  }, async cleanup() { await view.cleanup(); pluginUiRegistry.unregisterPlugin("qq"); } };
 }
 
-const buttonNamed = (root: ParentNode | null, name: string) =>
-  Array.from(root?.querySelectorAll("button") ?? []).find((button) => button.textContent === name);
-
-test("bound identities list their channel, scope and bind time, and reload on identities.updated", async () => {
-  const Section = await loadSection();
-  const fake = host([identity("1", "platform")]);
-  const view = await mountTestComponent(<Section />, fake.options);
+test("Windows identity metadata and avatar resources survive public identity refresh without a private account list", async () => {
+  const h = await setup([identity]);
   try {
-    const rows = () => Array.from(view.container.querySelectorAll("li")).map((item) => item.textContent ?? "");
-    assert.equal(rows().length, 1);
-    assert.match(rows()[0], /^QQ101全平台 · .+解除绑定$/);
-    fake.state.identities = [
-      identity("1", "platform"), identity("2", "account", "acc-1", "D:/avatars/sender/102.png"), identity("3", "account", "gone"),
-    ];
-    await fake.updated();
-    assert.match(rows()[1], /^QQ102仅 小栞 · /);
-    assert.match(rows()[2], /^QQ103仅 gone · /);
-    // A cached platform avatar replaces the channel mark; without one the mark stays.
-    const avatars = Array.from(view.container.querySelectorAll("li"), (item) => item.querySelector("[data-avatar]"));
-    assert.deepEqual(avatars.map((avatar) => avatar?.getAttribute("data-avatar")), ["channel", "account", "channel"]);
-    assert.equal(avatars[1]?.querySelector("img")?.getAttribute("src"), "asset:D:/avatars/sender/102.png");
-  } finally {
-    await view.cleanup();
-    pluginUiRegistry.unregisterPlugin("qq");
-  }
+    assert.match(h.view.container.querySelector("li")?.textContent ?? "", /QQ · 101.*全平台/);
+    await h.updated([identity, { ...identity, id: "account-binding", user_id: "102", scope: "account", account_id: "acc-1", account_label: "小栞", avatar_abs: "private/cache.png", avatar_resource: testResource("identity-avatar") }]);
+    const rows = h.view.container.querySelectorAll("li");
+    assert.match(rows[1].textContent ?? "", /仅 小栞/);
+    assert.equal(rows[1].querySelector("img")?.getAttribute("src"), "asset://identity-avatar");
+    assert.ok(h.services.resources.get("identity-avatar"));
+    assert.deepEqual(h.pending, []);
+  } finally { await h.cleanup(); }
 });
 
-test("the shown pairing code goes away once a new identity arrives", async () => {
-  const Section = await loadSection();
-  const fake = host([]);
-  const view = await mountTestComponent(<Section />, fake.options);
-  const code = () => view.container.querySelector('[data-testid="pairing-code"]')?.textContent;
+test("a known-chat refresh retains the code, a rebind clears it, and closing the page cannot revive a late secret", async () => {
+  const h = await setup([identity]);
+  const code = () => h.view.container.querySelector('[data-testid="pairing-code"]')?.textContent;
   try {
-    // Empty: only the generate action.
-    assert.equal(view.container.querySelector("li"), null);
-    await act(async () => buttonNamed(view.container, "生成配对码")?.click());
+    await act(async () => button(h.view.container, "生成配对码").click());
+    await act(async () => (await h.next("identities.pairing.create")).ok({ pairing_id: "pair", code: "ABCD2345", expires_at: new Date(Date.now() + 600000).toISOString() }));
     assert.equal(code(), "ABCD2345");
-    assert.equal(view.container.querySelector('[role="timer"]')?.textContent, "10:00");
-    // A newly known chat alone does not consume it.
-    await fake.updated();
-    assert.equal(code(), "ABCD2345");
-    fake.state.identities = [identity("1", "platform")];
-    await fake.updated();
+    await h.updated([identity]); assert.equal(code(), "ABCD2345");
+    await h.updated([{ ...identity, bound_at: "2026-12-04T08:00:00Z" }]); assert.equal(code(), undefined);
+    await act(async () => button(h.view.container, "生成配对码").click());
+    const late = await h.next("identities.pairing.create");
+    await h.view.render(null);
+    await act(async () => late.ok({ pairing_id: "late", code: "MUST-NOT-RETURN", expires_at: new Date(Date.now() + 600000).toISOString() }));
+    await h.view.render(h.element());
+    await act(async () => (await h.next("identities.list")).ok({ identities: [identity] }));
     assert.equal(code(), undefined);
-    assert.ok(buttonNamed(view.container, "生成配对码"));
-    // Re-pairing the same identity refreshes its bind time, which consumes the code too.
-    await act(async () => buttonNamed(view.container, "生成配对码")?.click());
-    assert.equal(code(), "ABCD2345");
-    fake.state.identities = [{ ...identity("1", "platform"), bound_at: "2026-09-29T08:10:00+00:00" }];
-    await fake.updated();
-    assert.equal(code(), undefined);
-  } finally {
-    await view.cleanup();
-    pluginUiRegistry.unregisterPlugin("qq");
-  }
+  } finally { await h.cleanup(); }
 });
 
-test("unbinding asks for confirmation before calling the host", async () => {
-  const Section = await loadSection();
-  const fake = host([identity("1", "platform")]);
-  const view = await mountTestComponent(<Section />, fake.options);
-  const unbinds = () => fake.state.calls.filter((call) => call.method === "identities.unbind");
+test("unbinding waits for the real confirmation and refreshes after its acknowledged identity", async () => {
+  const h = await setup([identity]);
   try {
-    await act(async () => buttonNamed(view.container, "解除绑定")?.click());
-    const dialog = document.querySelector('[role="dialog"]');
-    assert.match(dialog?.textContent ?? "", /QQ 101/);
-    assert.equal(unbinds().length, 0);
-    await act(async () => buttonNamed(dialog, "解除绑定")?.click());
-    assert.deepEqual(unbinds().map((call) => call.payload), [{ identity_id: "1" }]);
-  } finally {
-    await view.cleanup();
-    pluginUiRegistry.unregisterPlugin("qq");
-  }
+    await act(async () => button(h.view.container, "解除绑定").click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    assert.match(dialog.textContent ?? "", /101/);
+    assert.equal(h.pending.some(item => item.method === "identities.unbind"), false);
+    await act(async () => button(dialog, "解除绑定").click());
+    const unbind = await h.next("identities.unbind"); assert.deepEqual(unbind.payload, { identity_id: "binding" });
+    await act(async () => unbind.ok({ identity_id: "binding" }));
+    await act(async () => (await h.next("identities.list")).ok({ identities: [] }));
+    assert.equal(h.view.container.querySelector("li"), null);
+  } finally { await h.cleanup(); }
 });

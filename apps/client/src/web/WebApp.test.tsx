@@ -4,7 +4,7 @@ import { test } from "node:test";
 import React, { act } from "react";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
-import type { ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
+import type { ClientAccount, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
 import { WebApp } from "./WebApp";
 import { testSettings } from "../settings/settingsTestHarness";
 
@@ -16,6 +16,7 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
   page: { messages: [], limit: 50, has_more: false, oldest_seq: null, newest_seq: null, session_oldest_seq: null,
     session_newest_seq: null, total_count: 0, before_seq: null, next_before_seq: null, revision: 1 },
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
+const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
 async function mountWebShell(roles: ClientRole[] = [role]) {
   let connections = 0;
@@ -38,7 +39,14 @@ async function mountWebShell(roles: ClientRole[] = [role]) {
         return;
       }
       const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
-        : request.method === "settings.read" ? testSettings() : null;
+        : request.method === "settings.read" ? testSettings()
+        : request.method === "roles.modelOptions" ? { registrations: [] }
+        : request.method === "accounts.list" ? { accounts: [account] }
+        : request.method === "roles.tasks.list" ? { tasks: [] }
+        : request.method === "memory.provider" ? { plugin_id: null, provider_revision: null, status: "disabled", error: "" }
+        : request.method === "phone.conversations.list" ? { conversations: [] }
+        : request.method === "phone.listening.defaults" ? { default_daily_cap: 10 }
+        : request.method === "identities.list" ? { identities: [] } : null;
       assert.ok(payload, `unexpected method ${request.method}`);
       queueMicrotask(() => this.emit({ id: request.id, type: "response", method: request.method, payload, error: null }));
     }
@@ -116,5 +124,62 @@ test("an unconfigured Web instance shares its unfinished onboarding model with s
     assert.equal(model()?.value, "unfinished-local-model");
     assert.equal(h.methods.includes("settings.apply"), false);
     assert.equal(h.connections, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("the browser exposes every shared domain and guards account and nested phone drafts", async () => {
+  const h = await mountWebShell(), { view } = h;
+  const named = (label: string) => {
+    const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent === label);
+    assert.ok(found, `missing ${label}`); return found;
+  };
+  try {
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="chat-header-avatar-button"]')!.click());
+    await act(async () => named("账号").click());
+    const existing = Array.from(view.container.querySelectorAll("button")).find(item => item.textContent?.includes("Shared account"))!;
+    await act(async () => existing.click());
+    await changeInputValue(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!, "local-peer");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭账号详情"]')!.click());
+    assert.match(document.body.textContent ?? "", /未保存修改会被丢弃/);
+    await act(async () => named("取消").click());
+    assert.equal(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!.value, "local-peer");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭账号详情"]')!.click());
+    await act(async () => named("放弃修改并离开").click());
+    assert.equal(document.querySelector('[aria-label="关闭账号详情"]'), null);
+    await act(async () => named("记忆").click());
+    assert.match(view.container.textContent ?? "", /记忆服务未启用/);
+    await act(async () => named("去聊天").click());
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[aria-label="查看角色任务"]')!.click());
+    assert.ok(h.methods.includes("roles.tasks.list"));
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭角色任务"]')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[aria-label="打开角色手机"]')!.click());
+    assert.match(document.body.textContent ?? "", /Shared account/);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="旁听设置"]')!.click());
+    const cap = document.querySelector<HTMLInputElement>('[role="dialog"] input[inputmode="numeric"]');
+    assert.ok(cap); assert.equal(cap.value, "10");
+    await changeInputValue(cap, "20");
+    await act(async () => document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.match(document.body.textContent ?? "", /默认旁听上限的未保存修改/);
+    assert.equal(cap.value, "20");
+    await act(async () => named("取消").click());
+    assert.ok(document.querySelector('[aria-label="关闭角色手机"]'));
+    await act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.match(document.body.textContent ?? "", /默认旁听上限的未保存修改/);
+    await act(async () => named("取消").click());
+    assert.equal(cap.value, "20", "browser Back cancellation keeps the phone draft and current history entry");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭角色手机"]')!.click());
+    await act(async () => named("放弃修改并离开").click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.equal(document.querySelector('[aria-label="关闭角色手机"]'), null);
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    await act(async () => named("我的身份").click());
+    assert.ok(h.methods.includes("identities.list"));
+    assert.ok(h.methods.includes("accounts.list"));
+    assert.ok(h.methods.includes("memory.provider"));
+    assert.ok(h.methods.includes("phone.conversations.list"));
+    assert.ok(h.methods.includes("phone.listening.defaults"));
+    assert.equal("miraDesktop" in view.window, false);
   } finally { await h.cleanup(); }
 });

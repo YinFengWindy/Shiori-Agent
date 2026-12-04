@@ -40,12 +40,21 @@ def _serialize(
     identity: UserIdentity, avatars: AvatarIndex, accounts: Sequence[AccountRecord]
 ) -> dict[str, Any]:
     """One binding as the desktop lists it, with ``identity_avatar`` as ``avatar_abs``."""
+    account = next((row for row in accounts if row.id == identity.account_id), None)
+    account_label = ""
+    if identity.scope == "account":
+        account_label = (
+            account.display_name or account.platform_account_id
+            if account is not None
+            else identity.account_id
+        )
     return {
         "id": identity.id,
         "plugin_id": identity.plugin_id,
         "user_id": identity.user_id,
         "scope": identity.scope,
         "account_id": identity.account_id,
+        "account_label": account_label,
         "bound_at": identity.bound_at,
         "avatar_abs": identity_avatar(identity, avatars, accounts),
     }
@@ -64,7 +73,10 @@ class DesktopIdentityRequestHandler:
         identities: UserIdentityStore,
         avatars: ChannelAvatarStore,
         accounts: AccountRegistry,
+        *,
+        resources=None,
     ) -> None:
+        self._resources = resources
         self._identities = identities
         self._avatars = avatars
         self._accounts = accounts
@@ -76,15 +88,35 @@ class DesktopIdentityRequestHandler:
         if method == "identities.list":
             avatars = self._avatars.index()
             accounts = [account.record for account in self._accounts.list()]
-            return {
-                "identities": [
-                    _serialize(item, avatars, accounts)
-                    for item in self._identities.list()
-                ]
-            }
+            rows = [
+                _serialize(item, avatars, accounts) for item in self._identities.list()
+            ]
+            if self._resources is not None:
+                for row in rows:
+                    ref = self._resources.sign(
+                        {
+                            "kind": "identity_avatar",
+                            "identity_id": row["id"],
+                            "bound_at": row["bound_at"],
+                        }
+                    )
+                    avatar = (
+                        self._resources.describe(ref, "local").model_dump()
+                        if row["avatar_abs"]
+                        else None
+                    )
+                    row.update(
+                        avatar_resource=avatar,
+                        avatar_abs=avatar["url"] if avatar else None,
+                    )
+            return {"identities": rows}
         if method == "identities.pairing.create":
             code = self._identities.create_pairing_code()
-            return {"code": code.code, "expires_at": code.expires_at.isoformat()}
+            return {
+                "pairing_id": code.pairing_id,
+                "code": code.code,
+                "expires_at": code.expires_at.isoformat(),
+            }
         if method == "identities.unbind":
             identity_id = str(payload.get("identity_id") or "").strip()
             if not identity_id:

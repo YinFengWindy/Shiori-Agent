@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -69,9 +71,26 @@ class RecentActivity:
 class GroupEnvironment:
     """群环境层的存储：最近动态在 ``ConversationStore``，群笔记在角色记忆目录。"""
 
-    def __init__(self, workspace: Path, conversation_store: ConversationStore) -> None:
+    def __init__(
+        self,
+        workspace: Path,
+        conversation_store: ConversationStore,
+        *,
+        on_committed: Callable[[str, str], None] | None = None,
+        role_exists: Callable[[str], bool] | None = None,
+    ) -> None:
+        self.role_exists = role_exists
+        self._on_committed = on_committed
         self._workspace = workspace
         self._store = conversation_store
+
+    def notify_committed(self, role_id: str, thread_id: str = "") -> None:
+        """Notify the runtime owner only after an actual durable write boundary."""
+        if self._on_committed is not None:
+            try:
+                self._on_committed(role_id, thread_id)
+            except Exception:
+                logging.getLogger(__name__).exception("External layer observer failed")
 
     @property
     def conversation_store(self) -> ConversationStore:
@@ -129,8 +148,10 @@ class GroupEnvironment:
                     SUMMARY_LABEL_KEY: update.label,
                 },
             )
+            self.notify_committed(role_id, update.thread_id)
         if update.group_note:
             self.write_note(role_id, update.thread_id, update.group_note)
+            self.notify_committed(role_id, update.thread_id)
 
     def recent_activities(
         self, role_id: str, *, now: datetime, exclude_thread_id: str = ""

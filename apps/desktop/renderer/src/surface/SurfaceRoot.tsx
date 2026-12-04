@@ -46,7 +46,7 @@ export function SurfaceRoot(props: {
 
 function BoundSurface({ pluginId, Component, ...props }: Omit<PluginSurfaceComponentProps, "client"> & { pluginId: string; Component: ComponentType<PluginSurfaceComponentProps> }) {
   const { client, generation } = usePluginRpcScope(pluginId);
-  const navigation = useClientNavigation({ lifetime: `${pluginId}:${generation}`, editor: null });
+  const navigation = useClientNavigation({ lifetime: `${pluginId}:${generation}`, editorSources: [] });
   return <ClientNavigationProvider navigation={navigation}><SurfaceErrorBoundary key={generation} surface={props.surface}>
     <Component {...props} client={client} />
   </SurfaceErrorBoundary></ClientNavigationProvider>;

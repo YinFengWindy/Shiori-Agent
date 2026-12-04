@@ -1,6 +1,6 @@
 import type { PluginHostServices } from "@yinfengwindy/shiori-sdk";
 import { AccountDetailActions } from "../accounts/AccountDetailActions";
-import { AccountStatusCard } from "../accounts/AccountStatusCard";
+import { AccountStatusCard } from "../../../../client/src/accounts/AccountStatusCard";
 import { createDesktopClientApi } from "../client/desktopClientApi";
 import { toFileUrl } from "../shared/format";
 import { Reveal } from "../shared/ui/Reveal";

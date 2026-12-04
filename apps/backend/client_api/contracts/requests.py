@@ -1,5 +1,8 @@
 """One strict request contract for owner clients over either transport."""
 
+from .domains import DOMAIN_REQUEST_MODELS
+from .phone import PHONE_REQUEST_MODELS
+from .memory import MEMORY_REQUEST_MODELS
 from typing import Annotated, Any
 from .resources import FilePurpose
 
@@ -16,7 +19,7 @@ from pydantic.json_schema import SkipJsonSchema
 from .roles import ROLE_REQUEST_MODELS
 from .settings import SETTINGS_REQUEST_MODELS
 
-CLIENT_API_VERSION = 5
+CLIENT_API_VERSION = 6
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
 
 
@@ -135,6 +138,9 @@ class ResourcesRequest(ClientPayload):
 
 
 REQUEST_MODELS: dict[str, type[BaseModel]] = {
+    **DOMAIN_REQUEST_MODELS,
+    **PHONE_REQUEST_MODELS,
+    **MEMORY_REQUEST_MODELS,
     **ROLE_REQUEST_MODELS,
     **SETTINGS_REQUEST_MODELS,
     "files.policy": FilePolicyRequest,

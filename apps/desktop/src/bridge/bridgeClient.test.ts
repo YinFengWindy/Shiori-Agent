@@ -227,6 +227,24 @@ describe("DesktopBridgeClient", () => {
     assert.equal(session.pending.size, 0);
   });
 
+  it("waits for account and role cleanup past the read deadline and settles interrupted cleanup without replay", async (context) => {
+    const { client, child, session } = createReadyClient("policy");
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const account = client.invoke({ method: "accounts.delete", payload: { role_id: "role", account_id: "account", account_version: "version" } });
+    const role = client.invoke({ method: "roles.delete", payload: { role_id: "role" } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    context.mock.timers.tick(5 * 60_000);
+    await Promise.resolve();
+    assert.equal(session.pending.size, 2);
+    const accountRequest = parseRequest(child.stdin.writes[0]);
+    emitResponse(child, { ...accountRequest, type: "response", payload: { deleted: true }, error: null });
+    assert.deepEqual((await account).payload, { deleted: true });
+    child.emitExit(1);
+    assert.equal((await role).error?.code, "bridge_exit");
+    assert.equal(session.pending.size, 0);
+    assert.equal(child.stdin.writes.length, 2, "cleanup requests are never replayed");
+  });
+
   it("ignores a late response without affecting the next request", async () => {
     const { client, child, session } = createReadyClient();
     const requestIds: string[] = [];

@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { roleHarness } from "../roles/roleTestHarness";
+import { createIdentitiesController } from "./identitiesController";
+test("safe pairing replacement/consumption events overtake delayed secret replies; disconnect and close clear secrets", async () => {
+  const { services, next } = roleHarness();
+  services.sessions.resetConnection({ connectionId: "c", epoch: "e" });
+  const owner = createIdentitiesController(services);
+  let watermark = 0;
+  const expires_at = new Date(Date.now() + 600000).toISOString();
+  function event(pairing_id: string, status: "created" | "consumed") {
+    assert.equal(services.sessions.receive({ type: "event", method: "identities.pairing.updated", payload: { pairing_id, status, expires_at }, connection_id: "c", epoch: "e", watermark: ++watermark }), true);
+  }
+  const creating = owner.createCode(), first = await next("identities.pairing.create");
+  event("old", "created"); event("new", "created");
+  first.ok({ pairing_id: "old", code: "SECRET", expires_at });
+  await creating;
+  assert.equal(owner.getSnapshot().code, null);
+  const secondWork = owner.createCode(), second = await next("identities.pairing.create");
+  event("valid", "created");
+  second.ok({ pairing_id: "valid", code: "VISIBLE", expires_at });
+  await secondWork;
+  assert.equal(owner.getSnapshot().code?.code, "VISIBLE");
+  event("valid", "consumed");
+  assert.equal(owner.getSnapshot().code, null);
+  const lastWork = owner.createCode(), last = await next("identities.pairing.create");
+  services.sessions.disconnect();
+  last.ok({ pairing_id: "late", code: "LATE", expires_at });
+  await lastWork;
+  assert.equal(owner.getSnapshot().code, null);
+  owner.dispose();
+});
+test("identity and account label refresh keep code, rebind clears it and expired response is never shown", async () => {
+  const { services, next } = roleHarness();
+  services.sessions.resetConnection({ connectionId: "c", epoch: "e" });
+  const owner = createIdentitiesController(services);
+  const identity = { id: "binding", plugin_id: "qq", user_id: "42", scope: "platform", account_id: "", bound_at: "one", avatar_abs: null, avatar_resource: null };
+  const load = owner.refresh(); (await next("identities.list")).ok({ identities: [identity] }); await load;
+  const create = owner.createCode(); (await next("identities.pairing.create")).ok({ pairing_id: "p", code: "CODE", expires_at: new Date(Date.now() + 600000).toISOString() }); await create;
+  const knownChat = owner.refresh(); (await next("identities.list")).ok({ identities: [identity] }); await knownChat;
+  assert.equal(owner.getSnapshot().code?.code, "CODE");
+  services.sessions.receive({ method: "accounts.updated", payload: { account_id: "account" }, connection_id: "c", epoch: "e", watermark: 1 });
+  (await next("identities.list")).ok({ identities: [{ ...identity, account_label: "Current account name" }] });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(owner.getSnapshot().identities?.[0].account_label, "Current account name");
+  assert.equal(owner.getSnapshot().code?.code, "CODE");
+  const rebound = owner.refresh(); (await next("identities.list")).ok({ identities: [{ ...identity, bound_at: "two" }] }); await rebound;
+  assert.equal(owner.getSnapshot().code, null);
+  const expired = owner.createCode(); (await next("identities.pairing.create")).ok({ pairing_id: "expired", code: "EXPIRED", expires_at: "2000-01-01T00:00:00Z" }); await expired;
+  assert.equal(owner.getSnapshot().code, null);
+  owner.dispose();
+});
