@@ -11,16 +11,16 @@ function fakeConfigBridge(tables: Record<string, PluginConfigValues>) {
   const sets: Array<{ pluginId: string; values: PluginConfigValues }> = [];
   let hold: Promise<void> | null = null;
   let reject: Error | null = null;
-  const client: Pick<PluginBridgeClient, "getConfig" | "setConfig"> = {
+  const client: Pick<PluginBridgeClient, "getConfig" | "patchConfig"> = {
     async getConfig(pluginId) {
       return { pluginId, schema: null, values: { ...tables[pluginId] }, envStatus: {} };
     },
-    async setConfig(pluginId, values) {
+    async patchConfig(pluginId, values) {
       sets.push({ pluginId, values });
       if (hold) await hold;
       if (reject) throw reject;
-      tables[pluginId] = { ...values };
-      return { pluginId, values: { ...values }, envStatus: {}, generation: sets.length };
+      tables[pluginId] = { ...tables[pluginId], ...values };
+      return { plugin_id: pluginId, values: { ...tables[pluginId] }, env_status: {}, generation: sets.length, changed: true, reloaded_plugins: [] };
     },
   };
   return {
@@ -37,7 +37,7 @@ test("host.config reads and saves only its own plugin's table, merging each patc
 
   assert.deepEqual(await config.get(), { nsfw_enabled: false, default_model: "curated" });
   assert.deepEqual(await config.save({ nsfw_enabled: true }), { nsfw_enabled: true, default_model: "curated" });
-  assert.deepEqual(bridge.sets, [{ pluginId: "novelai", values: { nsfw_enabled: true, default_model: "curated" } }]);
+  assert.deepEqual(bridge.sets, [{ pluginId: "novelai", values: { nsfw_enabled: true } }]);
   assert.deepEqual(tables.other, { secret: "x" });
 });
 
@@ -54,6 +54,20 @@ test("saves run one at a time, so two quick patches both survive", async () => {
   gate.resolve();
   assert.deepEqual(await first, { a: 1, b: 0 });
   assert.deepEqual(await second, { a: 1, b: 1 });
+});
+
+test("independent SDK service instances submit patches without replacing one another's stored fields", async () => {
+  const tables = { novelai: { a: 0, b: 0, nested: { old: true } } };
+  const bridge = fakeConfigBridge(tables), changes = createPluginConfigChanges();
+  const first = createPluginHostConfig("novelai", bridge.client, changes);
+  const second = createPluginHostConfig("novelai", bridge.client, changes);
+  const gate = deferred<void>();
+  bridge.holdSets(gate.promise);
+  const writes = [first.save({ a: 1, nested: { replacement: true } }), second.save({ b: 2 })];
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  gate.resolve();
+  await Promise.all(writes);
+  assert.deepEqual(await first.get(), { a: 1, b: 2, nested: { replacement: true } });
 });
 
 test("a stored save is published to that plugin's subscribers; a rejected one publishes nothing and fails the caller", async () => {

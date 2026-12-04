@@ -10,14 +10,27 @@ import mimetypes
 import secrets
 from pathlib import Path
 from urllib.parse import quote
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
+from dataclasses import dataclass
 from conversation.context_scope import in_desktop_view
 from session.manager.models import message_thread_id
 from session.media_assets import original_media_path
 from .contracts.resources import ClientResource, ClientLocalResource
 from .uploads import RemoteUploads
 from .file_policy import MAX_FILE_BYTES, MAX_CARD_BYTES
+
+if TYPE_CHECKING:
+    from .diagnostics import ClientDiagnostics
+
+
+@dataclass(frozen=True)
+class ResourceReadLease:
+    """The original file descriptor and the owning temporary resource's release."""
+
+    resource: ClientLocalResource
+    release: Callable[[], None]
+    validate: Callable[[], ClientLocalResource]
 
 
 class ClientResources:
@@ -31,6 +44,7 @@ class ClientResources:
         *,
         uploads: RemoteUploads | None = None,
         card_resource: Callable[[dict, str], tuple[Path, str]] | None = None,
+        card_borrow: Callable | None = None,
         conversations=None,
     ) -> None:
         self.workspace = workspace.resolve()
@@ -38,6 +52,8 @@ class ClientResources:
         self.sessions = session_store
         self.uploads = uploads
         self.card_resource = card_resource
+        self.card_borrow = card_borrow
+        self.diagnostics: ClientDiagnostics | None = None
         self.conversations = conversations
         directory = self.workspace / "private_runtime" / "client-resources"
         directory.mkdir(parents=True, exist_ok=True)
@@ -134,6 +150,10 @@ class ClientResources:
                 raise FileNotFoundError("附件服务不可用")
             record = self.uploads.describe(owner["upload_id"], device_id=scope)
             return self.uploads._asset(owner["upload_id"], record), record["name"]
+        if kind == "diagnostic":
+            if self.diagnostics is None:
+                raise FileNotFoundError("诊断报告服务不可用")
+            return self.diagnostics.resolve(owner, scope)
         if kind in {"card_preview", "export"}:
             if self.card_resource is None:
                 raise FileNotFoundError("卡片资源不可用")
@@ -146,6 +166,7 @@ class ClientResources:
         *,
         read_limit_bytes: int = MAX_FILE_BYTES,
         avatar_owner: bool = False,
+        diagnostic_owner: bool = False,
     ) -> Path:
         """Require both a managed root and its current target to remain owned."""
         roots = [
@@ -162,6 +183,10 @@ class ClientResources:
         ]
         if avatar_owner:
             roots = [self.workspace / "private_runtime/channel-avatars"]
+        if diagnostic_owner:
+            if self.diagnostics is None:
+                raise FileNotFoundError("诊断报告服务不可用")
+            roots = [self.diagnostics.root]
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(self.workspace) or not any(
             root.resolve().is_relative_to(self.workspace)
@@ -185,6 +210,7 @@ class ClientResources:
                 read_limit_bytes=self.read_limit(ref, scope),
                 avatar_owner=self.address(ref).get("kind")
                 in {"phone_chat_avatar", "phone_sender_avatar", "identity_avatar"},
+                diagnostic_owner=self.address(ref).get("kind") == "diagnostic",
             )
             stat = resolved.stat()
             original = original_media_path(self.workspace, str(resolved))
@@ -230,6 +256,8 @@ class ClientResources:
     def read_limit(self, ref: str, scope: str) -> int:
         """Limits come from the verified owner, never a native caller hint."""
         owner = self.address(ref)
+        if owner.get("kind") == "diagnostic":
+            return 1024 * 1024
         if owner.get("kind") in {
             "phone_chat_avatar",
             "phone_sender_avatar",
@@ -255,6 +283,7 @@ class ClientResources:
             read_limit_bytes=limit,
             avatar_owner=self.address(ref).get("kind")
             in {"phone_chat_avatar", "phone_sender_avatar", "identity_avatar"},
+            diagnostic_owner=self.address(ref).get("kind") == "diagnostic",
         )
         stat = canonical.stat()
         return ClientLocalResource(
@@ -267,4 +296,47 @@ class ClientResources:
             device=str(stat.st_dev),
             inode=str(stat.st_ino),
             read_limit_bytes=limit,
+        )
+
+    def borrow(self, ref: str, scope: str) -> ResourceReadLease:
+        """Borrow temporary owners; persistent assets still recheck their live membership."""
+        owner = self.address(ref)
+        kind = owner.get("kind")
+
+        def release():
+            return None
+
+        temporary = kind in {"diagnostic", "card_preview", "export"}
+        if kind == "diagnostic":
+            if self.diagnostics is None:
+                raise FileNotFoundError("诊断报告服务不可用")
+            release = self.diagnostics.borrow(owner, scope)
+        elif kind == "upload" and self.uploads is not None:
+            record = self.uploads.describe(owner["upload_id"], device_id=scope)
+            self.uploads.pin(
+                owner["upload_id"], device_id=scope, role_id=record["role_id"]
+            )
+            released = False
+
+            def release():
+                nonlocal released
+                if not released:
+                    self.uploads.release(owner["upload_id"])
+                    released = True
+
+        elif kind in {"card_preview", "export"}:
+            if self.card_borrow is None:
+                raise FileNotFoundError("卡片资源借用服务不可用")
+            release = self.card_borrow(owner, scope)
+        try:
+            resource = self.local(ref, scope)
+        except BaseException:
+            release()
+            raise
+        return ResourceReadLease(
+            resource=resource,
+            release=release,
+            validate=(
+                (lambda: resource) if temporary else lambda: self.local(ref, scope)
+            ),
         )

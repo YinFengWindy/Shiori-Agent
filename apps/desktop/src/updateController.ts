@@ -10,6 +10,7 @@ export class DesktopUpdateController {
   private state: DesktopUpdateState;
   private checking: Promise<DesktopUpdateState> | null = null;
   private readonly listeners: Array<Parameters<EventEmitter["on"]>> = [];
+  private readonly observers = new Set<() => void>();
 
   constructor(private readonly options: {
     version: string;
@@ -43,6 +44,12 @@ export class DesktopUpdateController {
 
   /** Returns the most recent immutable status snapshot. */
   getState() { return this.state; }
+
+  /** Observes the same real lifecycle used by renderer IPC and the native parent. */
+  subscribe(listener: () => void): () => void {
+    this.observers.add(listener);
+    return () => { this.observers.delete(listener); };
+  }
 
   /** Checks once and preserves an in-flight download or ready installer. */
   check(): Promise<DesktopUpdateState> {
@@ -91,6 +98,7 @@ export class DesktopUpdateController {
   dispose() {
     for (const [event, listener] of this.listeners) this.options.engine?.removeListener(event, listener);
     this.listeners.length = 0;
+    this.observers.clear();
   }
 
   private listen(event: string, listener: Parameters<EventEmitter["on"]>[1]) {
@@ -101,6 +109,7 @@ export class DesktopUpdateController {
   private update(patch: Partial<DesktopUpdateState>) {
     this.state = { ...this.state, ...patch, ...(patch.error === null ? { errorPhase: undefined, errorDetail: undefined } : {}), revision: this.state.revision + 1 };
     this.options.publish(this.state);
+    for (const observer of this.observers) observer();
   }
 
   private markCurrent() {

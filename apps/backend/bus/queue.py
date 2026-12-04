@@ -43,6 +43,7 @@ class MessageBus:
         ] = {}
         self._running = False
         self._accepting_inbound = True
+        self._inbound_revision = 0
         self._lease_factory: Callable | None = None
         self._lanes: dict[str, _Lane] = {}
         self.transport_lock = asyncio.Lock()
@@ -66,12 +67,14 @@ class MessageBus:
         if msg.runtime_lease is None and self._lease_factory is not None:
             msg.runtime_lease = self._lease_factory()
         await self._inbound.put(msg)
+        self._inbound_revision += 1
 
     async def close_inbound(self) -> None:
         """Rejects new intake and releases queued task ownership during shutdown."""
         self._accepting_inbound = False
         while not self._inbound.empty():
             await self._release_inbound(self._inbound.get_nowait())
+            self._inbound_revision += 1
 
     @staticmethod
     async def _release_inbound(item: InboundItem) -> None:
@@ -80,7 +83,13 @@ class MessageBus:
 
     async def consume_inbound(self) -> InboundItem:
         """阻塞直到有消息可消费"""
-        return await self._inbound.get()
+        item = await self._inbound.get()
+        self._inbound_revision += 1
+        return item
+
+    def inbound_activity_snapshot(self) -> tuple[int, int]:
+        """Current queued intake plus a monotonic revision, never message contents."""
+        return self._inbound_revision, self._inbound.qsize()
 
     @contextmanager
     def outbound_authority(self, validate: Callable[[], bool]):

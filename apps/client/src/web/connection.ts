@@ -4,6 +4,15 @@ import { ClientApiError, decodeClientEvent } from "../api/clientApi";
 import { CLIENT_API_VERSION, type ClientMethod, type ClientRequestMap } from "../api/requests.generated";
 
 export type PublicEvent = ClientEvent;
+// These real owners may drain accepted work before replying. Read/query calls
+// retain the ordinary deadline; socket closure still yields unknown, never replay.
+const acceptedOperations = new Set<ClientMethod>([
+  "settings.apply", "chat.context.compact", "accounts.delete", "roles.delete",
+  "plugin.config.patch", "plugins.enable", "plugins.trust.confirm", "plugins.packages.preview",
+  "plugins.packages.confirm", "plugins.packages.cancel", "plugins.packages.uninstall",
+  "remote.configure", "remote.devices.revoke", "diagnostics.export",
+  "instance.host.update.check", "instance.host.update.install", "instance.host.backend.restart", "instance.host.application.relaunch",
+]);
 /** Own one authenticated socket. A new connection never replays pending commands. */
 export class WebConnection {
   private socket: WebSocket | null = null;
@@ -73,7 +82,7 @@ export class WebConnection {
     return new Promise((resolve, reject) => {
       // Accepted settings, compaction or account cleanup can outlive a read deadline. A transport closure
       // ends our wait as unknown; elapsed wall time never establishes rejection.
-      const timer = (method === "settings.apply" || method === "chat.context.compact" || method === "accounts.delete" || method === "roles.delete") ? undefined
+      const timer = acceptedOperations.has(method) ? undefined
         : setTimeout(() => { this.pending.delete(id); reject(new ClientApiError("请求结果尚未确认", "connection")); }, 30000);
       this.pending.set(id, { resolve, reject, timer });
       try { this.socket!.send(JSON.stringify({ id, method, payload })); }

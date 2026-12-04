@@ -19,6 +19,7 @@ function definition(name: string): unknown {
 
 function validate(schema: unknown, value: unknown, depth = 0): boolean {
   if (depth > 64 || !isRecord(schema) || Object.keys(schema).some(key => !schemaKeys.has(key))) return false;
+  if (Object.keys(schema).every(key => key === "title" || key === "description" || key === "default")) return json(value, depth);
   if (typeof schema.$ref === "string") {
     if (!schema.$ref.startsWith("#/$defs/")) return false;
     return validate(definition(schema.$ref.slice(8)), value, depth + 1);

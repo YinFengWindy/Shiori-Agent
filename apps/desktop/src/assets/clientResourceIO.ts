@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, lstat, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import type { SaveDialogOptions, SaveDialogReturnValue } from "electron";
@@ -7,6 +7,9 @@ import type { ClientLocalResource, ClientResourceSaveResult } from "../bridge/cl
 
 /** Resolves the resource's current business owner before each native read. */
 export type ResolveClientResource = (ref: string) => Promise<ClientLocalResource>;
+
+/** A real backend copy lease; its resource remains owned until release completes. */
+export type BorrowClientResource = (ref: string) => Promise<{ resource: ClientLocalResource; release(): Promise<void> }>;
 
 function nativeDevice(device: string): string {
   // CPython exposes Windows' full 64-bit VolumeSerialNumber; libuv stat.dev
@@ -63,22 +66,42 @@ export async function loadClientResource(url: string, resolve: ResolveClientReso
 }
 
 /** A destination chosen by the native dialog receives exactly the resource bytes. */
-export async function saveClientResource(ref: string, resolve: ResolveClientResource, select: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>): Promise<ClientResourceSaveResult> {
+export async function saveClientResource(ref: string, resolve: ResolveClientResource, select: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>, borrow?: BorrowClientResource): Promise<ClientResourceSaveResult> {
   const description = await resolve(ref);
   const cleaned = Array.from(basename(description.name)).filter(character => character.charCodeAt(0) >= 32).join("").replace(/[<>:"/\\|?*]/g, "_").replace(/[. ]+$/, "") || "下载";
   const name = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleaned) ? `下载-${cleaned}` : cleaned;
   const extension = extname(name);
   const destination = await select({ defaultPath: name, ...(extension ? { filters: [{ name: extension.slice(1).toUpperCase(), extensions: [extension.slice(1)] }] } : {}) });
   if (destination.canceled || !destination.filePath) return { status: "cancelled" };
-  const { data, resource } = await readClientResource(ref, resolve);
-  if (resource.version !== description.version) throw new Error("资源已改变，请重新选择保存");
-  const path = extension && !destination.filePath.toLowerCase().endsWith(extension.toLowerCase()) ? destination.filePath + extension : destination.filePath;
-  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  const lease = await borrow?.(ref);
   try {
-    await writeFile(temporary, data, { flag: "wx" });
-    if (path === destination.filePath) await rename(temporary, path);
-    // The picker did not confirm overwriting the extension-adjusted target.
-    else await copyFile(temporary, path, constants.COPYFILE_EXCL);
-  } finally { await rm(temporary, { force: true }); }
-  return { status: "saved" };
+    // A borrowed immutable descriptor survives owner expiry while the actual
+    // fd/path identity checks still guard replacement during the copy.
+    const { data, resource } = await readClientResource(ref, lease ? async () => lease.resource : resolve);
+    if (resource.version !== description.version) throw new Error("资源已改变，请重新选择保存");
+    const path = extension && !destination.filePath.toLowerCase().endsWith(extension.toLowerCase()) ? destination.filePath + extension : destination.filePath;
+    const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, data, { flag: "wx" });
+      if (path === destination.filePath) await rename(temporary, path);
+      // The picker did not confirm overwriting the extension-adjusted target.
+      else await copyFile(temporary, path, constants.COPYFILE_EXCL);
+    } finally { await rm(temporary, { force: true }); }
+    return { status: "saved" };
+  } finally { await lease?.release(); }
+}
+
+/** Copies into current-device ownership before handing a path to an external application. */
+export async function copyClientResourceForOpen(ref: string, borrow: BorrowClientResource, directory: string): Promise<string> {
+  const lease = await borrow(ref);
+  try {
+    const { resource, data } = await readClientResource(ref, async () => lease.resource);
+    // Preserve only a short extension, never a remote filename or path.
+    const candidateExtension = extname(resource.name);
+    const extension = /^\.[a-z0-9]{1,12}$/i.test(candidateExtension) ? candidateExtension : "";
+    await mkdir(directory, { recursive: true });
+    const path = join(directory, `${randomUUID()}${extension}`);
+    await writeFile(path, data, { flag: "wx" });
+    return path;
+  } finally { await lease.release(); }
 }

@@ -347,6 +347,20 @@ class RoleRuntimeRegistry:
         """Returns the role repository shared across runtime generations."""
         return self._repository
 
+    def activity_snapshot(self) -> tuple:
+        """Read existing role claims without creating or refreshing a role runtime."""
+        return tuple(
+            (
+                role_id,
+                id(state),
+                state.claims,
+                state.active_work,
+                tuple(id(task) for task in state.tasks if not task.done()),
+            )
+            for role_id, state in self._execution_states.items()
+            if state.claims
+        )
+
     async def get(self, role_id: str) -> RoleRuntime:
         """Returns the stable runtime for a role and refreshes its current configuration."""
 

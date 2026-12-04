@@ -22,6 +22,8 @@ async def schedule_plugin_uninstall(
     store: PluginPackageStore,
     record: PluginRecord,
     payload: dict[str, Any],
+    *,
+    journal_metadata: dict | None = None,
     **apply_callbacks,
 ) -> dict[str, Any]:
     """Respect the hot-unload contract, then persist the user's independent data choice."""
@@ -40,6 +42,11 @@ async def schedule_plugin_uninstall(
                     "plugin_id": record.manifest.id,
                     "enabled": False,
                     "operation_id": payload["operation_id"],
+                    **{
+                        key: payload[key]
+                        for key in ("expected_epoch", "expected_generation")
+                        if key in payload
+                    },
                 },
                 **apply_callbacks,
             )
@@ -48,6 +55,9 @@ async def schedule_plugin_uninstall(
             # for an active dependent. Never force that runtime to unload.
             if exc.code != "plugin_restart_required":
                 raise
+    management.packages._target(record.manifest.id, candidate_id)
+    if inspect_package_content(record.plugin_dir).fingerprint != fingerprint:
+        raise ValueError("插件内容已变化，请重新读取后卸载")
     token, _ = store.create_directory()
     operation = PackageOperation(
         token=token,
@@ -60,6 +70,7 @@ async def schedule_plugin_uninstall(
         status="pending",
         original_fingerprint=fingerprint,
         delete_data=delete_data,
+        **(journal_metadata or {}),
     )
     try:
         store.save(operation)

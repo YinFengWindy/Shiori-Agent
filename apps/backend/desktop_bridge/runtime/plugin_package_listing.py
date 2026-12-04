@@ -88,6 +88,9 @@ def with_package_operations(
             matching = [row]
         for row in matching:
             row["package_operation_error"] = operation.error
+            row["package_operation_status"] = operation.status
+            row["package_operation_action"] = operation.action
+            row["package_operation_version"] = operation.version
             if operation.status == "pending":
                 row["pending_operation"] = operation.action
                 row["pending_version"] = operation.version

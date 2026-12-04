@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 from desktop_bridge.chat_service import ChatTurnBusyError
@@ -564,18 +565,18 @@ async def test_open_finishing_after_disconnect_does_not_leave_an_owner(
         assert rejected["error"]["code"] == "plugin_invalid_owner"
 
 
-async def test_local_controls_bypass_busy_mutation_but_internal_invoke_cannot_call_them(
+async def test_authenticated_access_control_bypasses_busy_mutation_for_both_clients(
     local_bridge, monkeypatch
 ):
     entered, release = asyncio.Event(), asyncio.Event()
     original = local_bridge.service.handle
     revoked = False
 
-    async def control(method, _payload):
+    async def control(method, _payload, caller):
         nonlocal revoked
         if method == "remote.devices.revoke":
             revoked = True
-            return {"revoked": True}
+            return {"revoked": True, "authority": caller.authority}
         return None
 
     async def handle(request, **kwargs):
@@ -584,18 +585,35 @@ async def test_local_controls_bypass_busy_mutation_but_internal_invoke_cannot_ca
             await release.wait()
         return await original(request, **kwargs)
 
-    local_bridge.set_local_control(control)
+    local_bridge.set_remote_access(
+        SimpleNamespace(
+            management=SimpleNamespace(
+                handle=control,
+                bind_events=lambda _: None,
+            ),
+            bind_scope_cleanup=lambda _: None,
+        )
+    )
     monkeypatch.setattr(local_bridge.service, "handle", handle)
     async with clients(local_bridge) as (first, second):
         await first.send(
             "roles.create", {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
         )
         await entered.wait()
-        forbidden = await local_bridge.invoke(
-            {"id": "public", "method": "remote.devices.revoke", "payload": {}}
+        from client_api.caller import ClientCaller
+        from desktop_bridge.operation_context import PROCESS_EPOCH
+
+        payload = {
+            "operation_id": "revoke",
+            "expected_epoch": PROCESS_EPOCH,
+            "device_id": "device",
+        }
+        shared = await local_bridge.invoke(
+            {"id": "public", "method": "remote.devices.revoke", "payload": payload},
+            caller=ClientCaller.paired_owner("device", lambda: None),
         )
-        assert forbidden.error is not None and not revoked
-        await second.send("remote.devices.revoke")
+        assert shared.error is None and shared.payload["authority"] == "paired_owner"
+        await second.send("remote.devices.revoke", payload)
         assert (await second.receive())["payload"]["revoked"] is True
         release.set()
         assert (await first.receive())["error"] is None
@@ -650,14 +668,22 @@ async def test_disconnected_callers_keep_pending_admission_until_work_completes(
     monkeypatch.setattr(local_bridge.service, "handle", handle)
     revoked = False
 
-    async def control(method, _payload):
+    async def control(method, _payload, _caller):
         nonlocal revoked
         if method == "remote.devices.revoke":
             revoked = True
             return {"revoked": True}
         return None
 
-    local_bridge.set_local_control(control)
+    local_bridge.set_remote_access(
+        SimpleNamespace(
+            management=SimpleNamespace(
+                handle=control,
+                bind_events=lambda _: None,
+            ),
+            bind_scope_cleanup=lambda _: None,
+        )
+    )
     async with clients(local_bridge) as (owner, local):
         await owner.send(
             "roles.create", {"role_id": "mira", "name": "Mira", "system_prompt": "test"}
@@ -695,7 +721,16 @@ async def test_disconnected_callers_keep_pending_admission_until_work_completes(
             assert len(local_bridge._dispatcher._tasks) == 4
             await local.send("health")
             assert (await local.receive(method="health"))["payload"]["ok"]
-            await local.send("remote.devices.revoke")
+            from desktop_bridge.operation_context import PROCESS_EPOCH
+
+            await local.send(
+                "remote.devices.revoke",
+                {
+                    "operation_id": "revoke",
+                    "expected_epoch": PROCESS_EPOCH,
+                    "device_id": "device",
+                },
+            )
             assert (await local.receive(method="remote.devices.revoke"))[
                 "error"
             ] is None

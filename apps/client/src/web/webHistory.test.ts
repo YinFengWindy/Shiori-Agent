@@ -238,3 +238,17 @@ test("account history accepts only scoped existing incarnations and strips desti
   assert.equal(Object.hasOwn(h.history.state, "roleTab"), false);
   again.unregister(); h.owner.dispose();
 });
+
+test("plugin history strips unrelated settings targets and rejects missing schema identity", async () => {
+  const h = harness(), pluginConfig = { epoch: "epoch", candidateRef: "candidate", schemaRevision: "schema" };
+  await h.owner.openView({ ...webRoleListView(), kind: "settings", settingsSection: "plugins", pluginConfig });
+  assert.deepEqual(h.history.state.pluginConfig, pluginConfig);
+  await h.owner.openView({ ...h.view, settingsSection: "about" });
+  assert.equal(h.view.pluginConfig, undefined);
+  assert.equal(Object.hasOwn(h.history.state, "pluginConfig"), false);
+  await h.owner.openView({ ...webRoleListView(), kind: "settings", settingsSection: "plugins", pluginConfig });
+  h.owner.pop({ ...h.history.state, pluginConfig: { ...pluginConfig, schemaRevision: "" } });
+  assert.deepEqual(h.view, webRoleListView());
+  assert.equal(Object.hasOwn(h.history.state, "pluginConfig"), false);
+  h.owner.dispose();
+});

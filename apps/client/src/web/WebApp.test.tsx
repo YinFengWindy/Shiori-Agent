@@ -4,9 +4,10 @@ import { test } from "node:test";
 import React, { act } from "react";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
-import type { ClientAccount, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
+import type { ClientAccount, ClientDiagnosticExport, ClientPluginCatalogEntry, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
 import { WebApp } from "./WebApp";
 import { testSettings } from "../settings/settingsTestHarness";
+import { pluginEntry } from "../plugins/pluginTestHarness";
 
 const role: ClientRole = { id: "joye", name: "Joye", description: "", system_prompt: "", background: "",
   profile: { version: 1, character: { profile: "", personality: "", behavior_rules: "", response_constraints: "", nickname: "" } },
@@ -18,12 +19,17 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
-async function mountWebShell(roles: ClientRole[] = [role]) {
+async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = []) {
   let connections = 0;
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
   let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
+  let schemaRevision = "schema-one";
+  const report: ClientDiagnosticExport = { export_id: "report", epoch: "epoch", created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 600000).toISOString(), truncated: false, host_status: "omitted",
+    resource: { id: "report-resource", version: "one", kind: "file", name: "diagnostics.json", mime_type: "application/json",
+      size_bytes: 13, availability: "available", source_id: null, url: "https://shiori.example/api/resource/report" } };
   class Socket {
     static OPEN = 1;
     readyState = 1;
@@ -51,6 +57,15 @@ async function mountWebShell(roles: ClientRole[] = [role]) {
       if (request.method === "accounts.delete") accounts = [];
       const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
         : request.method === "settings.read" ? testSettings()
+        : request.method === "remote.status" ? { epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true, public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: "device", devices: [] }
+        : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host: null }
+        : request.method === "plugins.catalog" ? { epoch: "epoch", generation: 1, revision: "revision", plugins }
+        : request.method === "plugin.config.read" ? { epoch: "epoch", generation: 1, candidate_ref: plugins[0]?.candidate_ref, plugin_id: plugins[0]?.plugin_id,
+          schema_revision: schemaRevision, config_revision: "config", status: "editable", reason: "", schema: { type: "object", properties: { retry: { type: "integer", title: "Retry" } } },
+          values: { retry: 10 }, protected_fields: [], atomic_fields: [] }
+        : request.method === "diagnostics.export" ? report
+        : request.method === "diagnostics.release" ? { released: true }
+        : request.method === "resources.describe" ? { resources: [report.resource] }
         : request.method === "roles.modelOptions" ? { registrations: [] }
         : request.method === "accounts.list" ? { accounts }
         : request.method === "accounts.delete" ? { account_id: account.id, account_version: account.account_version }
@@ -67,7 +82,7 @@ async function mountWebShell(roles: ClientRole[] = [role]) {
   const previous = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, PropertyDescriptor> = {
     location: { get: () => window.location }, history: { get: () => window.history }, WebSocket: { value: Socket },
-    fetch: { value: async () => Response.json({ instance_id: "instance", device: { id: "device" } }) },
+    fetch: { value: async (url: string) => url.includes("/api/resource/") ? new Response("{\"safe\":true}") : Response.json({ instance_id: "instance", device: { id: "device" } }) },
   };
   for (const [name, descriptor] of Object.entries(globals)) {
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -94,7 +109,10 @@ async function mountWebShell(roles: ClientRole[] = [role]) {
     return <WebApp />;
   }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
+  return { view, methods, get connections() { return connections; }, changePluginSchema() {
+    schemaRevision = "replacement-schema";
+    deliverEvent({ type: "event", method: "plugin.config.updated", payload: { epoch: "epoch", candidate_ref: plugins[0]?.candidate_ref, schema_revision: schemaRevision, config_revision: "changed" }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
+  }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
     accounts = next;
     deliverEvent({ type: "event", method: "accounts.updated", payload: { account_id: account.id }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
   }, async cleanup() {
@@ -175,6 +193,32 @@ test("account browser Forward restores its exact destination", async () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     assert.match(dialog.textContent ?? "", /账号已失效/);
     assert.equal(dialog.querySelector("textarea"), null, "old history cannot edit a replacement incarnation");
+  } finally { await h.cleanup(); }
+});
+
+test("Web access edits use the common leave guard and browser history restores the exact section", async () => {
+  const h = await mountWebShell();
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    await act(async () => named("连接与设备").click());
+    const port = () => h.view.container.querySelector<HTMLInputElement>('[aria-label="后端接入端口"]');
+    assert.equal(port()?.value, "18765");
+    await changeInputValue(port()!, "18.");
+    await act(async () => named("模型").click());
+    assert.ok(named("放弃修改并离开"));
+    await act(async () => { named("取消").click(); await pause(); });
+    assert.equal(port()?.value, "18.");
+    assert.equal(window.history.state.settingsSection, "access");
+    await act(async () => named("还原").click());
+    await act(async () => { window.history.back(); await pause(); });
+    assert.equal(port(), null);
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.equal(port()?.value, "18765");
+    assert.equal(window.history.state.settingsSection, "access");
+    assert.equal(JSON.stringify(window.history.state).includes("18765"), false);
+    assert.equal(h.methods.includes("remote.configure"), false);
   } finally { await h.cleanup(); }
 });
 
@@ -291,5 +335,85 @@ test("the browser exposes every shared domain and guards account and nested phon
     assert.ok(h.methods.includes("phone.conversations.list"));
     assert.ok(h.methods.includes("phone.listening.defaults"));
     assert.equal("miraDesktop" in view.window, false);
+  } finally { await h.cleanup(); }
+});
+
+test("Web About keeps the same diagnostic report across route changes and saves through this browser", async () => {
+  const h = await mountWebShell(), downloads: Array<{ name: string; href: string }> = [];
+  const prototype = h.view.window.HTMLAnchorElement.prototype, originalClick = prototype.click;
+  prototype.click = function () { downloads.push({ name: this.download, href: this.href }); };
+  const button = (text: string) => {
+    const item = Array.from(h.view.container.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === text);
+    assert.ok(item, `missing button ${text}`); return item;
+  };
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    await act(async () => button("关于").click());
+    await act(async () => button("收集诊断报告").click());
+    assert.equal(h.methods.filter(method => method === "diagnostics.export").length, 1);
+    await act(async () => button("模型").click());
+    await act(async () => button("关于").click());
+    assert.ok(button("保存到当前设备"));
+    await act(async () => button("保存到当前设备").click());
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].name, "diagnostics.json");
+    assert.match(downloads[0].href, /^blob:/);
+    assert.match(h.view.container.textContent ?? "", /已发起浏览器下载/);
+    assert.equal(h.methods.filter(method => method === "diagnostics.export").length, 1);
+    assert.equal("miraDesktop" in h.view.window, false);
+  } finally { prototype.click = originalClick; await h.cleanup(); }
+});
+
+test("Web plugin details and exact config history share one overlay stack and preserve invalid drafts", async () => {
+  const plugin = { ...pluginEntry(), name: "Phone plugin", account_managed_schema: true };
+  const h = await mountWebShell([role], [plugin]);
+  const named = (text: string) => { const item = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === text); assert.ok(item, text); return item; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    await act(async () => named("插件").click());
+    const row = h.view.container.querySelector('[data-plugin-row="candidate-a"]'); assert.ok(row);
+    await act(async () => row.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
+    assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
+    const detailHistoryLength = window.history.length;
+    assert.equal(window.history.state.pluginEntryRef, "candidate-a");
+    await act(async () => { window.history.back(); await pause(); });
+    assert.equal(document.querySelector('[aria-label="关闭插件详情"]'), null);
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
+    assert.equal(window.history.length, detailHistoryLength);
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-plugin-action="uninstall"]')!.click());
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 2);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "Escape closes only the nested package confirmation");
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-plugin-action="uninstall"]')!.click());
+    await act(async () => { window.history.back(); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "browser Back consumes only the package confirmation entry");
+    assert.equal(h.methods.includes("plugins.uninstall"), false);
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭插件详情"]')!.click(); await pause(); });
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Phone plugin 通用配置"]')!.click());
+    const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Retry"]');
+    assert.equal(input()?.value, "10", "account-managed actual schemas remain available in the browser");
+    assert.deepEqual(window.history.state.pluginConfig, { epoch: "epoch", candidateRef: "candidate-a", schemaRevision: "schema-one" });
+    await changeInputValue(input()!, "18.");
+    await act(async () => { window.history.back(); await pause(); });
+    assert.match(document.body.textContent ?? "", /未保存修改会被丢弃/);
+    await act(async () => named("取消").click());
+    assert.equal(input()?.value, "18.");
+    assert.equal(JSON.stringify(window.history.state).includes("18."), false);
+    await act(async () => { window.history.back(); await pause(); });
+    await act(async () => { named("放弃修改并离开").click(); await pause(); });
+    assert.equal(input(), null);
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.equal(input()?.value, "10");
+    await act(async () => { window.history.back(); await pause(); });
+    await act(async () => h.changePluginSchema());
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.equal(window.history.state.pluginConfig.schemaRevision, "schema-one");
+    assert.match(document.body.textContent ?? "", /配置结构已变化/);
+    assert.equal(h.methods.includes("plugin.config.patch"), false);
+    assert.equal("miraDesktop" in h.view.window, false);
   } finally { await h.cleanup(); }
 });

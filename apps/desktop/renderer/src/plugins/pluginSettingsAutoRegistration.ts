@@ -11,7 +11,7 @@ const PARENT_SECTION_ID = "plugins";
  * registry (which has no origin-reading API on purpose — origin is an
  * internal bookkeeping detail).
  */
-const autoRegisteredIds = new Set<string>();
+const autoRegisteredIds = new Map<string, { candidateRef: string | null; Component: ReturnType<typeof createPluginSchemaSettingsSection> }>();
 
 /**
  * Plugin ids this module has already warned about once, for a genuine
@@ -51,13 +51,13 @@ const conflictWarnedIds = new Set<string>();
  * (via `PluginUiRegistry.unregisterPlugin`) — no parallel teardown path.
  */
 export function synchronizePluginSettingsAutoRegistration(
-  plugins: Array<Pick<PluginSummary, "id" | "name" | "hasConfigSchema"> & Partial<Pick<PluginSummary, "inject">>>,
+  plugins: Array<Pick<PluginSummary, "id" | "name" | "hasConfigSchema"> & Partial<Pick<PluginSummary, "inject" | "candidateRef">>>,
 ): void {
   // A plugin's own full unload (`unregisterPlugin`) may already have
   // removed this entry from the registry; forget it here too so a later
   // re-registration for the same id is not mistaken for "already ours".
-  for (const pluginId of autoRegisteredIds) {
-    if (!pluginUiRegistry.getSettingsSubsection(PARENT_SECTION_ID, pluginId)) {
+  for (const [pluginId, registration] of autoRegisteredIds) {
+    if (pluginUiRegistry.getSettingsSubsection(PARENT_SECTION_ID, pluginId)?.Component !== registration.Component) {
       autoRegisteredIds.delete(pluginId);
     }
   }
@@ -70,7 +70,7 @@ export function synchronizePluginSettingsAutoRegistration(
   for (const pluginId of conflictWarnedIds) {
     if (!eligibleIds.has(pluginId)) conflictWarnedIds.delete(pluginId);
   }
-  for (const pluginId of autoRegisteredIds) {
+  for (const pluginId of autoRegisteredIds.keys()) {
     if (!eligibleIds.has(pluginId)) {
       pluginUiRegistry.unregisterSettingsSubsection(PARENT_SECTION_ID, pluginId);
       autoRegisteredIds.delete(pluginId);
@@ -78,7 +78,13 @@ export function synchronizePluginSettingsAutoRegistration(
   }
 
   for (const plugin of plugins) {
-    if (!hasAutoSettings(plugin) || autoRegisteredIds.has(plugin.id)) continue;
+    if (!hasAutoSettings(plugin)) continue;
+    const candidateRef = plugin.candidateRef ?? null;
+    if (autoRegisteredIds.has(plugin.id)) {
+      if (autoRegisteredIds.get(plugin.id)?.candidateRef === candidateRef) continue;
+      pluginUiRegistry.unregisterSettingsSubsection(PARENT_SECTION_ID, plugin.id);
+      autoRegisteredIds.delete(plugin.id);
+    }
     if (pluginUiRegistry.getSettingsSubsection(PARENT_SECTION_ID, plugin.id)) {
       // A hand-written settings.section already claimed this id — it wins,
       // visibly (not a silent overwrite): AC 6. Warned once per id per
@@ -92,15 +98,16 @@ export function synchronizePluginSettingsAutoRegistration(
     // Label falls back through the manifest chain the backend already
     // implements (display_name, then the record name, which itself falls
     // back to the plugin id) — see PluginSummary.name / issue #230 AC 5.
+    const Component = createPluginSchemaSettingsSection(plugin.id, candidateRef);
     pluginUiRegistry.registerSettingsSubsection({
       slot: "settings.subsection",
       parentId: PARENT_SECTION_ID,
       id: plugin.id,
       label: plugin.name || plugin.id,
       pluginId: plugin.id,
-      Component: createPluginSchemaSettingsSection(plugin.id),
+      Component,
     });
-    autoRegisteredIds.add(plugin.id);
+    autoRegisteredIds.set(plugin.id, { candidateRef, Component });
   }
 }
 

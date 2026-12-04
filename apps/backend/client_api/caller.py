@@ -23,9 +23,9 @@ class ClientCaller:
     connection_id: str | None = None
 
     @classmethod
-    def local_owner(cls) -> "ClientCaller":
+    def local_owner(cls, connection_id: str | None = None) -> "ClientCaller":
         """Only the authenticated private transport constructs local owners."""
-        return cls("local_owner", "local", lambda: None)
+        return cls("local_owner", "local", lambda: None, connection_id=connection_id)
 
     @classmethod
     def internal(

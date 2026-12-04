@@ -26,7 +26,12 @@ from desktop_bridge.runtime.apply import RuntimeApplyError, RuntimeSettingsAppli
 from desktop_bridge.runtime.desktop_presence import report_desktop_presence
 from desktop_bridge.runtime.factory import build_desktop_service
 from desktop_bridge.runtime.plugin_config import RuntimePluginConfig
+from desktop_bridge.runtime.plugin_config_public import (
+    PublicPluginConfig,
+    safe_config_failure,
+)
 from desktop_bridge.runtime.plugin_management import RuntimePluginManagement
+from desktop_bridge.runtime.plugin_public import safe_plugin_failure
 from desktop_bridge.runtime.role_tasks import RuntimeRoleTasks
 from desktop_bridge.runtime.settings_form import settings_form_write
 from desktop_bridge.runtime.settings_requests import handle_settings_request
@@ -63,6 +68,9 @@ class ReloadableDesktopService:
         self.role_tasks = RuntimeRoleTasks(app, roles)
         self.plugin_config = RuntimePluginConfig(app, self.settings)
         self.plugin_management = RuntimePluginManagement(app, self.settings)
+        self.public_plugin_config = PublicPluginConfig(
+            self.plugin_config, self.plugin_management.catalog
+        )
         lease = app.pin()
         self._current = _ServiceGeneration(
             build_desktop_service(lease.core, roles), lease
@@ -146,6 +154,10 @@ class ReloadableDesktopService:
         """Resolve only card snapshots owned by the current service generation."""
         return self._current.service.resolve_client_card_resource(owner, scope)
 
+    def borrow_client_card_resource(self, owner, scope):
+        """Return the exact original resource owner's balanced release closure."""
+        return self._current.service.borrow_client_card_resource(owner, scope)
+
     async def handle(self, request, *, emit_event):
         """Pins ordinary requests and applies settings without replacing the endpoint."""
         method = str(request.get("method") or "")
@@ -186,18 +198,38 @@ class ReloadableDesktopService:
         if policy.handler is Handler.PLUGIN_CONFIG:
 
             async def compute_plugin_config_result():
-                result = (
-                    self.plugin_config.get(payload)
-                    if method == "plugin.config.get"
-                    else await self.plugin_config.set(
-                        payload,
-                        prepare_service=self._prepare,
-                        publish_service=self._publish,
+                if method == "plugin.config.get":
+                    return self.plugin_config.get(payload)
+                if method == "plugin.config.read":
+                    return self.public_plugin_config.read(payload["candidate_ref"])
+                if method == "plugin.config.operation":
+                    return self.public_plugin_config.operation(
+                        payload["operation_id"], payload["expected_epoch"]
                     )
+                write = {
+                    "plugin.config.set": self.plugin_config.set,
+                    "plugin.config.patchLocal": self.plugin_config.patch_local,
+                    "plugin.config.patch": self.public_plugin_config.patch,
+                }[method]
+                result = await write(
+                    payload,
+                    prepare_service=self._prepare,
+                    publish_service=self._publish,
                 )
-
-                if method == "plugin.config.set":
-                    await self._announce_plugin_write(request_id, result)
+                await self._announce_plugin_write(request_id, result)
+                notice = self.public_plugin_config.invalidation(
+                    candidate_ref=payload.get("candidate_ref"),
+                    plugin_id=payload.get("plugin_id"),
+                )
+                if notice is not None:
+                    await self.publish_event(
+                        {
+                            "id": request_id,
+                            "type": "event",
+                            "method": "plugin.config.updated",
+                            "payload": notice,
+                        }
+                    )
                 return result
 
             return await self._respond_or_apply_error(
@@ -206,6 +238,35 @@ class ReloadableDesktopService:
         if policy.handler is Handler.PLUGIN_MANAGEMENT:
 
             async def compute_plugin_management_result():
+                if method in {
+                    "plugins.catalog",
+                    "plugins.operation",
+                    "plugins.enable",
+                    "plugins.trust.confirm",
+                } or method.startswith("plugins.packages."):
+                    try:
+                        result = await self.plugin_management.public.handle(
+                            method,
+                            payload,
+                            prepare_service=self._prepare,
+                            publish_service=self._publish,
+                        )
+                        if (
+                            method in {"plugins.enable", "plugins.trust.confirm"}
+                            or method == "plugins.packages.uninstall"
+                        ):
+                            await self._announce_plugin_write(
+                                request_id,
+                                {**result, "generation": self.app.generation},
+                            )
+                        return result
+                    finally:
+                        if method not in {
+                            "plugins.catalog",
+                            "plugins.operation",
+                            "plugins.packages.describe",
+                        }:
+                            await self._notify_catalog(request_id)
                 if method == "plugins.list":
                     return self.plugin_management.list(payload)
                 if method == "memory.provider":
@@ -219,6 +280,7 @@ class ReloadableDesktopService:
                         publish_service=self._publish,
                     )
                     await self._announce_plugin_write(request_id, result)
+                    await self._notify_catalog(request_id)
                     return result
                 if (
                     method.startswith("plugins.install.")
@@ -236,10 +298,12 @@ class ReloadableDesktopService:
                     await self._notify_applied(
                         request_id, {**result, "generation": self.app.generation}
                     )
+                    await self._notify_catalog(request_id)
                     return result
                 if method == "plugins.activation.report":
                     result = await self.plugin_management.report_activation(payload)
                     if result["changed"]:
+                        await self._notify_catalog(request_id)
                         await self.publish_event(
                             {
                                 "id": request_id,
@@ -278,6 +342,7 @@ class ReloadableDesktopService:
                     publish_service=self._publish,
                 )
                 await self._announce_plugin_write(request_id, result)
+                await self._notify_catalog(request_id)
                 return result
 
             return await self._respond_or_apply_error(
@@ -496,12 +561,27 @@ class ReloadableDesktopService:
                 "payload": {},
             }
         )
+        await self._notify_catalog(operation_id)
         # Replacement also fires for rollback. Only an established committed
         # receipt invalidates public settings; private restoration events stay intact.
         if self.settings.operation(operation_id, PROCESS_EPOCH)["found"]:
             await self._notify_applied(
                 operation_id, {"generation": generation, "changed": False}
             )
+
+    async def _notify_catalog(self, request_id: str) -> None:
+        """Publish a safe invalidation from the actual current catalog projection."""
+        catalog = self.plugin_management.public_catalog()
+        await self.publish_event(
+            {
+                "id": request_id,
+                "type": "event",
+                "method": "plugins.catalog.updated",
+                "payload": {
+                    key: catalog[key] for key in ("epoch", "generation", "revision")
+                },
+            }
+        )
 
     async def _respond_or_apply_error(self, request_id: str, method: str, compute):
         """Runs one SETTINGS/PLUGIN_CONFIG/PLUGIN_MANAGEMENT handler.
@@ -514,7 +594,22 @@ class ReloadableDesktopService:
         try:
             result = await compute()
             return BridgeResponse(request_id, "response", method, result)
-        except RuntimeApplyError as exc:
+        except Exception as exc:
+            if method in {
+                "plugin.config.read",
+                "plugin.config.patch",
+                "plugin.config.operation",
+            }:
+                exc = safe_config_failure(exc)
+            elif method in {
+                "plugins.catalog",
+                "plugins.operation",
+                "plugins.enable",
+                "plugins.trust.confirm",
+            } or method.startswith("plugins.packages."):
+                exc = safe_plugin_failure(exc)
+            elif not isinstance(exc, RuntimeApplyError):
+                raise
             return BridgeResponse(
                 request_id,
                 "response",
@@ -620,6 +715,7 @@ class ReloadableDesktopService:
 
     async def aclose(self) -> None:
         """Cancels tasks only when the desktop bridge itself is shutting down."""
+        self.plugin_management.packages.public.close()
         self._listeners.clear()
         self._retirements.cancel_all()
         await self._retirements.drain()

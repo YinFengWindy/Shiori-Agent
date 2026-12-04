@@ -124,7 +124,7 @@ export function registerDesktopIpcHandlers(
   let previouslyActivePluginIds = new Set<string>();
   host.handle("desktop:application-session-id", () => applicationSessionId);
   host.handle("desktop:invoke", async (_event, request: { method: string; payload: Record<string, unknown> }) => {
-    if (request.method === "files.importLocal" || request.method === "resources.resolveLocal") throw new Error("此操作仅限原生文件适配器");
+    if (request.method === "files.importLocal" || request.method === "resources.resolveLocal" || request.method === "resources.borrowLocal" || request.method === "resources.releaseLocal") throw new Error("此操作仅限原生文件适配器");
     // Host TOML access remains main-only. A plugin's scoped `<id>.runtime.status`
     // is a different contract and continues through its existing RPC owner.
     if (request.method === "runtime.status" || request.method === "runtime.apply") throw new Error("请通过结构化设置接口访问实例配置");

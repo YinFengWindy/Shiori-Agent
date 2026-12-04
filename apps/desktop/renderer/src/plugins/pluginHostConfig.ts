@@ -4,13 +4,12 @@ import { pluginConfigChanges, type PluginConfigChanges } from "./pluginConfigCha
 
 /**
  * `host.config` bound to one plugin (#505): reads and saves only that
- * plugin's `[plugins.<id>]` table through `plugin.config.get` / `set`, the
- * same bridge methods as its page in 设置 › 插件, and publishes each stored
- * result so that page refreshes.
+ * plugin's `[plugins.<id>]` table through private get / atomic patch, and
+ * publishes each full stored result to the existing private subscribers.
  */
 export function createPluginHostConfig(
   pluginId: string,
-  client: Pick<PluginBridgeClient, "getConfig" | "setConfig"> = createPluginBridgeClient(),
+  client: Pick<PluginBridgeClient, "getConfig" | "patchConfig"> = createPluginBridgeClient(),
   changes: PluginConfigChanges = pluginConfigChanges,
 ): PluginHostConfig {
   let previous: Promise<PluginConfigValues | undefined> = Promise.resolve(undefined);
@@ -19,12 +18,10 @@ export function createPluginHostConfig(
       return (await client.getConfig(pluginId)).values;
     },
     save(patch) {
-      // One save at a time, each merged over what the previous one stored:
-      // `plugin.config.set` replaces the whole table, so two saves merged over
-      // the same read would drop one another's fields.
+      // Preserve per-service ordering; the backend's existing settings lock
+      // owns the merge across every other SDK instance and client.
       const saved = previous.then(async () => {
-        const current = await client.getConfig(pluginId);
-        const result = await client.setConfig(pluginId, { ...current.values, ...patch }, { operationId: crypto.randomUUID() });
+        const result = await client.patchConfig(pluginId, patch, { operationId: crypto.randomUUID() });
         changes.publish(pluginId, result.values, service);
         return result.values;
       });

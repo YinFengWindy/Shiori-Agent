@@ -3,9 +3,20 @@ import type { ClientEditorIdentity } from "../navigation/clientLeaveGuard";
 import { isRecord } from "../shared/isRecord";
 import type { AccountTarget } from "../accounts/accountsController";
 import type { RoleDetailTabId } from "../roles/RoleDetailTabs";
+import type { PluginConfigTarget } from "../plugins/pluginConfigController";
 
 /** The browser shell's currently implemented destinations. */
-export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone"; account?: AccountTarget; roleTab?: RoleDetailTabId };
+export type WebSettingsSection = "models" | "advanced" | "appearance" | "identities" | "access" | "about" | "plugins";
+/** Route identity contains only the selected settings section, never its editor data. */
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone"; account?: AccountTarget; roleTab?: RoleDetailTabId; settingsSection?: WebSettingsSection; pluginConfig?: PluginConfigTarget; pluginEntryRef?: string };
+function isSettingsSection(value: unknown): value is WebSettingsSection {
+  return value === "models" || value === "advanced" || value === "appearance" || value === "identities" || value === "access" || value === "about" || value === "plugins";
+}
+function pluginTarget(value: unknown): value is PluginConfigTarget {
+  return isRecord(value) && typeof value.epoch === "string" && Boolean(value.epoch.trim())
+    && typeof value.candidateRef === "string" && Boolean(value.candidateRef.trim())
+    && typeof value.schemaRevision === "string" && Boolean(value.schemaRevision.trim());
+}
 /** The root route carries no hidden role or upload target. */
 export function webRoleListView(): WebViewState { return { kind: "roles-list", roleId: "", imageKey: "", draftId: "" }; }
 type Entry = WebViewState & { owner: "shiori-client"; lifetime: string; index: number; overlayToken: string };
@@ -15,6 +26,10 @@ type Transaction = { phase: "restoring" | "checking" | "replaying" | "closing"; 
 function destination(view: WebViewState): WebViewState {
   return { kind: view.kind, roleId: view.roleId, imageKey: view.imageKey, draftId: view.draftId,
     ...(view.tool ? { tool: view.tool } : {}),
+    ...(view.kind === "settings" && view.settingsSection ? { settingsSection: view.settingsSection } : {}),
+    ...(view.kind === "settings" && view.settingsSection === "plugins" ? view.pluginConfig
+      ? { pluginConfig: { epoch: view.pluginConfig.epoch, candidateRef: view.pluginConfig.candidateRef, schemaRevision: view.pluginConfig.schemaRevision } }
+      : view.pluginEntryRef ? { pluginEntryRef: view.pluginEntryRef } : {} : {}),
     ...(view.kind === "role-detail" && view.roleId ? {
       ...(view.roleTab ? { roleTab: view.roleTab } : {}),
       ...(view.account ? { account: { accountId: view.account.accountId, version: view.account.version } } : {}),
@@ -30,13 +45,21 @@ function entry(value: unknown, lifetime: string): Entry | null {
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
     || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets" && value.kind !== "settings")
     || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status" && value.tool !== "tasks" && value.tool !== "phone")
+    || (value.settingsSection !== undefined && (value.kind !== "settings" || !isSettingsSection(value.settingsSection)))
+    || (value.pluginConfig !== undefined && (value.kind !== "settings" || value.settingsSection !== "plugins" || !pluginTarget(value.pluginConfig)))
+    || (value.pluginEntryRef !== undefined && (value.kind !== "settings" || value.settingsSection !== "plugins" || value.pluginConfig !== undefined || typeof value.pluginEntryRef !== "string" || !value.pluginEntryRef.trim()))
     || (value.roleTab !== undefined && (value.kind !== "role-detail" || !value.roleId || typeof value.roleTab !== "string" || !["profile", "memory", "affection", "capabilities", "accounts"].includes(value.roleTab)))
     || (value.account !== undefined && (value.kind !== "role-detail" || !value.roleId || !isRecord(value.account)
       || typeof value.account.accountId !== "string" || !value.account.accountId.trim() || typeof value.account.version !== "string" || !value.account.version.trim()))
     || typeof value.draftId !== "string" || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
   const roleTab = value.roleTab === "profile" || value.roleTab === "memory" || value.roleTab === "affection" || value.roleTab === "capabilities" || value.roleTab === "accounts" ? value.roleTab : undefined;
   const account = isRecord(value.account) && typeof value.account.accountId === "string" && typeof value.account.version === "string" ? { accountId: value.account.accountId, version: value.account.version } : undefined;
-  return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken, ...(value.tool ? { tool: value.tool } : {}), ...(roleTab ? { roleTab } : {}), ...(account ? { account } : {}) };
+  return { owner: "shiori-client", lifetime, index: value.index, ...destination({ kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey,
+    ...(value.tool ? { tool: value.tool } : {}), ...(roleTab ? { roleTab } : {}), ...(account ? { account } : {}),
+    ...(isSettingsSection(value.settingsSection) ? { settingsSection: value.settingsSection } : {}),
+    ...(pluginTarget(value.pluginConfig) ? { pluginConfig: value.pluginConfig } : {}),
+    ...(typeof value.pluginEntryRef === "string" ? { pluginEntryRef: value.pluginEntryRef } : {}),
+  }), overlayToken: value.overlayToken };
 }
 
 /** Browser history transactions; shared navigation remains the only leave/overlay authority. */
@@ -69,7 +92,7 @@ export function createWebHistory(options: {
   function apply(target: Entry) {
     const tokens = options.navigation().overlays.getSnapshot();
     const token = tokens.includes(target.overlayToken) ? target.overlayToken : "";
-    restoringOverlay = Boolean((target.imageKey || target.tool || target.account) && !token);
+    restoringOverlay = Boolean((target.imageKey || target.tool || target.account || target.pluginEntryRef) && !token);
     current = { ...withDestination(target, target), overlayToken: token };
     entries.set(current.index, current);
     history.replaceState(current, "", options.url());
@@ -186,6 +209,22 @@ export function createWebHistory(options: {
     pop,
     openRole,
     openView,
+    openPluginEntry(pluginEntryRef: string) {
+      const view = options.view();
+      if (!live() || transaction || view.kind !== "settings" || view.settingsSection !== "plugins") return;
+      const next: WebViewState = { ...view, pluginEntryRef, pluginConfig: undefined };
+      void options.navigation().request({ retainedEditors: options.retainedEditors(next), commit() {
+        if (!live() || transaction) return;
+        options.commit(destination(next));
+        if (current.pluginEntryRef && current.overlayToken) replace(withDestination(current, next));
+      } }).catch(fail);
+    },
+    closePluginEntry() {
+      if (!live() || (transaction && transaction.phase !== "closing")) return;
+      const { pluginEntryRef, ...view } = options.view(); void pluginEntryRef;
+      if (transaction) transaction.target = withDestination(transaction.target, view);
+      options.commit(view);
+    },
     openAccount(account: AccountTarget) {
       if (!live() || transaction || options.view().kind !== "role-detail") return;
       const next: WebViewState = { ...options.view(), account, roleTab: "accounts" };

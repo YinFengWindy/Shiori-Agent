@@ -26,6 +26,7 @@ async def test_card_export_scope_and_resource_match_preview_and_release(local_br
         assert Path(refreshed.path).read_bytes() == exported
         assert refreshed.version == local.version
         assert local.name.endswith(".json")
+        lease = local_bridge.files.resources.borrow(ref, "device:one")
     finally:
         caller_scope.reset(token)
     token = caller_scope.set("device:two")
@@ -41,6 +42,9 @@ async def test_card_export_scope_and_resource_match_preview_and_release(local_br
         await exporter.release({"export_id": preview["export_id"]})
         with pytest.raises(FileNotFoundError):
             local_bridge.files.resources.local(ref, "device:one")
+        assert Path(local.path).exists() and lease.validate() == lease.resource
+        lease.release()
+        assert not Path(local.path).exists()
         assert service.role_store.get_role("mira") is not None
     finally:
         caller_scope.reset(token)

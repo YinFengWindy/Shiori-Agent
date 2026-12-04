@@ -7,6 +7,8 @@ import type { BridgeEvent } from "@yinfengwindy/shiori-sdk/contract";
 import { DesktopBridgeClient } from "./bridgeClient.js";
 import { parseBridgeEndpoint } from "./bridgeWebSocket.js";
 import { CLIENT_API_VERSION } from "./clientProtocol.generated.js";
+import { DesktopUpdateController } from "../updateController.js";
+import { NativeHostSupervisor } from "./nativeHostSupervisor.js";
 
 // A real child process and loopback WebSocket peer exercise the private stdout
 // bootstrap, masked client frames, authenticated RPCs and owner stdin lifetime.
@@ -17,6 +19,9 @@ import { createHash } from 'node:crypto';
 const token = 'private-process-secret-do-not-forward';
 const sockets = new Set();
 const requests = [];
+const nativeMode = false;
+const nativeFrames = [];
+const nativeCapability = 'separate-native-capability';
 let connections = 0;
 let authenticated = 0;
 function send(socket, frame) {
@@ -63,18 +68,24 @@ server.on('upgrade', (request, socket) => {
       const frame = JSON.parse(body.toString('utf8'));
       if (!ready) {
         if (frame.type !== 'auth' || frame.token !== token) { socket.destroy(); return; }
+        if (nativeMode && (frame.native?.capability !== nativeCapability || frame.native?.host_epoch !== 'main-epoch')) { socket.destroy(); return; }
         ready = true; authenticated++;
-        send(socket, {type: 'ready', protocol: 1, client_api_version: ${CLIENT_API_VERSION}, connection_id: 'connection-' + connections, epoch: 'test-epoch'});
+        send(socket, {type: 'ready', protocol: 1, client_api_version: ${CLIENT_API_VERSION}, connection_id: 'connection-' + connections, epoch: 'test-epoch',
+          ...(nativeMode ? {native: {protocol:1, host_ref:'stable-host', host_epoch:'main-epoch', lease_id:'lease-' + connections, registration_seq:frame.native.registration_seq}} : {})});
         continue;
       }
+      if (frame.type === 'native.reply' || frame.type === 'native.state') { nativeFrames.push(frame); continue; }
       requests.push(frame.method);
+      if (frame.method === 'native-probe') send(socket, {type:'native.request', protocol:1, backend_epoch:'test-epoch',
+        connection_id:'connection-' + connections, lease_id:'lease-' + connections, host_ref:'stable-host',host_epoch:'main-epoch',
+        request_id:'native-status', action:'host.status', params:{}});
       if (frame.method === 'disconnect') { socket.destroy(); return; }
       if (frame.method === 'block') continue;
       if (frame.method === 'exit') process.exit(7);
       if (frame.method === 'event') {
         send(socket, {type: 'event', id: 'changed', method: 'session.updated', payload: {text: '电脑事件'}});
       }
-      const payload = frame.method === 'stats' ? {requests, connections, authenticated}
+      const payload = frame.method === 'stats' ? {requests, connections, authenticated, nativeFrames}
         : frame.method === 'health' ? {ok: true} : frame.payload;
       send(socket, {type: 'response', id: frame.id, method: frame.method, payload, error: null});
     }
@@ -83,6 +94,7 @@ server.on('upgrade', (request, socket) => {
 server.listen(0, '127.0.0.1', () => {
   process.stdout.write(JSON.stringify({type: 'event', id: 'bridge-listening', method: 'bridge.listening', payload: {
     url: 'ws://127.0.0.1:' + server.address().port + '/bridge', token, protocol: 1,
+    ...(nativeMode ? {native:{protocol:1, capability:nativeCapability, expected_host_epoch:'main-epoch'}} : {}),
   }}) + '\n');
 });
 process.stdin.resume();
@@ -92,7 +104,7 @@ process.stdin.on('end', () => {
 });
 `;
 
-async function withClient(run: (client: DesktopBridgeClient, events: BridgeEvent[]) => Promise<void>, script = probe) {
+async function withClient(run: (client: DesktopBridgeClient, events: BridgeEvent[]) => Promise<void>, script = probe, nativeHost?: NativeHostSupervisor) {
   const directory = mkdtempSync(join(tmpdir(), "shiori-websocket-"));
   const path = join(directory, "probe.mjs");
   writeFileSync(path, script, "utf8");
@@ -102,6 +114,7 @@ async function withClient(run: (client: DesktopBridgeClient, events: BridgeEvent
     cwd: directory,
   });
   const events: BridgeEvent[] = [];
+  if (nativeHost) client.setNativeHost(nativeHost);
   client.on("event", (event: BridgeEvent) => events.push(event));
   try {
     await client.start();
@@ -179,4 +192,27 @@ test("bootstrap validation rejects non-loopback and credential-bearing endpoints
   for (const url of ["ws://example.com:8000/bridge", "ws://127.0.0.1:8000/bridge?token=secret", "ws://user:secret@127.0.0.1:8000/bridge"]) {
     assert.throws(() => parseBridgeEndpoint({ type: "event", method: "bridge.listening", payload: { url, token: "secret", protocol: 1 } }), /private loopback/);
   }
+});
+
+test("native bootstrap and fixed control frames stay outside ordinary event and RPC delivery", { timeout: 10_000 }, async () => {
+  const updater = new DesktopUpdateController({ version: "1.0.0", engine: null, publish: () => undefined, onError: () => undefined });
+  const host = new NativeHostSupervisor({ hostEpoch: "main-epoch", updater,
+    restartBackend: async () => assert.fail("status cannot restart"), relaunchApplication: () => assert.fail("status cannot relaunch"),
+    collectDiagnostics: () => ({ rows: [], truncated: false }),
+  });
+  try {
+    await withClient(async (client, events) => {
+      await client.invoke({ method: "native-probe", payload: {} });
+      const stats = await client.invoke({ method: "stats", payload: {} });
+      const frames = stats.payload?.nativeFrames;
+      assert.ok(Array.isArray(frames));
+      assert.ok(frames.some((frame) => frame.type === "native.reply" && frame.action === "host.status" && frame.result.phase === "unsupported"));
+      assert.ok(frames.some((frame) => frame.type === "native.state"));
+      assert.equal(JSON.stringify(events).includes("native"), false);
+      assert.equal(JSON.stringify(client.getConnectionIdentity()).includes("lease"), false);
+      assert.equal(JSON.stringify(events).includes("capability"), false);
+      const echoed = await client.invoke({ method: "echo", payload: { type: "native.request", action: "application.relaunch" } });
+      assert.deepEqual(echoed.payload, { type: "native.request", action: "application.relaunch" });
+    }, probe.replace("const nativeMode = false;", "const nativeMode = true;"), host);
+  } finally { host.dispose(); updater.dispose(); }
 });

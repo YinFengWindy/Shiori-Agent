@@ -30,6 +30,7 @@ class ClientFiles:
         sessions: Any,
         *,
         card_resource=None,
+        card_borrow=None,
         conversations=None,
     ) -> None:
         self.workspace = workspace.resolve()
@@ -40,6 +41,7 @@ class ClientFiles:
             sessions,
             uploads=self.uploads,
             card_resource=card_resource,
+            card_borrow=card_borrow,
             conversations=conversations,
         )
 
@@ -80,7 +82,10 @@ class ClientFiles:
                 raise ValueError("角色草稿标识无效")
             if self.resources.roles.get_role(role_draft_id) is not None:
                 raise ValueError("角色草稿已创建")
-        elif purpose != "role_card" and self.resources.roles.get_role(role_id) is None:
+        elif (
+            purpose not in {"role_card", "plugin_package"}
+            and self.resources.roles.get_role(role_id) is None
+        ):
             raise ValueError("角色不存在")
         identifier, _, _ = await self.uploads.receive(
             chunks,

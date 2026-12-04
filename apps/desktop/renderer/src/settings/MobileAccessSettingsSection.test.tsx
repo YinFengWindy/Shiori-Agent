@@ -1,80 +1,97 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act } from "react";
-import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
-import { deviceFixture, mobileAccessTestHost, mobileButton } from "./mobileAccessTestFixtures";
+import React, { act } from "react";
+import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { ClientApiError } from "../../../../client/src/api/clientApi";
+import type { ClientRemoteStatus } from "../../../../client/src/api/responses.generated";
+import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { ClientNavigationProvider, useClientNavigation } from "../../../../client/src/navigation/ClientNavigation";
+import { createRemoteAccessController } from "../../../../client/src/access/remoteAccessController";
+import { roleHarness, testHost } from "../../../../client/src/roles/roleTestHarness";
+import { DesktopAccessProvider } from "./DesktopAccessContext";
 
-async function loadSection() {
-  const bootstrap = await mountTestComponent(null);
+const status = (): ClientRemoteStatus => ({ epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true,
+  public_origin: "https://shiori.example.com", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null,
+  current_device_id: null, devices: [{ id: "phone", name: "Android", platform: "android", created_at: "", last_seen_at: "", expires_at: "", online: true }] });
+function button(root: ParentNode, text: string) { const value = Array.from(root.querySelectorAll("button")).find(item => item.textContent?.trim() === text); assert.ok(value, `button ${text}`); return value; }
+async function setup() {
+  const view = await mountTestComponent(null);
   const { MobileAccessSettingsSection } = await import("./MobileAccessSettingsSection");
-  await bootstrap.cleanup();
-  return MobileAccessSettingsSection;
+  const harness = roleHarness(), owner = createRemoteAccessController(harness.services);
+  harness.services.sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
+  let current = status();
+  function Root() {
+    const navigation = useClientNavigation({ lifetime: "desktop-access", editorSources: [owner.editorSource] });
+    return <ClientApplicationProvider services={harness.services}><ClientHostProvider host={testHost()}><ClientNavigationProvider navigation={navigation}>
+      <DesktopAccessProvider owner={owner}><MobileAccessSettingsSection /></DesktopAccessProvider>
+    </ClientNavigationProvider></ClientHostProvider></ClientApplicationProvider>;
+  }
+  owner.connect(true);
+  await view.render(<Root />);
+  async function readback(next = current) {
+    current = next;
+    await act(async () => {
+      while (harness.pending.some(call => call.method === "remote.status")) (await harness.next("remote.status")).ok(current);
+    });
+  }
+  await readback();
+  return { ...harness, owner, view, readback, async cleanup() { await view.cleanup(); owner.dispose(); } };
 }
 
-async function edit(input: HTMLInputElement, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
-test("disabling access uses the saved address even with an invalid draft, and hides its invitation", async () => {
-  const Section = await loadSection();
-  const host = mobileAccessTestHost();
-  const view = await mountTestComponent(<Section />, { windowGlobals: { miraDesktop: host.miraDesktop } });
+test("native shared access disables only the saved listener despite invalid draft fields and clears its invitation", async () => {
+  const h = await setup();
   try {
-    await act(async () => mobileButton(view.container, "生成配对二维码").click());
-    assert.ok(view.container.querySelector('img[alt="手机配对二维码"]'));
-    const address = view.container.querySelector<HTMLInputElement>('input[aria-label="外网地址"]');
-    assert.ok(address);
-    await edit(address, "broken address");
-    await act(async () => view.container.querySelector<HTMLButtonElement>('[role="switch"]')?.click());
-    assert.equal(host.state.status.enabled, false);
-    assert.equal(host.state.status.public_origin, "https://shiori.example.com");
-    assert.equal(view.container.querySelector('img[alt="手机配对二维码"]'), null);
-    assert.equal(view.container.querySelector('[role="switch"]')?.getAttribute("aria-checked"), "false");
-  } finally { await view.cleanup(); }
+    await act(async () => button(h.view.container, "生成配对二维码").click());
+    await act(async () => (await h.next("remote.pairing.create")).ok({ pairing_id: "ticket", pairing_url: "https://shiori.example.com/#synthetic",
+      qr_data_url: "data:image/png;base64,synthetic", expires_at: new Date(Date.now() + 300000).toISOString() }));
+    assert.ok(h.view.container.querySelector("img"));
+    await changeInputValue(h.view.container.querySelector<HTMLInputElement>('[aria-label="外网地址"]')!, "invalid-origin");
+    await changeInputValue(h.view.container.querySelector<HTMLInputElement>('[aria-label="后端接入端口"]')!, "18.");
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
+    await act(async () => button(dialog, "确认更改").click());
+    const write = await h.next("remote.configure");
+    assert.deepEqual(write.payload.patch, { enabled: false });
+    await act(async () => write.ok({ operation_id: write.payload.operation_id, epoch: "epoch", revision: "revision-2", applied: true, listener_state: "disabled" }));
+    await h.readback({ ...status(), enabled: false, revision: "revision-2", listener_state: "disabled" });
+    assert.equal(h.owner.getSnapshot().pairing, null);
+    assert.equal(h.owner.getSnapshot().status?.public_origin, "https://shiori.example.com");
+  } finally { await h.cleanup(); }
 });
 
-test("revocation failure keeps the device and dialog; retry revokes the selected device and refreshes the list", async () => {
-  const Section = await loadSection();
-  const host = mobileAccessTestHost();
-  host.state.status.devices = [deviceFixture()];
-  host.state.revokeError = "设备记录未能保存";
-  const view = await mountTestComponent(<Section />, { windowGlobals: { miraDesktop: host.miraDesktop } });
+test("native shared access retains a rejected revoke confirmation and retries the exact selected device", async () => {
+  const h = await setup();
   try {
-    await act(async () => mobileButton(view.container, "撤销").click());
-    assert.equal(host.state.status.devices.length, 1);
-    const dialog = document.querySelector('[role="dialog"]');
-    assert.ok(dialog);
-    await act(async () => mobileButton(dialog, "撤销设备").click());
-    assert.equal(host.state.status.devices.length, 1);
+    await act(async () => button(h.view.container, "撤销").click());
+    let dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
+    await act(async () => button(dialog!, "撤销设备").click());
+    const first = await h.next("remote.devices.revoke");
+    await act(async () => first.reject(new ClientApiError("设备记录未能保存", "rejected", "rejected")));
+    dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
     assert.match(dialog.textContent ?? "", /设备记录未能保存/);
-    host.state.revokeError = "";
-    await act(async () => mobileButton(dialog, "撤销设备").click());
-    assert.equal(host.state.status.devices.length, 0);
-    assert.equal(view.container.querySelector("li"), null);
-  } finally { await view.cleanup(); }
+    assert.equal(h.owner.getSnapshot().status?.devices.length, 1);
+    await act(async () => button(dialog!, "撤销设备").click());
+    const retry = await h.next("remote.devices.revoke");
+    assert.equal(retry.payload.device_id, "phone");
+    await act(async () => retry.ok({ operation_id: retry.payload.operation_id, epoch: "epoch", revision: "revision-2", applied: true, listener_state: "listening", device_id: "phone" }));
+    await h.readback({ ...status(), revision: "revision-2", devices: [] });
+    assert.equal(h.owner.getSnapshot().status?.devices.length, 0);
+  } finally { await h.cleanup(); }
 });
 
-test("changing the origin requires confirming that paired devices will lose access", async () => {
-  const Section = await loadSection();
-  const host = mobileAccessTestHost();
-  host.state.status.devices = [deviceFixture()];
-  const view = await mountTestComponent(<Section />, { windowGlobals: { miraDesktop: host.miraDesktop } });
+test("native shared access confirms an origin change before issuing the common configured patch", async () => {
+  const h = await setup();
   try {
-    const address = view.container.querySelector<HTMLInputElement>('input[aria-label="外网地址"]');
-    assert.ok(address);
-    await edit(address, "https://phone.example.com");
-    await act(async () => view.container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    assert.equal(host.state.status.public_origin, "https://shiori.example.com");
-    const dialog = document.querySelector('[role="dialog"]');
-    assert.ok(dialog);
-    await act(async () => mobileButton(dialog, "更改地址").click());
-    assert.equal(host.state.status.public_origin, "https://phone.example.com");
-    assert.equal(host.state.status.devices.length, 0);
-    await act(async () => mobileButton(view.container, "检查外网连接").click());
-    assert.match(view.container.textContent ?? "", /外网入口不可达/);
-    assert.equal(view.container.querySelector('img[alt="手机配对二维码"]'), null);
-  } finally { await view.cleanup(); }
+    await changeInputValue(h.view.container.querySelector<HTMLInputElement>('[aria-label="外网地址"]')!, "https://phone.example.com");
+    await act(async () => h.view.container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    assert.equal(h.pending.some(call => call.method === "remote.configure"), false);
+    const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
+    await act(async () => button(dialog, "确认更改").click());
+    const write = await h.next("remote.configure");
+    assert.deepEqual(write.payload.patch, { public_origin: "https://phone.example.com" });
+    await act(async () => write.ok({ operation_id: write.payload.operation_id, epoch: "epoch", revision: "revision-2", applied: true, listener_state: "listening" }));
+    await h.readback({ ...status(), revision: "revision-2", public_origin: "https://phone.example.com", devices: [] });
+    assert.equal(h.owner.getSnapshot().status?.public_origin, "https://phone.example.com");
+  } finally { await h.cleanup(); }
 });

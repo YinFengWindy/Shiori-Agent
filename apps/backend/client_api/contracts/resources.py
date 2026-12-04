@@ -3,7 +3,7 @@
 from typing import Literal
 from .base import ClientDTO
 
-FilePurpose = Literal["chat", "role_asset", "role_card"]
+FilePurpose = Literal["chat", "role_asset", "role_card", "plugin_package"]
 
 
 class ClientResource(ClientDTO):
@@ -106,8 +106,18 @@ class RoleCardFileContext(ClientDTO):
     purpose: Literal["role_card"]
 
 
+class PluginPackageFileContext(ClientDTO):
+    """One package preparation independent of any role."""
+
+    purpose: Literal["plugin_package"]
+
+
 ClientFileContext = (
-    ChatFileContext | RoleFileContext | RoleDraftFileContext | RoleCardFileContext
+    ChatFileContext
+    | RoleFileContext
+    | RoleDraftFileContext
+    | RoleCardFileContext
+    | PluginPackageFileContext
 )
 
 

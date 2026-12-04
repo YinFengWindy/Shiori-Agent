@@ -182,6 +182,20 @@ class _ProcessingMixin:
     def active_turn_states(self) -> dict[str, TurnInterruptState]:
         return self._active_turn_states
 
+    def activity_snapshot(self) -> tuple:
+        """Current tracked turn identities without prompt, thinking or tool payloads."""
+        return tuple(
+            (
+                id(task),
+                state.interrupted_at,
+                state.session_key,
+                str(state.original_metadata.get("role_id") or "") or None,
+            )
+            for key, task in self._active_tasks.items()
+            if not task.done()
+            and (state := self._active_turn_states.get(key)) is not None
+        )
+
     def stop(self) -> None:
         self._running = False
         logger.info("AgentLoop 停止")

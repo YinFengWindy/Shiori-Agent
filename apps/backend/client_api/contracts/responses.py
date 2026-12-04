@@ -3,6 +3,7 @@
 from .domains import DOMAIN_RESPONSE_MODELS
 from .phone import PHONE_RESPONSE_MODELS
 from .memory import MEMORY_RESPONSE_MODELS
+from .management import INSTANCE_RESPONSE_MODELS
 from typing import Any, Literal
 
 from pydantic import RootModel
@@ -130,6 +131,7 @@ class ClientCancelResult(ClientDTO):
 
 
 RESPONSE_MODELS = {
+    **INSTANCE_RESPONSE_MODELS,
     **DOMAIN_RESPONSE_MODELS,
     **PHONE_RESPONSE_MODELS,
     **MEMORY_RESPONSE_MODELS,

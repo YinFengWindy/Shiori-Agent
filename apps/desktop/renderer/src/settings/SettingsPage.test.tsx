@@ -12,7 +12,19 @@ import { createClientSessionStore } from "../../../../client/src/session/clientS
 import { createClientResources } from "../../../../client/src/resources/clientResources";
 import { createDesktopClientApi } from "../client/desktopClientApi";
 import { useSettingsSubsectionMemory } from "./useSettingsSubsectionMemory";
-import { mobileAccessTestHost } from "./mobileAccessTestFixtures";
+import { useInstanceController } from "../../../../client/src/instance/useInstance";
+import { useDiagnosticsController } from "../../../../client/src/diagnostics/useDiagnostics";
+import { testHost } from "../../../../client/src/roles/roleTestHarness";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { DesktopInstanceProvider } from "./DesktopInstanceContext";
+import { useRemoteAccessController } from "../../../../client/src/access/useRemoteAccess";
+import { DesktopAccessProvider } from "./DesktopAccessContext";
+import { usePluginCatalogController, usePluginTrustController } from "../../../../client/src/plugins/usePluginCatalog";
+import { usePluginPackageController } from "../../../../client/src/plugins/usePluginPackage";
+import { usePluginConfigController } from "../../../../client/src/plugins/usePluginConfig";
+import { DesktopPluginManagementProvider } from "../plugins/DesktopPluginManagementContext";
+import { pluginEntry, testCatalog } from "../../../../client/src/plugins/pluginTestHarness";
+import { refreshPluginEnabledState, resetPluginEnabledStateForTests } from "../plugins/pluginEnabledStateStore";
 
 /** No-op visibility/memory props for tests that don't exercise those concerns. */
 const alwaysVisible = () => true;
@@ -25,27 +37,34 @@ function SettingsPage({ bridgeReady, ...props }: Omit<ComponentProps<typeof Sett
     return { context: createChatContextOwner({ request: request, sessions }), request, sessions, subscribeEvents: sessions.subscribeEvents, resources: createClientResources() };
   }, []);
   const controller = useSettingsPageController({ services, lifetime: "test:local", ready: bridgeReady, activate: pluginUiRegistry.getSettingsSection(props.section)?.kind === "editor" });
-  return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={controller}>
+  const instance = useInstanceController(services, false);
+  const host = useMemo(() => testHost(), []);
+  const diagnostics = useDiagnosticsController(services, host, instance);
+  const access = useRemoteAccessController(services, bridgeReady && props.section === "mobile-access");
+  const catalog = usePluginCatalogController(services, bridgeReady && props.section === "plugins"), trust = usePluginTrustController(services, catalog);
+  const packages = usePluginPackageController(services, host, catalog), config = usePluginConfigController(services, catalog);
+  return <ClientApplicationProvider services={services}><ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}><DesktopAccessProvider owner={access}><DesktopPluginManagementProvider owners={{ catalog, trust, packages, config, configTarget: null, selectedEntryRef: null,
+    selectEntry: async () => { throw new Error("unused details"); }, openConfig: async () => { throw new Error("unused generic config"); } }}><SettingsControllerProvider controller={controller}>
     <SettingsView {...props} controller={controller} />
-  </SettingsControllerProvider></ClientApplicationProvider>;
+  </SettingsControllerProvider></DesktopPluginManagementProvider></DesktopAccessProvider></DesktopInstanceProvider></ClientHostProvider></ClientApplicationProvider>;
 }
 
 test("phone connection settings route uses its own control API without reading the model settings draft", async () => {
-  const host = mobileAccessTestHost();
+  let reads = 0;
   const view = await mountTestComponent(<SettingsPage
     bridgeReady={true} section="mobile-access" isSectionVisible={alwaysVisible} isPluginEnabled={alwaysVisible}
     activeSubsections={{}} onChangeSubsection={noopChangeSubsection}
   />, { windowGlobals: { miraDesktop: {
-    ...host.miraDesktop,
-    invoke: async (request: Parameters<typeof host.miraDesktop.invoke>[0]) => {
-      assert.notEqual(request.method, "settings.read");
-      return host.miraDesktop.invoke(request);
+    invoke: async ({ method }: { method: string }) => {
+      assert.equal(method, "remote.status"); reads++;
+      return { id: "access", type: "response", method, error: null, payload: { epoch: "epoch", revision: "revision", instance_id: "instance", enabled: true,
+        public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: null, devices: [] } };
     },
   } } });
   try {
-    assert.ok(view.container.querySelector('[data-testid="settings-page"] [aria-label="允许手机连接"]'));
+    assert.ok(view.container.querySelector('[data-testid="settings-page"] [role="switch"]'));
     assert.ok(view.container.querySelector('[data-testid="settings-page"] input[aria-label="外网地址"]'));
-    assert.equal(host.state.reads, 1);
+    assert.equal(reads, 1);
   } finally { await view.cleanup(); }
 });
 
@@ -53,17 +72,21 @@ const oneInstalledPlugin = [
   { id: "installed-demo", name: "Installed Demo", version: "0.1.0", description: "", enabled: true, state: "ACTIVE", error: "", has_config_schema: false, capabilities: [], channels: [] },
 ];
 
-function stubPluginsListBridge(plugins: Array<Record<string, unknown>> = oneInstalledPlugin) {
+async function stubPluginsListBridge(plugins: Array<Record<string, unknown>> = oneInstalledPlugin) {
+  resetPluginEnabledStateForTests();
   Object.defineProperty(window, "miraDesktop", {
     configurable: true,
     value: {
       onEvent: () => () => undefined,
       invoke: async ({ method }: { method: string }) => {
-        assert.equal(method, "plugins.list");
-        return { id: "1", type: "response", method, error: null, payload: { plugins } };
+        assert.ok(method === "plugins.list" || method === "plugins.catalog");
+        const payload = method === "plugins.list" ? { plugins: plugins.map(plugin => ({ ...plugin, candidate_ref: `candidate-${plugin.id}`, trust_ref: `trust-${plugin.id}` })) }
+          : testCatalog(plugins.map(plugin => ({ ...pluginEntry(`candidate-${plugin.id}`), trust_ref: `trust-${plugin.id}`, plugin_id: String(plugin.id), name: String(plugin.name), enabled: Boolean(plugin.enabled), state: String(plugin.state), trusted: true, can_trust: false, has_config_schema: Boolean(plugin.has_config_schema) })));
+        return { id: "1", type: "response", method, error: null, payload };
       },
     },
   });
+  await refreshPluginEnabledState();
 }
 
 test("the about route stays available while the backend is offline", async () => {
@@ -90,7 +113,7 @@ test("the about route stays available while the backend is offline", async () =>
         onChangeSubsection={noopChangeSubsection}
       />,
     );
-    assert.match(view.container.textContent ?? "", /当前版本 v0.2.0/);
+    assert.match(view.container.textContent ?? "", /当前客户端0.2.0/);
     assert.doesNotMatch(view.container.textContent ?? "", /开发模式/);
     assert.equal(view.container.querySelector("button")?.disabled, true);
     assert.equal(settingsReads, 0);
@@ -115,16 +138,11 @@ test("the plugin route places every discovered row inside the settings scroll ar
       onEvent: () => () => undefined,
       invoke: async ({ method }: { method: string }) => {
         calls.push(method);
-        assert.equal(method, "plugins.list");
+        assert.equal(method, "plugins.catalog");
         return {
           id: "1", type: "response", method, error: null,
-          payload: {
-            plugins: Array.from({ length: 16 }, (_, index) => ({
-              id: `plugin-${index}`, name: `Plugin ${index}`, version: "0.1.0",
-              description: "", enabled: true, state: "ACTIVE", error: "",
-              has_config_schema: false, capabilities: [], channels: [],
-            })),
-          },
+          payload: testCatalog(Array.from({ length: 16 }, (_, index) => ({ ...pluginEntry(`candidate-${index}`),
+            plugin_id: `plugin-${index}`, name: `Plugin ${index}`, enabled: true, state: "ACTIVE", can_trust: false, has_config_schema: false }))),
         };
       },
     },
@@ -132,7 +150,7 @@ test("the plugin route places every discovered row inside the settings scroll ar
   try {
     await view.render(
       <SettingsPage
-        bridgeReady={false}
+        bridgeReady={true}
         section="plugins"
         isSectionVisible={alwaysVisible}
         isPluginEnabled={alwaysVisible}
@@ -146,7 +164,7 @@ test("the plugin route places every discovered row inside the settings scroll ar
     assert.ok(scrollArea);
     assert.equal(scrollArea.querySelectorAll('[role="switch"]').length, 16);
     assert.ok(scrollArea.querySelector('[aria-label="启用 Plugin 15"]'));
-    assert.deepEqual(calls, ["plugins.list"]);
+    assert.deepEqual(calls, ["plugins.catalog"]);
   } finally { await view.cleanup(); }
 });
 
@@ -165,12 +183,12 @@ test("issue #230 AC 2 (restyle #362): a nested plugin page opens from its row's 
     pluginId: "qqbot", Component: () => <div data-testid="qqbot-settings">QQBot 配置</div>,
   });
   const view = await mountTestComponent(null);
-  stubPluginsListBridge([pluginRow("novelai", "NovelAI"), pluginRow("qqbot", "QQBot"), { ...pluginRow("plain", "Plain"), has_config_schema: false }]);
+  await stubPluginsListBridge([pluginRow("novelai", "NovelAI"), pluginRow("qqbot", "QQBot"), { ...pluginRow("plain", "Plain"), has_config_schema: false }]);
   try {
     let selected: [string, string] | null = null;
     const render = (activeSubsections: Record<string, string>) => view.render(
       <SettingsPage
-        bridgeReady={false}
+        bridgeReady={true}
         section="plugins"
         isSectionVisible={alwaysVisible}
         isPluginEnabled={alwaysVisible}
@@ -209,11 +227,11 @@ test("issue #230 AC 3: disabling the active plugin's subtab hides it and falls b
     pluginId: "demo", Component: () => <div data-testid="demo-settings">Demo 配置</div>,
   });
   const view = await mountTestComponent(null);
-  stubPluginsListBridge();
+  await stubPluginsListBridge();
   try {
     await view.render(
       <SettingsPage
-        bridgeReady={false}
+        bridgeReady={true}
         section="plugins"
         isSectionVisible={alwaysVisible}
         activeSubsections={{ plugins: "demo" }}
@@ -239,7 +257,7 @@ test("issue #230 AC 3 round trip: disabling then re-enabling the active plugin d
     pluginId: "demo", Component: () => <div data-testid="demo-settings">Demo 配置</div>,
   });
   const view = await mountTestComponent(null);
-  stubPluginsListBridge([pluginRow("demo", "Demo")]);
+  await stubPluginsListBridge([pluginRow("demo", "Demo")]);
 
   // Uses the real memory hook (not a hand-fed prop object) so the
   // fallback-commit write-back under test actually runs: without it, the
@@ -249,7 +267,7 @@ test("issue #230 AC 3 round trip: disabling then re-enabling the active plugin d
     const memory = useSettingsSubsectionMemory();
     return (
       <SettingsPage
-        bridgeReady={false}
+        bridgeReady={true}
         section="plugins"
         isSectionVisible={alwaysVisible}
         isPluginEnabled={() => pluginEnabled}

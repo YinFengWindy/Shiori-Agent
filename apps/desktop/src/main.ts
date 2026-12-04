@@ -7,6 +7,8 @@ import { PluginUiResources } from "./plugins/uiResources.js";
 import { pluginUiScheme } from "./plugins/uiContract.js";
 import { localAssetSchemePrivileges, registerLocalAssetProtocol } from "./assets/assetProtocol.js";
 import { DesktopBridgeClient } from "./bridge/bridgeClient.js";
+import { NativeHostSupervisor } from "./bridge/nativeHostSupervisor.js";
+import { collectNativeDiagnostics } from "./bridge/nativeHostDiagnostics.js";
 import { startBridge, wireBridgeEvents } from "./bridge/bridgeLifecycle.js";
 import { logDesktopDiagnostic } from "./diagnostics.js";
 import {
@@ -272,6 +274,15 @@ void app.whenReady().then(async () => {
     logDesktopDiagnostic({ scope: "main", event: "updater.check.failed", payload: { error } });
   });
   app.once("will-quit", () => desktopUpdates.dispose());
+  if (process.platform === "win32") {
+    const nativeHost = new NativeHostSupervisor({
+      hostEpoch: desktopHostEpoch, updater: desktopUpdates,
+      restartBackend: () => bridge.restart(), relaunchApplication: relaunchDesktopApplication,
+      collectDiagnostics: () => collectNativeDiagnostics(bridge, desktopUpdates),
+    });
+    bridge.setNativeHost(nativeHost);
+    app.once("will-quit", () => nativeHost.dispose());
+  }
   void startBridge(bridge);
   // DesktopSurface (#181). No pet-specific code remains on this side: since
   // #181-C the pet's controller lives in `plugins/desktop_pet/background/` and

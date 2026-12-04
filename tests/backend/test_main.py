@@ -165,7 +165,7 @@ def test_bridge_keeps_dependency_prints_off_protocol_pipe(
             async def aclose(self):
                 pass
 
-            def set_local_control(self, handler):
+            def set_remote_access(self, controller):
                 pass
 
             async def serve_streams(self, *, read_line, write_payload):
@@ -300,7 +300,7 @@ async def test_bridge_restores_stdout_and_propagates_failures(
         app_main,
         "DesktopBridgeServer",
         lambda *args, **kwargs: SimpleNamespace(
-            serve_stdio=serve_stdio, aclose=bridge_close, set_local_control=Mock()
+            serve_stdio=serve_stdio, aclose=bridge_close, set_remote_access=Mock()
         ),
     )
     monkeypatch.setattr(
@@ -364,7 +364,7 @@ async def test_bridge_passes_the_explicit_workspace(
         app_main,
         "DesktopBridgeServer",
         lambda *args, **kwargs: SimpleNamespace(
-            serve_stdio=AsyncMock(), aclose=AsyncMock(), set_local_control=Mock()
+            serve_stdio=AsyncMock(), aclose=AsyncMock(), set_remote_access=Mock()
         ),
     )
     monkeypatch.setattr(

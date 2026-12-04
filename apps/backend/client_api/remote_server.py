@@ -134,7 +134,12 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                 elif path == "/api/uploads":
                     token = request.cookies.get(COOKIE_NAME)
                     purpose = request.query_params.get("purpose", "chat")
-                    if purpose not in {"chat", "role_asset", "role_card"}:
+                    if purpose not in {
+                        "chat",
+                        "role_asset",
+                        "role_card",
+                        "plugin_package",
+                    }:
                         raise ValueError("文件用途无效")
                     attachment = await controller.gateway.files.receive(
                         request.stream(),
@@ -167,25 +172,44 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
 
                     async def read_resource():
                         controller.authenticate(token)
-                        current = resources.local(resource_ref, scope)
-                        with open(current.path, "rb") as stream:
-                            opened = os.fstat(stream.fileno())
-                            if (
-                                str(opened.st_dev),
-                                str(opened.st_ino),
-                                opened.st_size,
-                            ) != (current.device, current.inode, current.size_bytes):
-                                raise FileNotFoundError("资源已变化")
-                            while True:
-                                controller.authenticate(token)
-                                latest = resources.local(resource_ref, scope)
-                                if latest != current:
+                        lease = resources.borrow(resource_ref, scope)
+                        try:
+                            current = lease.resource
+                            with open(current.path, "rb") as stream:
+                                opened = os.fstat(stream.fileno())
+                                if (
+                                    str(opened.st_dev),
+                                    str(opened.st_ino),
+                                    opened.st_size,
+                                    f"{opened.st_mtime_ns}:{opened.st_size}",
+                                ) != (
+                                    current.device,
+                                    current.inode,
+                                    current.size_bytes,
+                                    current.version,
+                                ):
                                     raise FileNotFoundError("资源已变化")
-                                chunk = await asyncio.to_thread(stream.read, 64 * 1024)
-                                if not chunk:
-                                    break
-                                controller.authenticate(token)
-                                yield chunk
+                                while True:
+                                    controller.authenticate(token)
+                                    latest = lease.validate()
+                                    now = os.fstat(stream.fileno())
+                                    if (
+                                        latest != current
+                                        or now.st_size != opened.st_size
+                                        or now.st_mtime_ns != opened.st_mtime_ns
+                                        or os.path.realpath(current.path)
+                                        != current.canonical_path
+                                    ):
+                                        raise FileNotFoundError("资源已变化")
+                                    chunk = await asyncio.to_thread(
+                                        stream.read, 64 * 1024
+                                    )
+                                    if not chunk:
+                                        break
+                                    controller.authenticate(token)
+                                    yield chunk
+                        finally:
+                            lease.release()
 
                     from urllib.parse import quote
 

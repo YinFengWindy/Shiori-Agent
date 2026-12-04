@@ -9,6 +9,20 @@ export type ClientAccountRulesPatch = { "private_enabled"?: boolean; "group_enab
 export type ClientRoleAssetCategory = { "id": string; "name": string; "allow_role_send": boolean; };
 /** The exact original manager generation and job start. */
 export type ClientSubagentRef = { "kind": "subagent"; "epoch": string; "generation": string; "id": string; "started_at": string; };
+/** Explicitly clear only when the actual model and TOML can represent it. */
+export type ConfigClear = { "action": "clear"; };
+/** Retain the exact private raw value, including references. */
+export type ConfigKeep = { "action": "keep"; };
+/** An explicit keep/replace/clear on a protected object path. */
+export type ConfigProtectedChange = { "path": Array<string>; "kind": "protected"; "edit": ConfigKeep | ConfigReplace | ConfigClear; "expected_field_revision"?: string | null; };
+/** A protected position inside a whole atomic replacement, never an index patch. */
+export type ConfigProtectedDecision = { "relative_path": Array<string | number>; "edit": ConfigKeep | ConfigReplace | ConfigClear; };
+/** New protected input; never echo it in snapshots, logs or public errors. */
+export type ConfigReplace = { "action": "replace"; "value": unknown; };
+/** Replace an ordinary leaf or one entire revision-checked atomic value. */
+export type ConfigSet = { "path": Array<string>; "kind": "set"; "value": unknown; "expected_field_revision"?: string | null; "protected_decisions"?: Array<ConfigProtectedDecision>; };
+/** Remove an ordinary field after explicit protected-descendant clear decisions. */
+export type ConfigUnset = { "path": Array<string>; "kind": "unset"; "expected_field_revision"?: string | null; "protected_decisions"?: Array<ConfigProtectedDecision>; };
 /** Preserve the current raw credential, including an environment reference. */
 export type KeepCredential = { "action": "keep"; };
 /** Use an existing image verified by its persisted message owner. */
@@ -25,8 +39,14 @@ export type ModelReference = { "role_id": string; "slot": "dialogue" | "visual";
 export type ModelRemoval = { "id": string; "confirmed_references": Array<ModelReference>; };
 /** Patch an existing registration instead of replacing the registry. */
 export type ModelUpdate = { "id": string; "patch": ModelFieldsPatch; };
+/** Recover or cancel an original preview whose response was lost. */
+export type PackageByAttempt = { "kind": "attempt"; "operation_id": string; "attachment_id": string; };
+/** One scope-owned preview identity. */
+export type PackageByPreview = { "kind": "preview"; "preview_id": string; };
 /** Use role-bound prepared uploads, never file paths. */
 export type PreparedRoleAssets = { "kind": "prepared"; "attachment_ids": Array<string>; };
+/** Only changed fields, merged inside the original access lock. */
+export type RemoteConfigurationPatch = { "enabled"?: boolean; "public_origin"?: string; "port"?: number; };
 /** A new secret lives only in the authenticated attempt, never in a snapshot. */
 export type ReplaceCredential = { "action": "replace"; "value": string; };
 /** Release an owned input's preview even when its response was lost. */
@@ -48,9 +68,38 @@ export type RoleRuntimePatch = { "mood_catalog"?: Array<string>; "default_mood"?
 /** Only fields changed by this client are committed. */
 export type SettingsPatch = { "models"?: ModelChanges; "advanced"?: AdvancedSettingsPatch; "streaming_enabled"?: boolean; };
 /** Version of the shared host business request contract. */
-export const CLIENT_API_VERSION = 6 as const;
+export const CLIENT_API_VERSION = 7 as const;
 /** Payloads admitted by both the local-owner and paired-owner endpoints. */
 export type ClientRequestMap = {
+  "instance.info": Record<string, never>;
+  "remote.status": Record<string, never>;
+  "remote.configure": { "operation_id": string; "expected_epoch": string; "expected_revision": string; "patch": RemoteConfigurationPatch; };
+  "remote.pairing.create": { "operation_id": string; "expected_epoch": string; };
+  "remote.devices.revoke": { "operation_id": string; "expected_epoch": string; "device_id": string; };
+  "remote.check": { "expected_epoch": string; "expected_revision": string; "attempt_id": string; };
+  "remote.operation": { "operation_id": string; "expected_epoch": string; };
+  "plugins.catalog": Record<string, never>;
+  "plugins.enable": { "operation_id": string; "expected_epoch": string; "candidate_ref": string; "expected_generation": number; "enabled": boolean; };
+  "plugins.trust.confirm": { "operation_id": string; "expected_epoch": string; "candidate_ref": string; "trust_ref": string; "expected_generation": number; "enable": boolean; };
+  "plugins.operation": { "operation_id": string; "expected_epoch": string; };
+  "plugins.packages.preview": { "operation_id": string; "expected_epoch": string; "attachment_id": string; "candidate_ref"?: string | null; };
+  "plugins.packages.describe": { "expected_epoch": string; "selector": PackageByPreview | PackageByAttempt; };
+  "plugins.packages.confirm": { "operation_id": string; "expected_epoch": string; "preview_id": string; "trust_ref": string; "trusted": true; };
+  "plugins.packages.cancel": { "operation_id": string; "expected_epoch": string; "selector": PackageByPreview | PackageByAttempt; };
+  "plugins.packages.uninstall": { "operation_id": string; "expected_epoch": string; "candidate_ref": string; "expected_generation": number; "delete_data": boolean; };
+  "plugin.config.read": { "candidate_ref": string; };
+  "plugin.config.patch": { "operation_id": string; "expected_epoch": string; "candidate_ref": string; "schema_revision": string; "base_config_revision": string; "changes": Array<ConfigSet | ConfigUnset | ConfigProtectedChange>; };
+  "plugin.config.operation": { "operation_id": string; "expected_epoch": string; };
+  "diagnostics.export": { "operation_id": string; "expected_epoch": string; "include_host": boolean; };
+  "diagnostics.operation": { "operation_id": string; "expected_epoch": string; };
+  "diagnostics.release": { "export_id": string; "expected_epoch": string; };
+  "instance.host.status": { "host_ref": string; "expected_host_epoch": string; };
+  "instance.host.update.check": { "operation_id": string; "expected_epoch": string; "host_ref": string; "expected_host_epoch": string; };
+  "instance.host.prepare": { "operation_id": string; "expected_epoch": string; "host_ref": string; "expected_host_epoch": string; "action": "backend.restart" | "application.relaunch" | "update.install"; "expected_version"?: string | null; };
+  "instance.host.backend.restart": { "operation_id": string; "expected_epoch": string; "host_ref": string; "expected_host_epoch": string; "confirmation_ref": string; "activity_revision": string; "approval": "current_and_handoff"; };
+  "instance.host.application.relaunch": { "operation_id": string; "expected_epoch": string; "host_ref": string; "expected_host_epoch": string; "confirmation_ref": string; "activity_revision": string; "approval": "current_and_handoff"; };
+  "instance.host.update.install": { "operation_id": string; "expected_epoch": string; "host_ref": string; "expected_host_epoch": string; "confirmation_ref": string; "activity_revision": string; "approval": "current_and_handoff"; "expected_version": string; };
+  "instance.host.operation": { "host_ref": string; "expected_host_epoch": string; "operation_id": string; };
   "roles.tasks.list": { "role_id": string; };
   "roles.tasks.cancel": { "role_id": string; "task_ref": ClientSubagentRef; };
   "accounts.list": { "role_id": string; };
@@ -95,7 +144,7 @@ export type ClientRequestMap = {
   "settings.operation": { "operation_id": string; "expected_epoch": string; };
   "models.removalPlan": { "id": string; };
   "models.test": { "registration_id"?: string; "provider": string; "base_url": string; "model": string; "credential"?: KeepCredential | ReplaceCredential | ClearCredential; };
-  "files.policy": { "purpose": "chat" | "role_asset" | "role_card"; };
+  "files.policy": { "purpose": "chat" | "role_asset" | "role_card" | "plugin_package"; };
   "files.describe": { "attachment_ids": Array<string>; };
   "files.discard": { "attachment_ids": Array<string>; };
   "resources.describe": { "refs": Array<string>; };

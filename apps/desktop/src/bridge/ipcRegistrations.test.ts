@@ -79,12 +79,12 @@ function setup(overrides: {
 
   registerDesktopIpcHandlers(host, {
     pluginUiResources: overrides.pluginUiResources,
-    bridge: {
+    bridge: Object.assign(new EventEmitter(), {
       invoke: overrides.invoke ?? (async () => ({ payload: {} })),
       isRunning: () => true,
       getLastError: () => null,
       restart: async () => undefined,
-    },
+    }),
     localAssets: overrides.localAssets ?? {
       grantTrustedPayload: () => [],
       grantPath: () => null,
@@ -238,6 +238,12 @@ describe("desktop ipc window boundaries", () => {
       assert.deepEqual(await ipc.invokeHandler("desktop:client-resource-save", ipc.windows.main.webContents, "export-resource"), { status: "cancelled" });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it("rejects main-only resource borrow and release through ordinary renderer invoke", async () => {
+    const ipc = setup({ invoke: async () => assert.fail("a renderer cannot reach the private copy lease") });
+    for (const method of ["resources.borrowLocal", "resources.releaseLocal"]) {
+      await assert.rejects(ipc.invokeHandler("desktop:invoke", ipc.windows.main.webContents, { method, payload: { ref: "resource", lease_id: "lease", expected_epoch: "epoch" } }), /仅限原生文件适配器/);
+    }
+  });
   it("relaunches the app for the main window but refuses the pet surface", async () => {
     const ipc = setup();
 
@@ -340,10 +346,10 @@ it("notifies onPluginDeactivated for exactly the plugin ids a fresh roster dropp
     dragFileIcon: "drag-icon.png",
   } as unknown as DesktopIpcHost;
   registerDesktopIpcHandlers(host, {
-    bridge: {
+    bridge: Object.assign(new EventEmitter(), {
       invoke: async ({ method }: { method: string }) => ({ id: "request", type: "response", method, error: null, payload: { plugins: roster } }),
       isRunning: () => true, getLastError: () => null, restart: async () => undefined,
-    },
+    }),
     localAssets: { grantTrustedPayload: () => [], grantPath: () => null, resolveReference: () => null },
     localAssetImportsRoot: "imports",
     openLocalAttachment: async () => ({ ok: true }),

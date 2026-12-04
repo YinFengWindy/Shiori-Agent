@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
-import { cx, iconButtonClass, inputClass, cardClass } from "@yinfengwindy/shiori-sdk";
+import { cx, iconButtonClass, inputClass, cardClass, useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { ChatSurface } from "../chat/ChatSurface";
 import { ChatImageLightbox } from "../chat/ChatImageLightbox";
 import { useChatMedia } from "../chat/useChatMedia";
@@ -20,7 +20,7 @@ import { primaryButtonClass } from "../shared/styles";
 import { useWebClient, type WebClient } from "./useWebClient";
 import { useWebClientHost } from "./useWebClientHost";
 import { useWebNavigation } from "./useWebNavigation";
-import { webRoleListView, type WebViewState } from "./webHistory";
+import { webRoleListView, type WebViewState, type WebSettingsSection } from "./webHistory";
 import { useRoleEditor } from "../roles/useRoleEditor";
 import { useRoleCreation } from "../roles/useRoleCreation";
 import { useRoleAssets } from "../roles/useRoleAssets";
@@ -41,6 +41,15 @@ import { OnboardingFlow } from "../onboarding/OnboardingFlow";
 import { useWebOnboardingHost } from "./useWebOnboardingHost";
 import { WebSettingsWorkspace } from "./WebSettingsWorkspace";
 import { useAccountsController } from "../accounts/useAccounts";
+import { useRemoteAccessController } from "../access/useRemoteAccess";
+import { useInstanceController } from "../instance/useInstance";
+import { HostActionConfirmation } from "../instance/HostActionConfirmation";
+import { useDiagnosticsController } from "../diagnostics/useDiagnostics";
+import { usePluginCatalogController, usePluginTrustController } from "../plugins/usePluginCatalog";
+import { PluginTrustDialog } from "../plugins/PluginTrustDialog";
+import { usePluginPackageController } from "../plugins/usePluginPackage";
+import { usePluginConfigController } from "../plugins/usePluginConfig";
+import { PluginPackageDialogs } from "../plugins/PluginPackageDialogs";
 import { useRoleTasks, useRoleTasksController } from "../tasks/useRoleTasks";
 import { RoleTasksPanel } from "../tasks/RoleTasksPanel";
 import { usePhoneWorkspace } from "../phone/usePhoneWorkspace";
@@ -49,6 +58,7 @@ import { WebPhoneDialog } from "./WebPhoneDialog";
 /** The shell owns routes; shared services remain outside navigable content. */
 export function WebApp() {
   const [view, setView] = useState<WebViewState>(webRoleListView);
+  const [lastSettingsSection, setLastSettingsSection] = useState<WebSettingsSection>("models");
   const client = useWebClient({ roleId: view.roleId, onAuthorizationChanged: () => setView(webRoleListView()) });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const host = useWebClientHost(client, snapshot.scope, view.roleId);
@@ -57,24 +67,38 @@ export function WebApp() {
   const assets = useRoleAssets({ services: client.services, host, editor });
   const exporting = useRoleCardExport({ services: client.services, host, lifetime: client.lifetime });
   const accounts = useAccountsController(client.services, client.status === "ready");
+  const access = useRemoteAccessController(client.services, client.status === "ready");
+  const instance = useInstanceController(client.services, client.status === "ready");
+  const diagnostics = useDiagnosticsController(client.services, host, instance);
+  const catalog = usePluginCatalogController(client.services, client.status === "ready");
+  const trust = usePluginTrustController(client.services, catalog);
+  const packages = usePluginPackageController(client.services, host, catalog);
+  const config = usePluginConfigController(client.services, catalog);
   const tasksOwner = useRoleTasksController(client.services);
   const phoneOwner = usePhoneWorkspace(client.services, client.status === "ready");
   const settings = useSettingsPageController({ services: client.services, lifetime: client.lifetime,
     ready: client.status === "ready", activate: view.kind === "settings" });
-  const editorSources = useMemo(() => [editor.editorSource, creation.editorSource, accounts.editorSource, phoneOwner.editorSource], [editor.editorSource, creation.editorSource, accounts, phoneOwner]);
+  const editorSources = useMemo(() => [editor.editorSource, creation.editorSource, accounts.editorSource, phoneOwner.editorSource, access.editorSource, packages.editorSource, config.editorSource], [editor.editorSource, creation.editorSource, accounts, phoneOwner, access, packages, config]);
   const navigation = useClientNavigation({ lifetime: client.lifetime, editorSources });
   const retainedPhonePeers = () => editorSources.filter(source => source !== phoneOwner.editorSource).flatMap(source => source.getSnapshot().map(item => item.identity));
   const retainedEditors = (next: WebViewState) => {
     const peers = (next.kind === "role-detail" || next.kind === "role-assets") && editor.roleId === next.roleId
       ? [...editor.editorSource.getSnapshot().map(item => item.identity), ...accounts.retainedEditors(next.roleId)]
-      : next.kind === "role-create" && next.draftId === creation.targetId ? creation.editorSource.getSnapshot().map(item => item.identity) : [];
+      : next.kind === "role-create" && next.draftId === creation.targetId ? creation.editorSource.getSnapshot().map(item => item.identity)
+        : next.kind === "settings" && next.settingsSection === "access" ? access.retainedEditors()
+          : next.kind === "settings" && next.settingsSection === "plugins" ? next.pluginConfig ? config.retainedEditors(next.pluginConfig) : packages.retainedEditors() : [];
     return next.tool === "phone" && phoneOwner.getSnapshot().roleId === next.roleId ? [...peers, ...phoneOwner.retainedEditors()] : peers;
   };
   const routes = useWebNavigation({
     lifetime: client.lifetime, view, navigation, retainedEditors,
     hasUnsavedChanges: Boolean(navigation.hasUnsavedChanges || settings.dirty || settings.newModel),
     commit: next => {
+      if (next.kind === "settings") setLastSettingsSection(next.settingsSection ?? "models");
       if (next.tool === "phone") phoneOwner.openRole(next.roleId); else phoneOwner.close();
+      const configTarget = next.kind === "settings" && next.settingsSection === "plugins" ? next.pluginConfig : undefined;
+      const retainedConfig = configTarget ? config.retainedEditors(configTarget) : [];
+      for (const editor of config.getSnapshot().editors) if (!retainedConfig.includes(editor.identity)) config.closeTarget(editor.target);
+      if (configTarget) config.openTarget(configTarget);
       const keepRole = next.kind === "role-detail" || next.kind === "role-assets" ? next.roleId : "";
       for (const roleId of new Set(accounts.getSnapshot().editors.map(item => item.account.role_id))) if (roleId !== keepRole) accounts.closeRole(roleId);
       if (next.kind === "role-detail" || next.kind === "role-assets") {
@@ -100,8 +124,11 @@ export function WebApp() {
   return <ClientApplicationProvider services={client.services}>
     <ClientHostProvider host={host}><SettingsControllerProvider controller={settings}>
       <ClientNavigationProvider navigation={navigation}>
+        <HostActionConfirmation owner={instance.actions} />
+        <PluginTrustDialog owner={trust} />
+        <PluginPackageDialogs owner={packages} />
         <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
-          settings={settings} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} />
+          settings={settings} access={access} instance={instance} diagnostics={diagnostics} catalog={catalog} packages={packages} config={config} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} />
         <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前页面"
           description={`${navigation.confirmation?.label ?? ""}的未保存修改会被丢弃。${navigation.confirmation?.unknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`} confirmLabel="放弃修改并离开"
           busy={navigation.confirmation?.busy} confirmDisabled={navigation.confirmation?.pending} onClose={navigation.cancelLeave}
@@ -113,11 +140,19 @@ export function WebApp() {
   </ClientApplicationProvider>;
 }
 
-function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors }: {
+function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, access, instance, diagnostics, catalog, packages, config, trust, rememberedSettingsSection, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors }: {
   client: WebClient; view: WebViewState; routes: ReturnType<typeof useWebNavigation>;
   editor: ReturnType<typeof useRoleEditor>; creation: ReturnType<typeof useRoleCreation>;
   assets: ReturnType<typeof useRoleAssets>; exporting: ReturnType<typeof useRoleCardExport>;
   settings: ReturnType<typeof useSettingsPageController>;
+  access: ReturnType<typeof useRemoteAccessController>;
+  instance: ReturnType<typeof useInstanceController>;
+  diagnostics: ReturnType<typeof useDiagnosticsController>;
+  catalog: ReturnType<typeof usePluginCatalogController>;
+  packages: ReturnType<typeof usePluginPackageController>;
+  config: ReturnType<typeof usePluginConfigController>;
+  trust: ReturnType<typeof usePluginTrustController>;
+  rememberedSettingsSection: WebSettingsSection;
   onboarding: ReturnType<typeof useOnboardingController>;
   accounts: ReturnType<typeof useAccountsController>;
   tasksOwner: ReturnType<typeof useRoleTasksController>;
@@ -125,8 +160,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   retainedPhonePeers: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
   retainedEditors: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
 }) {
-  const [settingsSection, setSettingsSection] = useState<React.ComponentProps<typeof WebSettingsWorkspace>["section"]>("models");
   const host = useClientHost();
+  const latestView = useLatestRef(view);
   const activity = useWindowActivity();
   const tasks = useRoleTasks({ owner: tasksOwner, activeRoleId: view.roleId, bridgeReady: client.status === "ready", enabled: activity.visible && view.kind === "chat" && view.tool === "tasks" });
   const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible && view.kind === "chat" });
@@ -158,7 +193,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const { openRole, backToRoles, openImage, closeImage } = routes;
   const showImage = (key: string) => { media.select(key); openImage(key); };
   const stepImage = (offset: number) => { const next = images[media.selectedIndex + offset]; if (next) showImage(next.historyKey); };
-  const openSettings = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "" }); };
+  const openSettings = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "", settingsSection: rememberedSettingsSection }); };
   async function pair() {
     if (pairing) return;
     setPairing(true);
@@ -219,7 +254,15 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                 <button type="button" className={iconButtonClass} aria-label="打开设置" onClick={openSettings}><Gear /></button>
                 <button type="button" className={iconButtonClass} aria-label="重新连接后端" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </nav> : null}
-              {view.kind === "settings" ? <WebSettingsWorkspace controller={settings} section={settingsSection} onSection={setSettingsSection}
+              {view.kind === "settings" ? <WebSettingsWorkspace controller={settings} access={access} instance={instance} diagnostics={diagnostics}
+                catalog={catalog} packages={packages} config={config} trust={trust} configTarget={view.pluginConfig} selectedEntryRef={view.pluginEntryRef ?? null}
+                onSelectEntry={entryRef => { if (entryRef) routes.openPluginEntry(entryRef); else routes.closePluginEntry(); }}
+                onOpenConfig={async entry => {
+                  const origin = latestView.current;
+                  const target = await config.prepareCandidate(entry);
+                  if (target) await routes.openView({ ...origin, settingsSection: "plugins", pluginConfig: target, pluginEntryRef: undefined }, () => latestView.current === origin);
+                }}
+                section={view.settingsSection ?? "models"} onSection={settingsSection => { void routes.openView({ ...view, settingsSection, pluginConfig: undefined, pluginEntryRef: undefined }); }}
                 onBack={backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
               {view.kind === "chat" ? role ? (
                 <>

@@ -65,6 +65,7 @@ class RemoteUploads:
             ".apng",
             ".json",
             ".charx",
+            ".zip",
         }:
             raise ValueError("附件类型无效")
         path = self._directory(self.files) / f"{upload_id}{suffix}"
@@ -149,7 +150,7 @@ class RemoteUploads:
     ) -> tuple[str, Path, str]:
         """Stream one real image into a bounded staging area and issue an owned ref."""
         authorize()
-        if purpose not in {"chat", "role_asset", "role_card"}:
+        if purpose not in {"chat", "role_asset", "role_card", "plugin_package"}:
             raise ValueError("文件用途无效")
         pending = self.cleanup()
         if (

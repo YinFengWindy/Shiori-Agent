@@ -10,9 +10,11 @@ from .caller import ClientCaller
 from .contracts.requests import REQUEST_MODELS, validate_payload
 from .contracts.resources import LocalFileImportRequest
 from .contracts.roles import LocalRoleUpdateRequest
+from .contracts.management import PRIVATE_INSTANCE_MODELS
 from pydantic import ValidationError
 
 PRIVATE_MODELS = {
+    **PRIVATE_INSTANCE_MODELS,
     "files.importLocal": LocalFileImportRequest,
     "roles.updateLocal": LocalRoleUpdateRequest,
 }
@@ -42,6 +44,15 @@ def admit_request(request: dict[str, Any], caller: ClientCaller) -> dict[str, An
     """Admit known business methods; private legacy RPC remains local-only."""
     caller.recheck()
     method = request.get("method")
+    if (
+        isinstance(method, str)
+        and (
+            method.strip().startswith("native.")
+            or method.strip().startswith("instance.host.register")
+        )
+        or str(request.get("type", "")).startswith("native.")
+    ):
+        raise AdmissionDenied("forbidden", "原生控制帧不能通过业务请求发送")
     if (
         isinstance(method, str)
         and method != method.strip()

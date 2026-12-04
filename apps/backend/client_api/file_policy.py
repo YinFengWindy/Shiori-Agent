@@ -24,6 +24,7 @@ def file_policy(purpose: FilePurpose) -> ClientFilePolicy:
         "chat": [*images, "md", "txt"],
         "role_asset": images,
         "role_card": ["png", "apng", "json", "charx"],
+        "plugin_package": ["zip"],
     }[purpose]
     return ClientFilePolicy(
         purpose=purpose,
@@ -35,7 +36,7 @@ def file_policy(purpose: FilePurpose) -> ClientFilePolicy:
             }
         ),
         max_file_bytes=MAX_CARD_BYTES if purpose == "role_card" else MAX_FILE_BYTES,
-        max_count=1 if purpose == "role_card" else 8,
+        max_count=1 if purpose in {"role_card", "plugin_package"} else 8,
         max_image_pixels=40_000_000,
     )
 
