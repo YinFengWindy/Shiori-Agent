@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": [],
+    "rootDir": "../client/src/shared",
+    "outDir": "./dist/shared",
+    "declaration": true
+  },
+  "files": ["../client/src/shared/chatPreviewText.ts"]
+}

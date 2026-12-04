@@ -1,5 +1,5 @@
 import type { BridgeEvent } from "@yinfengwindy/shiori-sdk/contract";
-import { extractChatPreviewText } from "../shared/chatPreviewText.js";
+import { extractChatPreviewText } from "#chat-preview-text";
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)

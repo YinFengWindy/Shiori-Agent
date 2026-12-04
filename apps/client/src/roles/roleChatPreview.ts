@@ -1,5 +1,6 @@
 import { normalizeSessionMediaPaths } from "../chat/chatMedia";
 import { formatHourMinute } from "../shared/format";
+import { extractChatPreviewText } from "../shared/chatPreviewText";
 import type { RoleLastMessage, SessionMessage } from "@yinfengwindy/shiori-sdk";
 
 /** One chat-list row's second line: the newest message, flattened, and when it was sent. */
@@ -14,18 +15,17 @@ function previewFromMessage(
   content: string,
   hasMedia: boolean,
   timestamp: string,
-  extractText: (text:string)=>string,
 ): RoleChatPreview | null {
   if (role !== "user" && role !== "assistant") return null;
-  const body = extractText(content) || (hasMedia ? "[图片]" : "");
+  const body = extractChatPreviewText(content) || (hasMedia ? "[图片]" : "");
   if (!body) return null;
   return { text: role === "user" ? `你：${body}` : body, timestamp };
 }
 
 /** The chat-list preview from the bridge's `last_message` role field. */
-export function previewFromRoleLastMessage(lastMessage: RoleLastMessage | null | undefined, extractText: (text:string)=>string = text=>text.replace(/\s+/g," ").trim()): RoleChatPreview | null {
+export function previewFromRoleLastMessage(lastMessage: RoleLastMessage | null | undefined): RoleChatPreview | null {
   if (!lastMessage) return null;
-  return previewFromMessage(lastMessage.role, lastMessage.content, lastMessage.has_media, lastMessage.timestamp, extractText);
+  return previewFromMessage(lastMessage.role, lastMessage.content, lastMessage.has_media, lastMessage.timestamp);
 }
 
 /**
@@ -34,7 +34,7 @@ export function previewFromRoleLastMessage(lastMessage: RoleLastMessage | null |
  * another bridge call. A reply still streaming is skipped — the row updates
  * once it lands, instead of flickering with every token.
  */
-export function previewFromSessionMessages(messages: readonly SessionMessage[], extractText: (text:string)=>string = text=>text.replace(/\s+/g," ").trim()): RoleChatPreview | null {
+export function previewFromSessionMessages(messages: readonly SessionMessage[]): RoleChatPreview | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
     if (message.streaming) continue;
@@ -43,7 +43,6 @@ export function previewFromSessionMessages(messages: readonly SessionMessage[], 
       message.content,
       normalizeSessionMediaPaths(message.media).length > 0,
       message.timestamp ?? "",
-      extractText,
     );
     if (preview) return preview;
   }

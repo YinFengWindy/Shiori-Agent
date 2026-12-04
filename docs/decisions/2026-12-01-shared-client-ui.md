@@ -1,5 +1,9 @@
 # Windows 与 Android 共享前端方案
 
+现行状态（2026-12-04）：下方保留 A3/A4 初始共享聊天方案及当时证据。A5.1–A5.9 已合并至 `11be84ab`，共享范围已覆盖非插件宿主功能、正式 API 和根级业务 owner；旧“只提取聊天”、手机字段二次投影及旧目录示意不再描述当前实现。当前架构见[阶段 A 收尾决定](2026-12-04-stage-a-completion.md)和[客户端与桥接说明](../knowledge/modules/desktop-and-bridge.md)，完整真人验收待按[验收矩阵](../_handbook/stage-a-acceptance.md)完成。B 仍负责正式 Android 壳与独立 mobile UX，Windows 插件执行不随共享页面迁入手机。
+
+## A3/A4 历史方案
+
 状态：本页记录已实施 A3/A4 的初始共享聊天方案。2026-12-01 维护者进一步确认[统一客户端业务接口与完整宿主功能](2026-12-01-unified-client-business-api.md)，授权 #1070 的完整 A5 重构：共享范围扩大到全部非插件宿主功能，业务契约与状态不再按端分叉。mobile UX 在 B 阶段 #1082 独立设计，复用业务模块和组件，不强制 Android 与 Windows 使用相同整页布局和导航；正式 Android 工程仍属 B。下面的初始布局与缩范围条款作为历史依据，新实施以修订决定为准。
 
 基线：A2 PR #1061 已合并，提交 `b46a36d3b4cacdb692efadad6f602e678e848659`。A2 的正式 Tunnel、浏览器 HTTPS 配对和 WSS 角色读取已验证；Android 移动网络的对话、电脑工具及故障交互仍须在 A3 有入口后联合验收，#1051 保持开启。

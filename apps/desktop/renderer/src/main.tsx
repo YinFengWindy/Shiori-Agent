@@ -78,7 +78,6 @@ import { useSettingsSubsectionMemory } from "./settings/useSettingsSubsectionMem
 import { useSettingsPageController } from "../../../client/src/settings/useSettingsPageController";
 import { pluginUiRegistry } from "./plugins/pluginUiRegistry";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
-import { setInFlightChatTurns } from "./shared/chatTurnActivity";
 import { useLeftSidebarState } from "./shared/useLeftSidebarState";
 import { useRightSidebarState } from "./shared/useRightSidebarState";
 import type {
@@ -242,7 +241,6 @@ function App(): React.ReactElement {
 
 
   // Lets actions outside the chat tree (the plugins page relaunch) see running turns.
-  useEffect(() => setInFlightChatTurns(Object.keys(clientSnapshot.turns).length), [clientSnapshot.turns]);
 
   const bridgeLifecycle = useDesktopBridgeLifecycle({
     receiveChatEvent,

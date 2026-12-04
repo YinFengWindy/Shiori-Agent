@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -107,6 +108,18 @@ if (options.list) {
   console.log(testFiles.map((path) => relative(repoRoot, path).replaceAll("\\", "/")).join("\n"));
   process.exit(0);
 }
+
+// Native notification tests consume the same emitted pure helper as packaged
+// main code. Build it on a fresh checkout without teaching the loader an alias.
+const sharedCompiler = createRequire(import.meta.url).resolve("typescript/bin/tsc");
+await new Promise((resolveBuild, rejectBuild) => {
+  const child = spawn(process.execPath, [sharedCompiler, "-p", resolve(desktopRoot, "tsconfig.shared.json")], { cwd: repoRoot, stdio: "inherit" });
+  child.on("error", rejectBuild);
+  child.on("exit", (code, signal) => {
+    if (code === 0) resolveBuild();
+    else rejectBuild(new Error(`shared preview build failed: ${signal ?? code}`));
+  });
+});
 
 const tsxCli = resolve(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
 const rendererTsconfig = resolve(desktopRoot, "renderer", "tsconfig.json");
