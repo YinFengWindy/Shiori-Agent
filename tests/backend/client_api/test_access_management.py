@@ -102,6 +102,7 @@ async def test_common_pairing_and_changed_field_receipts_never_replay_ticket_sec
             "patch": {"public_origin": ORIGIN},
         }
         saved = await local(local_bridge, "remote.configure", payload)
+        assert owner._reconcile_task is not None
         await owner._reconcile_task
         replay = await local(local_bridge, "remote.configure", payload)
         assert replay == saved
