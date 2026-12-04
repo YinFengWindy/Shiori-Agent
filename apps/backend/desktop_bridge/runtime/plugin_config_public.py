@@ -8,7 +8,7 @@ from client_api.contracts.plugin_config import (
     ClientPluginConfigSnapshot,
     PluginConfigPatch,
 )
-from desktop_bridge.operation_context import PROCESS_EPOCH
+from desktop_bridge.operation_context import PROCESS_EPOCH, request_caller
 from .apply import (
     DerivedWrite,
     RuntimeApplyError,
@@ -44,15 +44,12 @@ def safe_config_failure(error: Exception) -> RuntimeApplyError:
     )
     if code not in _FAILURES:
         code = "runtime_apply_failed"
-    return RuntimeApplyError(
-        code,
-        _FAILURES[code],
-        **(
-            {"request_outcome": "rejected"}
-            if isinstance(error, RuntimeApplyRejected)
-            else {}
-        ),
+    failure = (
+        RuntimeApplyRejected
+        if isinstance(error, RuntimeApplyRejected)
+        else RuntimeApplyError
     )
+    return failure(code, _FAILURES[code])
 
 
 class PublicPluginConfig:
@@ -127,6 +124,11 @@ class PublicPluginConfig:
         target = {}
 
         def derive(current_text):
+            # Waiting for the settings owner does not retain an expired device
+            # grant. Recheck before deriving any new write under that exact lock.
+            caller = request_caller.get()
+            if caller is not None:
+                caller.recheck()
             plugin_id, model, schema, defaults, revision = self._source(
                 request.candidate_ref
             )

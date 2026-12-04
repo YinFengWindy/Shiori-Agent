@@ -8,6 +8,12 @@ import pytest
 
 from desktop_bridge.operation_context import PROCESS_EPOCH
 from shiori_host_testing.bridge import plugin_bridge_request
+from client_api.access import AccessDenied
+from client_api.caller import ClientCaller
+from desktop_bridge.server import DesktopBridgeServer
+from desktop_bridge.runtime.apply import RuntimeApplyError, RuntimeApplyRejected
+from desktop_bridge.runtime.plugin_config_public import safe_config_failure
+from tests.backend.client_api.test_access_management import managed, local
 
 
 @pytest.fixture
@@ -236,6 +242,140 @@ async def test_protected_array_reorder_requires_new_values_and_exact_revision(
     assert (
         stale.error is not None and stale.error.code == "plugin_config_field_conflict"
     )
+    assert stale.error.details == {"request_outcome": "rejected"}
+    assert table(path)["rows"] == [
+        {"name": "second", "token": "SYNTHETIC_NEW_SECRET"},
+        {"name": "first", "token": ""},
+    ]
+    assert not bridge.public_plugin_config.operation("stale-reorder", PROCESS_EPOCH)[
+        "found"
+    ]
+
+
+async def test_removed_protected_array_item_requires_clear_and_preserves_remaining_secret(
+    config_runtime,
+):
+    bridge, path, candidate = config_runtime
+    snapshot = await read(bridge, candidate)
+    revision = next(
+        item["field_revision"]
+        for item in snapshot["atomic_fields"]
+        if item["path"] == ["rows"]
+    )
+    before = table(path)
+    change = {
+        "kind": "set",
+        "path": ["rows"],
+        "value": [{"name": "first"}],
+        "expected_field_revision": revision,
+        "protected_decisions": [
+            {"relative_path": [0, "token"], "edit": {"action": "keep"}},
+            {"relative_path": [1, "token"], "edit": {"action": "keep"}},
+        ],
+    }
+    missing_keep = await patch(bridge, snapshot, "removed-secret-keep", [change])
+    assert missing_keep.error is not None and table(path) == before
+    change["protected_decisions"][1]["edit"] = {
+        "action": "replace",
+        "value": "SYNTHETIC_REMOVED_REPLACEMENT",
+    }
+    missing_replace = await patch(bridge, snapshot, "removed-secret-replace", [change])
+    assert missing_replace.error is not None and table(path) == before
+    change["protected_decisions"][1]["edit"] = {"action": "clear"}
+    removed = await patch(bridge, snapshot, "removed-secret-clear", [change])
+    assert removed.error is None
+    expected = {**before, "rows": [before["rows"][0]]}
+    assert table(path) == expected
+
+
+async def test_public_patch_rechecks_revoked_grant_after_waiting_for_settings_lock(
+    config_runtime,
+):
+    service, path, _candidate = config_runtime
+    server = DesktopBridgeServer(service.app.core, app=service.app, config_path=path)
+    try:
+        async with managed(server) as access:
+            invitation = access.create_pairing()
+            device, token = await access.pair(
+                invitation["pairing_url"].split("#")[1], "queued-config-phone"
+            )
+            caller = ClientCaller.paired_owner(
+                device["id"], lambda: access.authenticate(token)
+            )
+            entry = server.service.plugin_management.public_catalog()["plugins"][0]
+            snapshot = await read(server.service, entry["candidate_ref"])
+            before = path.read_bytes()
+            lock = server.service.settings._lock
+            await lock.acquire()
+            pending = asyncio.create_task(
+                server.invoke(
+                    {
+                        "id": "queued-config",
+                        "method": "plugin.config.patch",
+                        "payload": {
+                            "operation_id": "queued-before-revoke",
+                            "expected_epoch": PROCESS_EPOCH,
+                            "candidate_ref": snapshot["candidate_ref"],
+                            "schema_revision": snapshot["schema_revision"],
+                            "base_config_revision": snapshot["config_revision"],
+                            "changes": [{"kind": "set", "path": ["count"], "value": 8}],
+                        },
+                    },
+                    caller=caller,
+                )
+            )
+            try:
+                async with asyncio.timeout(5):
+                    while not lock._waiters:
+                        await asyncio.sleep(0)
+                revoked = await local(
+                    server,
+                    "remote.devices.revoke",
+                    {
+                        "operation_id": "withdraw-before-commit",
+                        "expected_epoch": PROCESS_EPOCH,
+                        "device_id": device["id"],
+                    },
+                )
+                assert revoked["applied"]
+                with pytest.raises(AccessDenied):
+                    caller.recheck()
+            finally:
+                lock.release()
+            with pytest.raises(AccessDenied):
+                await pending
+            assert path.read_bytes() == before
+            assert (
+                server.service.app.config.plugins["configuration_probe"]["count"] == 0
+            )
+            assert (
+                caller.receipt_scope,
+                "queued-before-revoke",
+            ) not in server.service.settings._results
+    finally:
+        await server.aclose()
+
+
+def test_safe_config_rejection_survives_reprojection_without_trusting_exception_details():
+    rejected = RuntimeApplyRejected(
+        "plugin_config_invalid",
+        "SYNTHETIC_PRIVATE_FAILURE",
+        unsafe="SYNTHETIC_PRIVATE_DETAILS",
+    )
+    projected = safe_config_failure(safe_config_failure(rejected))
+    assert isinstance(projected, RuntimeApplyRejected)
+    assert projected.code == "plugin_config_invalid"
+    assert projected.details == {"request_outcome": "rejected"}
+    assert "SYNTHETIC" not in str(projected)
+    uncertain = safe_config_failure(
+        RuntimeApplyError(
+            "plugin_reload_failed",
+            "SYNTHETIC_RAW_PLUGIN_ERROR",
+            request_outcome="rejected",
+        )
+    )
+    assert not isinstance(uncertain, RuntimeApplyRejected)
+    assert uncertain.details == {}
 
 
 async def test_opaque_array_keep_needs_no_cas_but_clear_does(config_runtime):

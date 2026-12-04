@@ -53,13 +53,10 @@ def admit_request(request: dict[str, Any], caller: ClientCaller) -> dict[str, An
         or str(request.get("type", "")).startswith("native.")
     ):
         raise AdmissionDenied("forbidden", "原生控制帧不能通过业务请求发送")
-    if (
-        isinstance(method, str)
-        and method != method.strip()
-        and method.strip() in REQUEST_MODELS
-    ):
+    # Private and legacy dispatch must use the exact spelling checked at admission.
+    if not isinstance(method, str) or not method or method != method.strip():
         raise AdmissionDenied("invalid_request", "请求方法无效")
-    if not isinstance(method, str) or method not in REQUEST_MODELS:
+    if method not in REQUEST_MODELS:
         if caller.authority == "local_owner":
             if method in PRIVATE_MODELS:
                 try:

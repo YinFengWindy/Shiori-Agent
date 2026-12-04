@@ -1,11 +1,67 @@
 """Native attribution shapes and protected changes fail before business execution."""
 
+from typing import Any
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from client_api.admission import admit_request, AdmissionDenied
 from client_api.caller import ClientCaller
 from client_api.contracts.native import NativeRequest, parse_native_frame
 from client_api.contracts.plugin_config import PluginConfigPatch
+
+
+def test_private_admission_requires_canonical_methods_without_retiring_legacy_calls():
+    caller = ClientCaller.local_owner()
+    lease_id = "1:12345678-1234-4123-8123-123456789abc"
+    requests: list[dict[str, Any]] = [
+        {"id": "health", "method": "health", "payload": {}},
+        {
+            "id": "borrow",
+            "method": "resources.borrowLocal",
+            "payload": {
+                "ref": "resource",
+                "expected_epoch": "epoch",
+                "lease_id": lease_id,
+            },
+        },
+        {
+            "id": "release",
+            "method": "resources.releaseLocal",
+            "payload": {"expected_epoch": "epoch", "lease_id": lease_id},
+        },
+        {
+            "id": "patch",
+            "method": "plugin.config.patchLocal",
+            "payload": {
+                "plugin_id": "plugin",
+                "patch": {"enabled": True},
+                "operation_id": "operation",
+            },
+        },
+    ]
+    for request in requests:
+        assert admit_request(request, caller) == request
+        with pytest.raises(AdmissionDenied) as caught:
+            _ = admit_request({**request, "method": f" {request['method']}\n"}, caller)
+        assert caught.value.error.code == "invalid_request"
+        assert caught.value.error.details == {"request_outcome": "rejected"}
+    for method in (
+        "plugins.list",
+        "plugin.config.get",
+        "sensevoice_asr.runtime.status",
+    ):
+        legacy: dict[str, Any] = {
+            "id": "legacy",
+            "method": method,
+            "payload": {"plugin_id": "plugin"},
+        }
+        assert admit_request(legacy, caller) is legacy
+    for method in (None, "", " ", 1):
+        with pytest.raises(AdmissionDenied) as caught:
+            _ = admit_request(
+                {"id": "invalid", "method": method, "payload": {}}, caller
+            )
+        assert caught.value.error.code == "invalid_request"
 
 
 def test_native_control_forms_cannot_enter_any_business_admission():

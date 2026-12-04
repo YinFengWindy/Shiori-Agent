@@ -200,6 +200,12 @@ def apply_config_changes(
                 offered = value_at(proposed, protected_path)
                 if offered is not ABSENT and offered is not None:
                     _reject("受保护值必须通过明确的替换操作提交")
+                if offered is ABSENT and protected_path not in new_protected:
+                    if not isinstance(edit, ConfigClear):
+                        _reject("已移除的受保护位置只能明确清空")
+                    # The atomic replacement already removed this old position.
+                    # Do not recreate it or address a now-out-of-range array index.
+                    continue
                 if isinstance(edit, ConfigKeep):
                     if protected_path not in old_protected:
                         _reject("新增受保护字段需要明确替换或清空")
