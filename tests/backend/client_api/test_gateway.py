@@ -199,9 +199,7 @@ async def test_public_requests_cannot_spoof_local_controls_or_paths(local_bridge
         ("session.messagesPage", {"role_id": "mira", "session_key": "qq:group"}),
     ):
         expected = (
-            "forbidden"
-            if method.startswith(("remote.", "plugins."))
-            else "invalid_request"
+            "forbidden" if method == "plugins.communication.open" else "invalid_request"
         )
         error = (await call(gateway, method, payload))["error"]
         assert error["code"] == expected

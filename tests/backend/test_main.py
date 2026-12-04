@@ -58,36 +58,86 @@ async def test_websocket_owner_eof_stops_runtime_and_releases_workspace(tmp_path
         async with connect(endpoint["url"], proxy=None) as socket:
             await socket.send(json.dumps({"type": "auth", "token": endpoint["token"]}))
             assert json.loads(await socket.recv())["type"] == "ready"
-            await socket.send(json.dumps({"id": "health", "method": "health"}))
-            assert json.loads(await socket.recv())["payload"]["ok"] is True
-            await socket.send(json.dumps({"id": "remote", "method": "remote.status"}))
-            initial = json.loads(await socket.recv())["payload"]
+            events = []
+
+            async def request(request_id, method, payload=None):
+                await socket.send(
+                    json.dumps(
+                        {
+                            "id": request_id,
+                            "method": method,
+                            "payload": payload or {},
+                        }
+                    )
+                )
+                async with asyncio.timeout(5):
+                    while True:
+                        frame = json.loads(await socket.recv())
+                        if frame["type"] == "response" and frame["id"] == request_id:
+                            assert frame["method"] == method
+                            assert frame.get("error") is None, frame
+                            return frame["payload"]
+                        assert frame["type"] == "event", frame
+                        events.append(frame)
+
+            assert (await request("health", "health"))["ok"] is True
+            initial = await request("remote", "remote.status")
             assert initial["enabled"] is False
             assert initial["listener_state"] == "disabled"
-            await socket.send(
-                json.dumps(
-                    {
-                        "id": "remote-enable",
-                        "method": "remote.configure",
-                        "payload": {
-                            "enabled": True,
-                            "public_origin": "https://phone.example.com",
-                            "port": remote_port,
-                        },
-                    }
-                )
+            configured = await request(
+                "remote-enable",
+                "remote.configure",
+                {
+                    "operation_id": "enable-remote-for-eof",
+                    "expected_epoch": initial["epoch"],
+                    "expected_revision": initial["revision"],
+                    "patch": {
+                        "enabled": True,
+                        "public_origin": "https://phone.example.com",
+                        "port": remote_port,
+                    },
+                },
             )
-            configured = json.loads(await socket.recv())["payload"]
-            assert configured["listener_state"] == "listening"
+            assert configured["applied"] is True
+            assert configured["operation_id"] == "enable-remote-for-eof"
+            assert configured["epoch"] == initial["epoch"]
+
+            def listener_settled():
+                return any(
+                    event["method"] == "remote.updated"
+                    and event["payload"]
+                    == {
+                        "epoch": initial["epoch"],
+                        "revision": configured["revision"],
+                        "reason": "listener",
+                    }
+                    for event in events
+                )
+
+            # Configure acknowledges persistence before the process owner finishes
+            # listener startup. The actual event, then status, establishes readiness.
+            async with asyncio.timeout(5):
+                while not listener_settled():
+                    event = json.loads(await socket.recv())
+                    assert event["type"] == "event", event
+                    events.append(event)
+            listening = await request("remote-listening", "remote.status")
+            assert listening["enabled"] is True
+            assert listening["port"] == remote_port
+            assert listening["listener_state"] == "listening"
+            assert listening["error"] is None
         assert process.returncode is None
         async with connect(endpoint["url"], proxy=None) as remaining:
             await remaining.send(
                 json.dumps({"type": "auth", "token": endpoint["token"]})
             )
-            await remaining.recv()
+            assert json.loads(await remaining.recv())["type"] == "ready"
             process.stdin.close()
             with pytest.raises(ConnectionClosed):
-                await asyncio.wait_for(remaining.recv(), 5)
+                async with asyncio.timeout(5):
+                    while True:
+                        event = json.loads(await remaining.recv())
+                        assert event["type"] == "event", event
         assert await asyncio.wait_for(process.wait(), 10) == 0
         assert endpoint["token"].encode() not in await stderr
         async with httpx.AsyncClient(trust_env=False) as client:

@@ -533,6 +533,7 @@ async def test_commit_failure_publishes_restored_instances_without_saving(
         "plugins.reloaded",
         "chat.context.updated",
         "memory.provider.updated",
+        "plugins.catalog.updated",
     ]
     assert notifications[1]["payload"] == {
         "scope": "all",
@@ -566,6 +567,7 @@ async def test_partial_restore_publishes_current_failed_roster(rollback_runtime)
         "plugins.reloaded",
         "chat.context.updated",
         "memory.provider.updated",
+        "plugins.catalog.updated",
     ]
     assert notifications[1]["payload"] == {
         "scope": "all",
@@ -663,11 +665,13 @@ async def test_cancelled_failed_save_still_publishes_restored_closure(rollback_r
         "cancelled-failure",
         "cancelled-failure",
         "cancelled-failure",
+        "cancelled-failure",
     ]
     assert [event["method"] for event in notifications] == [
         "plugins.reloaded",
         "chat.context.updated",
         "memory.provider.updated",
+        "plugins.catalog.updated",
     ]
     assert notifications[1]["payload"] == {
         "scope": "all",
