@@ -6,9 +6,16 @@
   "private": true,
   "type": "module",
   "main": "dist/main.js",
+  "imports": {
+    "#chat-preview-text": {
+      "types": "./dist/shared/chatPreviewText.d.ts",
+      "default": "./dist/shared/chatPreviewText.js"
+    }
+  },
   "scripts": {
     "build": "pnpm run build:main && pnpm run build:preload && pnpm run build:renderer && pnpm --filter shiori-client build",
-    "build:main": "tsc -p tsconfig.main.json",
+    "build:shared": "tsc -p tsconfig.shared.json",
+    "build:main": "pnpm run build:shared && tsc -p tsconfig.main.json",
     "build:preload": "tsc -p tsconfig.preload.json",
     "build:renderer": "vite build --config renderer/vite.config.ts",
     "dev": "pnpm run build:main && pnpm run build:preload && node scripts/dev.mjs",
@@ -16,7 +23,7 @@
     "lint": "eslint --config eslint.config.js src renderer/src tests/integration",
     "start": "pnpm run build && electron .",
     "start:built": "electron .",
-    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p renderer/tsconfig.json --noEmit",
+    "typecheck": "pnpm run build:shared && tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p renderer/tsconfig.json --noEmit",
     "build:runtime": "node scripts/build-runtime.mjs",
     "package:win": "pnpm run build && pnpm run build:runtime && node scripts/package-win.mjs",
     "verify:package": "node scripts/verify-packaged.mjs",

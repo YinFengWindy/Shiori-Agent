@@ -26,7 +26,7 @@ import type { ClientRole as RoleRecord } from "../../../../client/src/api/respon
 import { RoleSearchDialog } from "../roles/RoleSearchDialog";
 import type { RoleWorkspaceSectionId } from "../roles/RoleWorkspaceSidebar";
 import { SidebarTrackContent, type SidebarViewState } from "./SidebarTrackContent";
-import { previewFromSessionMessages } from "../roles/roleChatPreview";
+import { previewFromSessionMessages } from "../../../../client/src/roles/roleChatPreview";
 import { usePluginUiVisibility } from "./usePluginUiVisibility";
 import { SettingsPage } from "../settings/SettingsPage";
 import type { SettingsPageController } from "../../../../client/src/settings/useSettingsPageController";

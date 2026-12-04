@@ -1,7 +1,7 @@
 import { chatListDayLabel } from "../roles/roleChatPreview";
 import { formatHourMinute, parseTimestamp } from "../shared/format";
 import type { ClientPhoneConversation, ClientPhoneMessage } from "../api/responses.generated";
-import { extractChatPreviewText } from "../../../desktop/src/shared/chatPreviewText";
+import { extractChatPreviewText } from "../shared/chatPreviewText";
 
 /** Preserve the original plain preview and group-only sender prefix. */
 export function phoneConversationPreview(conversation: ClientPhoneConversation) {

@@ -1,6 +1,8 @@
 # 从手机连接 Windows 上的 Shiori
 
-本手册对应 A2–A4（#1051–#1053）。后端、角色数据和电脑工具继续运行在 Windows；手机使用同一实例。Windows 与手机浏览器使用 `apps/client` 的共享聊天，Android App 壳由 B1 交付。
+本手册按阶段 A 合并基线 `11be84ab` 更新。后端、角色数据和电脑工具继续运行在 Windows；手机使用同一实例。Windows 与手机浏览器使用 `apps/client` 的共享宿主功能，包括聊天、角色/素材、设置、账号/身份、渠道会话、任务、实例和插件管理外壳。正式 Android App 与 mobile UX 调整在 B，服务器/Linux/WSL 部署在 C。
+
+实现范围见[阶段 A 收尾决定](../decisions/2026-12-04-stage-a-completion.md)，逐项操作及证据见[阶段 A 验收矩阵](stage-a-acceptance.md)。A5.1–A5.9 代码已合并，完整真人验收仍待完成；早期 A2–A4 的验证不能代替当前版本的全功能验收。
 
 连接路径：手机 HTTPS/WSS → 自有子域名 → 正式 Cloudflare Tunnel → Windows 上的 cloudflared → Shiori 手机入口。Windows 桌面端仍通过独立的本机可信连接使用后端。
 
@@ -25,7 +27,9 @@
 
 设置区显示本机转发地址，如 `http://127.0.0.1:18765`。若端口占用，会显示错误；修正端口后同时更新 Tunnel 的 Service URL。服务不会悄悄换到另一个端口。
 
-不要把 Tunnel 指向桌面可信连接的随机端口或 `/bridge`。手机入口不接受桌面启动凭据，也不提供本机设置、插件注册或任意 IPC。
+不要把 Tunnel 指向桌面可信连接的随机端口或 `/bridge`。手机入口不接受桌面启动凭据，不开放原始 TOML、Windows 插件注册或任意 IPC。已配对的主人设备可以通过正式结构化接口修改模型、角色及宿主设置；读取已有凭据只返回状态，修改时明确保留、替换或清除。
+
+配对后的手机也能管理接入地址、开关和设备。保存地址/端口、关闭接入、撤销设备等操作按页面确认执行；关闭入口或撤销当前设备会使手机自身断开。连接检查使用已保存的地址，不以尚未保存的草稿替代实际配置。
 
 ## 创建正式 Tunnel
 
@@ -47,7 +51,7 @@
 1. Windows 中生成配对二维码。
 2. Android 手机扫描并在同源配对页确认设备名称。链接中的一次性凭据放在 fragment 中，页面读取后立即清除，不放在查询字符串里。
 3. 配对成功后进入角色列表，选择角色即可打开同一主聊天。浏览器保存 `Secure`、`HttpOnly`、`SameSite=Strict` 的 host-only Cookie；手机没有 Cloudflare 管理 token。
-4. 桌面可以查看和撤销已配对设备。配对链接 5 分钟后过期，生成新链接会替换旧链接；设备凭据有效期为 90 天，过期后重新配对。
+4. Windows 和已配对手机可以查看和撤销已配对设备。配对链接 5 分钟后过期，生成新链接会替换旧链接；设备凭据有效期为 90 天，过期后重新配对。
 
 关闭手机连接会停止外部授权并断开手机连接，保留设备登记供再次启用。更换实例域名需要重新配对。撤销设备后，即使旧 WebSocket 尚未关闭或请求已排队，也不能继续获取数据或开始新操作；已被业务服务接纳的聊天仍按 A1 生命周期继续执行。
 
@@ -60,17 +64,22 @@
 | `/`、`/pair`、`/assets/*` | 静态资源不带业务数据 | 同一共享客户端页面及资源；业务读取仍需配对 |
 | `POST /api/pair` | 一次性配对凭据 + 精确 Origin | 登记设备并设置 Cookie |
 | `GET /api/session` | 设备 Cookie | 当前实例与设备身份 |
-| `WS /api/ws` | 设备 Cookie + 精确 Origin | 允许的角色、主聊天、分页与取消操作，以及经过投影的聊天事件 |
-| `GET /api/media/{id}` | 设备 Cookie + 已授权的不透明资源 ID | 读取角色/聊天明确引用的媒体 |
-| `POST /api/uploads?role_id=…&name=…` | 设备 Cookie + 精确 Origin | 上传真实图片，返回设备及角色绑定的附件引用 |
+| `WS /api/ws` | 设备 Cookie + 精确 Origin | 正式业务请求/结果/事件：聊天、角色/素材、结构化设置、账号/身份/渠道会话、任务、接入及实例/插件管理外壳 |
+| `GET /api/resources/{id}` | 设备 Cookie + 已授权的不透明资源 ID | 读取正式资源，包括媒体、角色卡与诊断导出；复检授权、归属和资源版本 |
+| `GET /api/media/{id}` | 设备 Cookie + 既有媒体授权 | 保留的媒体交付适配路径，不接受任意本机路径 |
+| `POST /api/uploads?purpose=…&name=…` | 设备 Cookie + 精确 Origin | 按 chat、role_asset、role_card、plugin_package 用途上传；需要角色目标时附 role_id 或 role_draft_id |
 | `DELETE /api/uploads/{id}` | 设备 Cookie + 精确 Origin | 移除当前设备尚未提交的暂存附件 |
 | `GET /api/check/{nonce}` | 本机临时创建的探测 challenge | 连接检查，无角色或历史数据 |
 
-HTTP origin 必须与配置匹配；代理头只说明传输方式，不代表用户身份。输入不接受设备、平台、renderer 或本地路径自报权限。公网角色与消息输出不包含模型配置、插件私有状态或任意 metadata，插件控制事件也不发送给手机。
+HTTP origin 必须与配置匹配；代理头只说明传输方式，不代表用户身份。输入不接受设备、平台、renderer 或本地路径自报权限。两端使用同一 `client_api/contracts` 业务契约；手机可以读写被声明为用户配置的结构化字段，秘密值、插件私有状态和任意 metadata 不随普通业务结果外发。插件控制事件只送到实际 Windows 插件宿主。
 
-A3 图片上传每张最多 16 MB，单次发送最多 8 张；先完成上传再发送，失败项保留供重试或移除。暂存引用绑定设备和角色，手机不提供本机路径。消息持久化后由既有会话媒体存储保管图片，24 小时暂存清理不会删除历史图片。
+文件策略来自 `files.policy`，以用途区分允许格式、大小与数量。当前聊天允许图片及 Markdown/文本文件，单文件上限 32 MiB、单次最多 8 个；角色卡与插件包使用各自策略，不套用旧 A3 的图片限制。先完成附件准备再提交，失败项保留供重试或移除，支持无文字的附件消息。暂存引用绑定调用方及所需的角色/草稿目标，手机不提供本机路径；已提交聊天媒体归会话保管，24 小时暂存清理不删除历史媒体。
 
-公开媒体同时提供 URL、MIME 和显示名，图片不依赖 URL 后缀识别。Web build 位于源码树 `apps/client/dist`，Windows runtime 打包到 `client-web`；源码开发先运行 `pnpm --filter shiori-client build`。缺失构建明确返回 503，不退回旧的配对专用页面。Windows 本地页面仍随安装包加载，不依赖 Tunnel。
+公开资源同时提供稳定身份、版本、可用状态、URL、MIME 和显示名，图片不依赖 URL 后缀识别。保存到当前客户端设备：Windows 返回实际保存完成，浏览器交给自身下载机制后显示已请求下载，不能据此证明文件已落盘。两端都不能使用资源入口任意读取电脑文件。
+
+Web build 位于源码树 `apps/client/dist`；源码开发运行 `pnpm --filter shiori-client build`，完整桌面 `build` 也包含这一步。PyInstaller 将其放入 `client-web`，安装包校验路径为 `resources/runtime/_internal/client-web/index.html` 和 `assets/`。缺失构建明确返回 503，不退回旧配对页。Windows 本地 renderer 随安装包加载，不依赖 Tunnel。这些路径说明构建方式，不代表已经检查过当前安装包或真人设备。
+
+当前业务 API 版本为 7，普通 WebSocket transport 为 1；后端与 Web build 不兼容时会明确报错，应更新/重建匹配页面。Electron 与后端之间的私有 native protocol 1 是另一条主进程能力通道，不交给手机或普通 renderer。手机“关于”中的版本和更新状态来自实际连接的 Windows 宿主；重启与安装更新需要页面中的明确确认，不表示手机浏览器能调用任意本机 IPC。
 
 ## 发送确认与恢复
 
@@ -92,7 +101,7 @@ A3 图片上传每张最多 16 MB，单次发送最多 8 张；先完成上传�
 
 若官网正常、手机入口不通，分别核对 Tunnel connector 状态、Hostname/Service URL、Shiori 的接入开关和端口、Host/HTTPS 转发以及设备配对状态。不要为排障关闭设备鉴权、放宽为任意 Origin 或转发私有 `/bridge`。
 
-自动 HTTP/WS 测试只证明受控代理条件下的行为。域名切换、正式 Tunnel、真实移动网络及手机浏览器/Android WebView 的结果单独记录在 #1051；完整聊天 UI 联合验收在 #1052。
+自动 HTTP/WS 与装配检查只证明各自受控条件下的行为。早期域名/Tunnel 和聊天记录仍在 #1051/#1052；当前版本的全部宿主功能、真实移动网络及 Windows 本地回归按[阶段 A 验收矩阵](stage-a-acceptance.md)记录在 #1080。真人证据尚未齐备时保持待验收。Android WebView 的系统能力、通知、手势/输入法和发行由 B 阶段另行验收。
 
 ## 官方资料
 

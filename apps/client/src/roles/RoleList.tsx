@@ -12,7 +12,6 @@ type RoleListProps = {
   now: Date;
   onOpenRole: (id: string) => void;
   renderAvatar: (role: ListedRole) => ReactNode;
-  formatPreview?: typeof previewFromRoleLastMessage;
 };
 const roleCardClass = cx(
   sidebarNavItemClass,
@@ -22,11 +21,11 @@ const roleCardClass = cx(
 /** Conversation rows shared by the permanent sidebar and the narrow role screen. */
 export function RoleList({
   roles, activeRoleId, activeRolePreview, unreadCounts, bridgeReady, now,
-  onOpenRole, renderAvatar, formatPreview = previewFromRoleLastMessage,
+  onOpenRole, renderAvatar,
 }: RoleListProps) {
   return <>{roles.map(role => {
     const active = role.id === activeRoleId;
-    const preview = active && activeRolePreview ? activeRolePreview : formatPreview(role.last_message);
+    const preview = active && activeRolePreview ? activeRolePreview : previewFromRoleLastMessage(role.last_message);
     const unread = unreadCounts[role.id] ?? 0;
     const time = preview ? formatChatListTime(preview.timestamp, now) : "";
     return (

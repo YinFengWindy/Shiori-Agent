@@ -1,5 +1,9 @@
 # Windows 本地后端、Android 接入与后续服务器部署
 
+现行状态（2026-12-04）：A5.1–A5.9 已合并，最新基线为 `11be84ab`；A5.10 清理、文档与真人验收正在收尾，完整真人验收待完成。当前实现与保留边界见[阶段 A 收尾决定](2026-12-04-stage-a-completion.md)，操作证据见[验收矩阵](../_handbook/stage-a-acceptance.md)。本文下方保留规划和早期验收记录；其中“只共享聊天”、旧接口与旧源码位置已被[统一业务方案](2026-12-01-unified-client-business-api.md)及现行实现替代，不应作为当前限制。Android B、服务器/WSL C 的阶段分工继续有效。
+
+## 历史状态与规划记录
+
 状态：2026-12-01 A1–A4 基础及验收修复 #1069 已合并；维护者已授权 #1070 的完整阶段 A 重构，按 #1071–#1080 顺序实施。当前范围以[统一客户端业务接口与完整宿主功能](2026-12-01-unified-client-business-api.md)为准：全部非插件业务能力进入共享层，mobile UX 在 B 阶段 #1082 单独设计，正式 Android 工程仍在 B，服务器/WSL 仍在 C。以下保留原三阶段拆分的依据；旧的“只共享主聊天”限制不再适用于新的 A5。
 
 阶段 A 详细评审修订：维护者明确手机连接电脑后端时可以使用电脑工具，并选择正式 Cloudflare Tunnel 作为首版远程接入方案。正式域名与入口已在 A2 配置；本轮 Android 已验证配对、角色历史、文字回复和 thinking，其他联合验收继续跟踪。A1 只提供本机可信连接，公网接入由 A2 提供；平台插件分工不构成手机调用电脑工具的禁令。
@@ -263,7 +267,7 @@ A2 已选正式 Cloudflare Tunnel，首版交付配置指引、地址/连接检�
 
 - [后端启动入口](../../apps/backend/main.py)、[桥接连接生命周期](../../apps/backend/desktop_bridge/server.py)、[共享 runtime](../../apps/backend/bootstrap/app.py)、[请求调度](../../apps/backend/desktop_bridge/request_dispatcher.py)。
 - [消息存储](../../apps/backend/session/store/messages.py)、[主聊天投影与分页](../../apps/backend/desktop_bridge/session_presenter.py)、[历史撤销](../../apps/backend/session/manager/undo.py)。
-- [本地启动路径](../../apps/desktop/src/runtimePaths.ts)、[在线设置快照](../../apps/desktop/src/settingsRuntime.ts)、[本地设置边界](../../apps/desktop/src/settings.ts)。
+- [本地启动路径](../../apps/desktop/src/runtimePaths.ts)、[在线设置快照（规划基线）](https://github.com/YinFengWindy/Shiori-Agent/blob/eaed6b1fbd4addaaeaa0a72bff7385c801e7368d/apps/desktop/src/settingsRuntime.ts)、[本地设置边界（规划基线）](https://github.com/YinFengWindy/Shiori-Agent/blob/eaed6b1fbd4addaaeaa0a72bff7385c801e7368d/apps/desktop/src/settings.ts)。后两份文件已由结构化设置实现替代，链接固定到本文原始源码基线以保留当时证据。
 - [Windows 插件资源准入](../../apps/desktop/src/plugins/uiResources.ts)、[插件通信](../../apps/backend/desktop_bridge/plugin_rpc/communication.py)、[现有屏幕采集](../../plugins/screen_perception/backend/capture.py)。
 - [SenseVoice Windows 托管环境](../../plugins/sensevoice_asr/README.md)、[GPT-SoVITS Windows 托管环境](../../plugins/gpt_sovits_tts/README.md)。
 - [Akashic Android 架构决策](https://github.com/kachofugetsu09/akashic-agent/blob/2a95a53e9f7f13ebaa5f5d4c8847896589768aa3/docs/decisions/0076-android-shell-retires-legacy-mobile-stack.md)、[Android WebView 实现](https://github.com/kachofugetsu09/akashic-android-shell/blob/7cac26c021fec89b7c7d893cb904531018b7c69a/app/src/main/java/com/akashic/shell/RemoteWeb.kt)：借鉴共享页面、单实例数据与独立设备能力，不照搬其全部部署系统。
