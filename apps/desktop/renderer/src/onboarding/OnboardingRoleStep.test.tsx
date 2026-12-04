@@ -19,7 +19,7 @@ async function mountCreation(onSaved: (roleId: string) => Promise<boolean>) {
     const [regular, updateRegular] = useState(false), [lifetime, updateLifetime] = useState("initial");
     setRegular = updateRegular; setLifetime = updateLifetime;
     creation = useRoleCreation({ services: h.services, host, lifetime });
-    const navigation = useClientNavigation({ lifetime, editor: creation.navigationEditor });
+    const navigation = useClientNavigation({ lifetime, editorSources: [creation.editorSource] });
     return <ClientApplicationProvider services={h.services}><ClientHostProvider host={host}><ClientNavigationProvider navigation={navigation}>
       {regular ? <RoleCreatePage bridgeReady creating={creation.creating || creation.preparing || creation.status !== "editing"}
         form={creation.form} roleCardImport={creation.imported} onPickAvatar={() => {}} onClearAvatar={() => {}} onBackToList={() => {}}

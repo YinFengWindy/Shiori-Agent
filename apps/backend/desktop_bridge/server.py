@@ -23,6 +23,10 @@ from client_api.admission import AdmissionDenied, PreparePayload, admit_request
 from client_api.caller import ClientCaller
 from client_api.observation import ClientObservation
 from client_api.files import ClientFiles
+from client_api.contracts.protocol import response_payload
+from desktop_bridge.memory_reads import MemoryReadAdapter
+from desktop_bridge.method_policy import MethodPolicy
+from shiori_sdk.rpc import Concurrency, PluginRpcError
 
 logger = logging.getLogger("desktop.bridge")
 
@@ -64,6 +68,13 @@ class DesktopBridgeServer:
             self.role_store,
             self.service.client_session_store,
             card_resource=self.service.resolve_client_card_resource,
+            conversations=self.service.client_conversations,
+        )
+        self._memory = MemoryReadAdapter(
+            kernel_provider=lambda: (app.core if app else runtime).plugin_manager,
+            registry_provider=lambda: (app.core if app else runtime).plugin_rpc,
+            generation_provider=lambda: app.generation if app else "single",
+            role_store=self.role_store,
         )
         self._dispatcher = BridgeRequestDispatcher(
             policy_resolver=self.service.resolve_method_policy
@@ -117,6 +128,7 @@ class DesktopBridgeServer:
                 method=str(request.get("method") or "bridge.internal"),
                 error=BridgeError("busy", "手机请求繁忙，请稍后重试"),
             )
+        memory_target = self._prepare_memory(request)
         result: asyncio.Future[BridgeResponse] = (
             asyncio.get_running_loop().create_future()
         )
@@ -130,7 +142,11 @@ class DesktopBridgeServer:
             )
             try:
                 caller.recheck()
-                response = await self._execute(request, prepare_payload=prepare_payload)
+                response = await self._execute(
+                    request,
+                    prepare_payload=prepare_payload,
+                    memory_target=memory_target,
+                )
                 caller.recheck()
             except asyncio.CancelledError:
                 result.cancel()
@@ -143,7 +159,9 @@ class DesktopBridgeServer:
                 operation_context.caller_scope.reset(scope_token)
                 operation_context.operation_fingerprint.reset(fingerprint_token)
 
-        self._dispatcher.submit(request, execute)
+        self._dispatcher.submit(
+            request, execute, policy=self._memory_policy(request, memory_target)
+        )
         return await asyncio.shield(result)
 
     def _release_invocation(self, result: asyncio.Future[BridgeResponse]) -> None:
@@ -153,16 +171,77 @@ class DesktopBridgeServer:
             # A disconnected caller may no longer await an authorization error.
             _ = result.exception()
 
+    def _prepare_memory(self, request):
+        """Capture the actual guarded handler and its policy before scheduling."""
+        method = request.get("method")
+        if method not in {
+            "roles.memory.documents",
+            "roles.memory.semantic.list",
+            "roles.memory.semantic.detail",
+        }:
+            return None
+        try:
+            return self._memory.prepare(method, request.get("payload") or {})
+        except Exception as exc:
+            return exc
+
+    def _memory_policy(self, request, target):
+        if target is not None and not isinstance(target, Exception):
+            return target.policy
+        if request.get("method") == "memory.provider" or target is not None:
+            return MethodPolicy(concurrency=Concurrency.READ_ONLY)
+        return None
+
+    async def _memory_response(self, request, target):
+        request_id, method = request.get("id", "bridge-request"), request["method"]
+        try:
+            if isinstance(target, Exception):
+                raise target
+            result = (
+                self._memory.provider()
+                if method == "memory.provider"
+                else await self.service.execute_memory_read(target)
+            )
+            return BridgeResponse(
+                request_id, "response", method, response_payload(method, result)
+            )
+        except PluginRpcError as exc:
+            known = {
+                "memory_provider_changed": "记忆服务已更换，请刷新后重试",
+                "memory_unavailable": "记忆服务暂不可用",
+                "plugin_unavailable": "记忆服务暂不可用",
+            }
+            code = exc.code if exc.code in known else "memory_read_failed"
+            return BridgeResponse(
+                request_id,
+                "response",
+                method,
+                error=BridgeError(code, known.get(code, "记忆读取失败，请刷新后重试")),
+            )
+        except Exception:
+            # Public provider failures must never disclose a plugin's raw error,
+            # credential, local path or stack. Private plugin RPC is unchanged.
+            logger.exception("Public memory read failed: %s", method)
+            return BridgeResponse(
+                request_id,
+                "response",
+                method,
+                error=BridgeError("memory_read_failed", "记忆读取失败，请刷新后重试"),
+            )
+
     async def _execute(
         self,
         request: dict[str, Any],
         *,
         local: bool = False,
         prepare_payload: PreparePayload | None = None,
+        memory_target=None,
     ) -> BridgeResponse:
         request_id = str(request.get("id") or "").strip() or "bridge-request"
         method = str(request.get("method") or "").strip() or "bridge.internal"
         rejection_known = True
+        if method == "memory.provider" or memory_target is not None:
+            return await self._memory_response(request, memory_target)
         try:
             # A retry must resolve its durable receipt before runtime admission
             # can reject it as busy or treat it as a natural-chat supplement.
@@ -309,7 +388,7 @@ class DesktopBridgeServer:
             if not disconnected.is_set() and not writer.send(observed.event(payload)):
                 disconnected.set()
 
-        async def _handle_request(request: dict[str, Any]) -> None:
+        async def _handle_request(request: dict[str, Any], memory_target=None) -> None:
             before = observed.watermark
             try:
                 admitted = admit_request(request, client_caller)
@@ -325,7 +404,11 @@ class DesktopBridgeServer:
                     client_caller.receipt_scope
                 )
                 try:
-                    response = await self._execute(admitted, local=True)
+                    client_caller.recheck()
+                    response = await self._execute(
+                        admitted, local=True, memory_target=memory_target
+                    )
+                    client_caller.recheck()
                 finally:
                     operation_context.caller_scope.reset(scope_token)
             _track_plugin_context(request, response)
@@ -386,8 +469,18 @@ class DesktopBridgeServer:
                     )
                 else:
                     request = cast(dict[str, Any], request)
+                    try:
+                        admitted = admit_request(request, client_caller)
+                    except AdmissionDenied:
+                        await _handle_request(request)
+                        continue
+                    target = self._prepare_memory(admitted)
                     self._dispatcher.submit(
-                        request, lambda request=request: _handle_request(request)
+                        admitted,
+                        lambda request=admitted, target=target: _handle_request(
+                            request, target
+                        ),
+                        policy=self._memory_policy(admitted, target),
                     )
                 await asyncio.sleep(0)
 

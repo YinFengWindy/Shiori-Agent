@@ -24,7 +24,13 @@ class ClientFiles:
     """One process owner holds upload pins through accepted dispatcher work."""
 
     def __init__(
-        self, workspace: Path, roles: Any, sessions: Any, *, card_resource=None
+        self,
+        workspace: Path,
+        roles: Any,
+        sessions: Any,
+        *,
+        card_resource=None,
+        conversations=None,
     ) -> None:
         self.workspace = workspace.resolve()
         self.uploads = RemoteUploads(workspace)
@@ -34,6 +40,7 @@ class ClientFiles:
             sessions,
             uploads=self.uploads,
             card_resource=card_resource,
+            conversations=conversations,
         )
 
     def describe(self, attachment_id: str, scope: str) -> ClientPreparedAttachment:

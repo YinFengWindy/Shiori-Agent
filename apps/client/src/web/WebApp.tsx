@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley } from "@phosphor-icons/react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass } from "@yinfengwindy/shiori-sdk";
 import { ChatSurface } from "../chat/ChatSurface";
 import { ChatImageLightbox } from "../chat/ChatImageLightbox";
@@ -40,6 +40,11 @@ import { useOnboardingController } from "../onboarding/useOnboardingController";
 import { OnboardingFlow } from "../onboarding/OnboardingFlow";
 import { useWebOnboardingHost } from "./useWebOnboardingHost";
 import { WebSettingsWorkspace } from "./WebSettingsWorkspace";
+import { useAccountsController } from "../accounts/useAccounts";
+import { useRoleTasks, useRoleTasksController } from "../tasks/useRoleTasks";
+import { RoleTasksPanel } from "../tasks/RoleTasksPanel";
+import { usePhoneWorkspace } from "../phone/usePhoneWorkspace";
+import { WebPhoneDialog } from "./WebPhoneDialog";
 
 /** The shell owns routes; shared services remain outside navigable content. */
 export function WebApp() {
@@ -51,17 +56,33 @@ export function WebApp() {
   const creation = useRoleCreation({ services: client.services, host, lifetime: client.lifetime });
   const assets = useRoleAssets({ services: client.services, host, editor });
   const exporting = useRoleCardExport({ services: client.services, host, lifetime: client.lifetime });
+  const accounts = useAccountsController(client.services, client.status === "ready");
+  const tasksOwner = useRoleTasksController(client.services);
+  const phoneOwner = usePhoneWorkspace(client.services, client.status === "ready");
   const settings = useSettingsPageController({ services: client.services, lifetime: client.lifetime,
     ready: client.status === "ready", activate: view.kind === "settings" });
-  const currentEditor = view.kind === "role-create" ? creation.navigationEditor
-    : view.kind === "role-detail" || view.kind === "role-assets" ? editor.navigationEditor : null;
-  const navigation = useClientNavigation({ lifetime: client.lifetime, editor: currentEditor });
+  const editorSources = useMemo(() => [editor.editorSource, creation.editorSource, accounts.editorSource, phoneOwner.editorSource], [editor.editorSource, creation.editorSource, accounts, phoneOwner]);
+  const navigation = useClientNavigation({ lifetime: client.lifetime, editorSources });
+  const retainedPhonePeers = () => editorSources.filter(source => source !== phoneOwner.editorSource).flatMap(source => source.getSnapshot().map(item => item.identity));
+  const retainedEditors = (next: WebViewState) => {
+    const peers = (next.kind === "role-detail" || next.kind === "role-assets") && editor.roleId === next.roleId
+      ? [...editor.editorSource.getSnapshot().map(item => item.identity), ...accounts.retainedEditors(next.roleId)]
+      : next.kind === "role-create" && next.draftId === creation.targetId ? creation.editorSource.getSnapshot().map(item => item.identity) : [];
+    return next.tool === "phone" && phoneOwner.getSnapshot().roleId === next.roleId ? [...peers, ...phoneOwner.retainedEditors()] : peers;
+  };
   const routes = useWebNavigation({
-    lifetime: client.lifetime, view, navigation, hasUnsavedChanges: Boolean(currentEditor?.dirty || settings.dirty || settings.newModel),
+    lifetime: client.lifetime, view, navigation, retainedEditors,
+    hasUnsavedChanges: Boolean(navigation.hasUnsavedChanges || settings.dirty || settings.newModel),
     commit: next => {
+      if (next.tool === "phone") phoneOwner.openRole(next.roleId); else phoneOwner.close();
+      const keepRole = next.kind === "role-detail" || next.kind === "role-assets" ? next.roleId : "";
+      for (const roleId of new Set(accounts.getSnapshot().editors.map(item => item.account.role_id))) if (roleId !== keepRole) accounts.closeRole(roleId);
       if (next.kind === "role-detail" || next.kind === "role-assets") {
         if (!client.services.sessions.getSnapshot().roles.some(role => role.id === next.roleId)) { setView(webRoleListView()); return; }
         editor.open(next.roleId);
+        accounts.openRole(next.roleId);
+        if (next.kind === "role-detail" && next.account) accounts.openAccountTarget(next.account);
+        else accounts.closeSelection();
       }
       setView(next.kind === "role-create" ? { ...next, draftId: creation.targetId } : next);
       if (next.kind === "chat" && next.roleId && (next.roleId !== view.roleId || view.kind !== "chat") && client.status === "ready") void client.services.sessions.sync(next.roleId);
@@ -80,9 +101,10 @@ export function WebApp() {
     <ClientHostProvider host={host}><SettingsControllerProvider controller={settings}>
       <ClientNavigationProvider navigation={navigation}>
         <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
-          settings={settings} onboarding={onboarding} />
-        <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前角色" description="未保存的修改会被丢弃。" confirmLabel="放弃修改并离开"
-          busy={navigation.confirmation?.busy} onClose={navigation.cancelLeave}
+          settings={settings} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} />
+        <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前页面"
+          description={`${navigation.confirmation?.label ?? ""}的未保存修改会被丢弃。${navigation.confirmation?.unknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`} confirmLabel="放弃修改并离开"
+          busy={navigation.confirmation?.busy} confirmDisabled={navigation.confirmation?.pending} onClose={navigation.cancelLeave}
           onConfirm={() => { void navigation.confirmLeave().catch(error => client.services.sessions.report(String(error), view.roleId)); }}>
           <ClientNotice tone="error" message={navigation.confirmation?.error ?? ""} />
         </RoleConfirmDialog>
@@ -91,16 +113,22 @@ export function WebApp() {
   </ClientApplicationProvider>;
 }
 
-function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, onboarding }: {
+function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors }: {
   client: WebClient; view: WebViewState; routes: ReturnType<typeof useWebNavigation>;
   editor: ReturnType<typeof useRoleEditor>; creation: ReturnType<typeof useRoleCreation>;
   assets: ReturnType<typeof useRoleAssets>; exporting: ReturnType<typeof useRoleCardExport>;
   settings: ReturnType<typeof useSettingsPageController>;
   onboarding: ReturnType<typeof useOnboardingController>;
+  accounts: ReturnType<typeof useAccountsController>;
+  tasksOwner: ReturnType<typeof useRoleTasksController>;
+  phoneOwner: ReturnType<typeof usePhoneWorkspace>;
+  retainedPhonePeers: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
+  retainedEditors: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
 }) {
   const [settingsSection, setSettingsSection] = useState<React.ComponentProps<typeof WebSettingsWorkspace>["section"]>("models");
   const host = useClientHost();
   const activity = useWindowActivity();
+  const tasks = useRoleTasks({ owner: tasksOwner, activeRoleId: view.roleId, bridgeReady: client.status === "ready", enabled: activity.visible && view.kind === "chat" && view.tool === "tasks" });
   const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible && view.kind === "chat" });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const chat = { ...client, ...conversation, roles: snapshot.roles, unreadCounts: snapshot.unreadCounts, roleId: view.roleId };
@@ -192,7 +220,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                 <button type="button" className={iconButtonClass} aria-label="重新连接后端" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </nav> : null}
               {view.kind === "settings" ? <WebSettingsWorkspace controller={settings} section={settingsSection} onSection={setSettingsSection}
-                onBack={backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} />}
+                onBack={backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
               {view.kind === "chat" ? role ? (
                 <>
                   <nav className="client-toolbar flex items-center gap-2 border-b border-line-soft px-3 py-2">
@@ -200,6 +228,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                     <button type="button" className={iconButtonClass} aria-label="返回角色列表" onClick={backToRoles}><ArrowLeft /></button>
                     <button type="button" className={iconButtonClass} aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></button>
                     <button type="button" className={iconButtonClass} aria-label="查看角色状态" onClick={() => routes.openTool("status")}><Smiley /></button>
+                    <button type="button" className={iconButtonClass} aria-label="查看角色任务" onClick={() => routes.openTool("tasks")}><ListChecks /></button>
+                    <button type="button" className={iconButtonClass} aria-label="打开角色手机" onClick={() => routes.openTool("phone")}><DeviceMobile /></button>
                     <span className="flex-1 text-ink-muted" role="status">{chat.status === "offline" ? "连接已断开" : chat.status === "connecting" ? "正在连接…" : media.loading ? "正在读取图片…" : ""}</span>
                     <button type="button" className={iconButtonClass} aria-label="查看聊天图片" disabled={!images.length}
                       onClick={() => showImage(image?.historyKey ?? images.at(-1)!.historyKey)}><Images /></button>
@@ -232,6 +262,11 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
             moodUpdatedAt={resolveCurrentMoodUpdatedAt(conversation.session, view.roleId)}
             moodIllustrationUrl={host.assetUrl(resolveMoodIllustration(moodSource))} roleSelfView={resolveCurrentThought(conversation.session, view.roleId)} />
         </WebStatusDialog>
+        <WebStatusDialog open={view.tool === "tasks"} title="角色任务" description="当前角色的任务" onClose={routes.closeTool}>
+          <RoleTasksPanel key={view.roleId} tasks={tasks.tasks} cancellingTaskKey={tasks.cancellingTaskKey} unknownTaskKeys={tasks.unknownTaskKeys}
+            error={tasks.error} notice={tasks.notice} onClearError={tasks.clearError} onCancel={tasks.cancel} />
+        </WebStatusDialog>
+        <WebPhoneDialog open={view.tool === "phone"} owner={phoneOwner} retainedEditors={retainedPhonePeers} onClose={routes.closeTool} />
         <ChatImageLightbox
           open={Boolean(view.imageKey && image)} imagePath={image?.resourceId ?? ""}
           canGoToNext={media.canNext} canGoToPrevious={media.canPrevious}

@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import React, { useLayoutEffect, useState, type ReactNode } from "react";
 import { createChatContextOwner } from "../../../../client/src/chat/chatContextOwner";
-import { ClientApplicationProvider } from "../../../../client/src/application/ClientApplication";
+import { ClientApplicationProvider, useClientApplication } from "../../../../client/src/application/ClientApplication";
+import { useRoleTasksController } from "../../../../client/src/tasks/useRoleTasks";
+import { usePhoneWorkspace } from "../../../../client/src/phone/usePhoneWorkspace";
 import { createClientSessionStore } from "../../../../client/src/session/clientSessionStore";
 import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
 import { createDesktopClientApi } from "../client/desktopClientApi";
@@ -97,6 +99,12 @@ function renderChatSurface(
   return renderToStaticMarkup(chatSurfaceElement(activeRole, activeRoleId, options));
 }
 
+function TestChatSurface(props: Omit<React.ComponentProps<typeof ChatSurface>, "tasksOwner" | "phoneOwner" | "phoneOpen" | "retainedPhonePeers" | "onTogglePhone" | "onPhoneClosed">) {
+  const owner = useRoleTasksController(useClientApplication());
+  const phoneOwner = usePhoneWorkspace(useClientApplication(), true);
+  return <ChatSurface {...props} tasksOwner={owner} phoneOwner={phoneOwner} phoneOpen={false} retainedPhonePeers={() => []} onTogglePhone={() => {}} onPhoneClosed={() => {}} />;
+}
+
 function chatSurfaceElement(
   activeRole: ClientRole | null,
   activeRoleId: string,
@@ -112,7 +120,7 @@ function chatSurfaceElement(
   } = {},
 ) {
   return (
-    <ConversationFixture role={activeRole} roleId={activeRoleId} session={options.activeSession === undefined ? createSession() : options.activeSession}><ChatSurface
+    <ConversationFixture role={activeRole} roleId={activeRoleId} session={options.activeSession === undefined ? createSession() : options.activeSession}><TestChatSurface
       chatImagesLoading={false} onOpenModelSettings={() => undefined}
       activeRoleId={activeRoleId}
       bridgeReady

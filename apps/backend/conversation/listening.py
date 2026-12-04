@@ -103,7 +103,12 @@ class GroupListeningControl:
     ) -> ListeningSettings:
         """Turns listening on or off for one of the role's groups, logging ``operator``."""
         thread = self.group(role_id, thread_id)
-        return self.store.switches.set_enabled(thread.id, enabled, operator=operator)
+        return self.store.switches.set_enabled(
+            thread.id,
+            enabled,
+            operator=operator,
+            validate=lambda: self.group(role_id, thread_id),
+        )
 
     def set_daily_cap(
         self, role_id: str, thread_id: str, cap: object
@@ -113,4 +118,6 @@ class GroupListeningControl:
         ``cap`` is checked by the switches (an integer of at least 1).
         """
         thread = self.group(role_id, thread_id)
-        return self.store.switches.set_daily_cap(thread.id, cap)
+        return self.store.switches.set_daily_cap(
+            thread.id, cap, validate=lambda: self.group(role_id, thread_id)
+        )

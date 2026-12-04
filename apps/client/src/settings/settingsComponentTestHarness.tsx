@@ -16,7 +16,7 @@ export async function mountSettingsComponent(element: ReactNode, options?: Param
   function Providers({ children }: { children: ReactNode }) {
     const state = useSyncExternalStore(harness.controller.subscribe, harness.controller.getSnapshot);
     const controller = { ...state, ...harness.controller, owner: harness.controller, dirty: harness.controller.dirty(), loadDetail: "", statusDetail: "" };
-    const navigation = useClientNavigation({ lifetime: "settings-test", editor: null });
+    const navigation = useClientNavigation({ lifetime: "settings-test", editorSources: [] });
     return <ClientApplicationProvider services={harness.services}><ClientHostProvider host={host}>
       <SettingsControllerProvider controller={controller}><ClientNavigationProvider navigation={navigation}>{children}</ClientNavigationProvider></SettingsControllerProvider>
     </ClientHostProvider></ClientApplicationProvider>;

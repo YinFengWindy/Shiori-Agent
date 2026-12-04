@@ -120,6 +120,19 @@ class ReloadableDesktopService:
             },
         }
 
+    async def execute_memory_read(self, prepared):
+        """Run the captured guarded RPC with the actual retained execution context."""
+        if not prepared.policy.admission_exempt and not self.app.accepting_work:
+            raise ValueError("memory provider unavailable during reload")
+        lease = self.app.pin()
+        async with lease:
+            with bind_runtime(lease):
+                return await prepared.execute()
+
+    def client_conversations(self):
+        """Resource ownership is always checked against the published generation."""
+        return self._current.service.client_conversations()
+
     def client_session_store(self):
         """Resolve resources against the currently published generation."""
         return self._current.service.client_session_store()
@@ -231,6 +244,14 @@ class ReloadableDesktopService:
                             {
                                 "id": request_id,
                                 "type": "event",
+                                "method": "memory.provider.updated",
+                                "payload": {},
+                            }
+                        )
+                        await self.publish_event(
+                            {
+                                "id": request_id,
+                                "type": "event",
                                 "method": "chat.context.updated",
                                 "payload": all_contexts_invalidated(),
                             }
@@ -277,9 +298,7 @@ class ReloadableDesktopService:
                 role_id = str(payload.get("role_id") or "")
                 if method == "roles.tasks.list":
                     return {"tasks": self.role_tasks.list_tasks(role_id)}
-                tasks = await self.role_tasks.cancel_task(
-                    role_id, str(payload.get("task_id") or "")
-                )
+                result = await self.role_tasks.cancel_task(role_id, payload["task_ref"])
                 await self.publish_event(
                     {
                         "id": request_id,
@@ -288,7 +307,7 @@ class ReloadableDesktopService:
                         "payload": {"role_id": role_id},
                     }
                 )
-                return {"tasks": tasks}
+                return result
 
             return await self._respond_or_invalid_request(
                 request_id, method, compute_role_tasks_result
@@ -469,6 +488,14 @@ class ReloadableDesktopService:
                 "payload": all_contexts_invalidated(),
             }
         )
+        await entry.service.publish_event(
+            {
+                "id": operation_id,
+                "type": "event",
+                "method": "memory.provider.updated",
+                "payload": {},
+            }
+        )
         # Replacement also fires for rollback. Only an established committed
         # receipt invalidates public settings; private restoration events stay intact.
         if self.settings.operation(operation_id, PROCESS_EPOCH)["found"]:
@@ -546,6 +573,8 @@ class ReloadableDesktopService:
 
     def _publish(self, service):
         previous = self._current
+        previous.service.observe_shared_state(False)
+        service.observe_shared_state(True)
         if previous.service.plugin_rpc_registry is not None:
             previous.service.plugin_rpc_registry.communication.retire()
         self._current = _ServiceGeneration(

@@ -17,13 +17,15 @@ await bootstrap.cleanup();
 test("one Escape closes only the top mounted overlay and a cancelled Back stays handled", async () => {
   let navigation!: ClientNavigation;
   let page = "editor";
+  const editors = [{ identity: { key: "edit", lifetime: 1 }, label: "角色", dirty: true, pending: false, unknown: false, discard() {} }];
+  const source = { getSnapshot: () => editors, subscribe: () => () => {} };
   function Layer({ name }: { name: string }) {
     const [open, setOpen] = useState(true);
     useClientOverlay(open, { dismiss: () => setOpen(false) });
     return open ? <section data-overlay={name}>{name}</section> : null;
   }
   function Harness() {
-    navigation = useClientNavigation({ lifetime: "device", editor: { key: "edit", lifetime: 1, label: "角色", dirty: true, discard() {} } });
+    navigation = useClientNavigation({ lifetime: "device", editorSources: [source] });
     return <ClientNavigationProvider navigation={navigation}><Layer name="image" /><Layer name="menu" /></ClientNavigationProvider>;
   }
   const view = await mountTestComponent(<Harness />);
@@ -38,7 +40,7 @@ test("one Escape closes only the top mounted overlay and a cancelled Back stays 
     await act(async () => { assert.equal(await navigation.requestBack(null), "handled"); });
     assert.equal(document.querySelectorAll("[data-overlay]").length, 0);
     let back!: Promise<"handled" | "root">;
-    await act(async () => { back = navigation.requestBack({ nextDraftKey: null, commit() { page = "roles"; } }); });
+    await act(async () => { back = navigation.requestBack({ retainedEditors: [], commit() { page = "roles"; } }); });
     assert.ok(navigation.confirmation);
     await act(async () => { navigation.cancelLeave(); });
     assert.equal(await back, "handled");
@@ -70,7 +72,7 @@ test("nested Select consumes Escape before its dialog, and nested Base UI confir
     </Dialog.Root>;
   }
   function Harness({ innerRequested = false, busy = false }: { innerRequested?: boolean; busy?: boolean }) {
-    const navigation = useClientNavigation({ lifetime: "nested-dialogs", editor: null });
+    const navigation = useClientNavigation({ lifetime: "nested-dialogs", editorSources: [] });
     return <ClientNavigationProvider navigation={navigation}><AccountDialog innerRequested={innerRequested} busy={busy} /></ClientNavigationProvider>;
   }
   async function escapeFromFocus() {
@@ -103,5 +105,32 @@ test("nested Select consumes Escape before its dialog, and nested Base UI confir
     await escapeFromFocus();
     assert.equal(outerClosed, 1);
     assert.equal(innerClosed, 1);
+  } finally { await view.cleanup(); }
+});
+
+test("root source subscriptions aggregate hidden dirty and pending editors without remounting navigation", async () => {
+  let navigation!: ClientNavigation;
+  const identity = { key: "hidden-note", lifetime: 1 };
+  let editors = [{ identity, label: "备注", dirty: false, pending: false, unknown: false, discard() {} }];
+  const listeners = new Set<() => void>();
+  const source = { getSnapshot: () => editors, subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };
+  function Harness() {
+    navigation = useClientNavigation({ lifetime: "device", editorSources: [source] });
+    return null;
+  }
+  const view = await mountTestComponent(<Harness />);
+  try {
+    assert.equal(navigation.hasUnsavedChanges, false);
+    await act(async () => { editors = [{ ...editors[0], pending: true }]; listeners.forEach(fn => fn()); });
+    assert.equal(navigation.hasUnsavedChanges, true);
+    let leaving!: Promise<boolean>;
+    await act(async () => { leaving = navigation.request({ retainedEditors: [], commit() {} }); });
+    assert.equal(navigation.confirmation?.pending, true);
+    await act(async () => { editors = [{ ...editors[0], pending: false, dirty: true }]; listeners.forEach(fn => fn()); });
+    assert.deepEqual(navigation.confirmation?.labels, ["备注"]);
+    await act(async () => { navigation.cancelLeave(); });
+    assert.equal(await leaving, false);
+    await act(async () => { editors = []; listeners.forEach(fn => fn()); });
+    assert.equal(navigation.hasUnsavedChanges, false);
   } finally { await view.cleanup(); }
 });

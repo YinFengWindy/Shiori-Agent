@@ -3,7 +3,7 @@ import { ghostButtonClass } from "@yinfengwindy/shiori-sdk";
 import { ChatStatusSidebar } from "./ChatStatusSidebar";
 import { RoleTasksPanel } from "./RoleTasksPanel";
 import { useChatMediaSource } from "../../../../client/src/chat/useChatMediaSource";
-import type { RoleTask } from "../shared/types";
+import type { ClientRoleTask } from "../../../../client/src/api/responses.generated";
 import { chatSidebarPanelClass } from "./chatSidebarStyles";
 
 export type ChatSidebarMode = "status" | "images" | "tasks";
@@ -22,11 +22,13 @@ type ChatRightSidebarProps = {
   /** The open role; the affection plugin reads its own sidebar data for it. */
   roleId: string;
   roleSelfView: string;
-  tasks: RoleTask[];
+  tasks: ClientRoleTask[];
   taskError: string;
-  cancellingTaskId: string;
+  cancellingTaskKey: string;
+  unknownTaskKeys: readonly string[];
+  taskNotice: string;
   onClearTaskError: () => void;
-  onCancelTask: (taskId: string) => Promise<void>;
+  onCancelTask: (task: ClientRoleTask) => Promise<boolean>;
   onGoToNextImage: () => void;
   onGoToPreviousImage: () => void;
   onOpenImageLightbox: () => void;
@@ -48,7 +50,9 @@ export const ChatRightSidebar = React.memo(function ChatRightSidebar({
   roleSelfView,
   tasks,
   taskError,
-  cancellingTaskId,
+  cancellingTaskKey,
+  unknownTaskKeys,
+  taskNotice,
   onClearTaskError,
   onCancelTask,
   onGoToNextImage,
@@ -78,7 +82,9 @@ export const ChatRightSidebar = React.memo(function ChatRightSidebar({
         key={roleId}
         roleId={roleId}
         tasks={tasks}
-        cancellingTaskId={cancellingTaskId}
+        cancellingTaskKey={cancellingTaskKey}
+        unknownTaskKeys={unknownTaskKeys}
+        notice={taskNotice}
         error={taskError}
         onClearError={onClearTaskError}
         onCancel={onCancelTask}

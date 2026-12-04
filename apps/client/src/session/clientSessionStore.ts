@@ -170,7 +170,9 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     if (isVisible && snapshot.unreadCounts[roleId]) state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [roleId]: 0 } });
   }
   function consumeEvent(event: ClientEvent) {
-    if (event.method !== "chat.context.updated") owner.receive(event);
+    // Only main-chat events enter turn reconciliation. Domain events are
+    // delivered once by the admitted bus below, without inventing chat work.
+    if (event.method === "session.updated" || (event.method.startsWith("chat.") && event.method !== "chat.context.updated")) owner.receive(event);
     if (event.method === "runtime.applied" || event.method === "roles.updated" || event.method === "session.updated" || event.method === "chat.message") {
       if (refreshTimer === undefined) refreshTimer = setTimeout(() => { refreshTimer = undefined; void refreshRoles().catch(error => report(String(error))); }, 200);
     }

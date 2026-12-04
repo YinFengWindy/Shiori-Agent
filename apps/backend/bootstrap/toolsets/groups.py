@@ -35,7 +35,9 @@ def register_group_tools(
     channel supports listening when its plugin manifest (among ``manifests``)
     declares ``group_listening``.
     """
-    conversations = ConversationService(session_manager)
+    conversations = ConversationService(
+        session_manager, role_exists=group_environment.role_exists
+    )
     listening = GroupListeningControl(
         conversations, group_listening_channels(manifests)
     )

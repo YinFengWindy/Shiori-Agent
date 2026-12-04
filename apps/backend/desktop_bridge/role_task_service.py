@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+from desktop_bridge.operation_context import PROCESS_EPOCH
+from uuid import uuid4
+import hashlib
 
 from shiori_sdk.core.memory_optimizer import MEMORY_OPTIMIZER, MemoryOptimizer
 
@@ -33,10 +36,41 @@ class RoleTaskService:
         subagent_manager: Any | None,
         memory_optimizer: Callable[[], MemoryOptimizer | None],
         session_key_for_role: Callable[[str], str],
+        generation: str = "single",
     ) -> None:
+        self._generation = generation
+        self._provider_id = uuid4().hex
+        self._last_provider = None
         self._subagent_manager = subagent_manager
         self._memory_optimizer = memory_optimizer
         self._session_key_for_role = session_key_for_role
+
+    def memory_provider(self):
+        """The real active provider, used only for cross-generation identity."""
+        return self._memory_optimizer()
+
+    async def cancel_ref(self, role_id: str, task_ref: dict) -> str:
+        """Check exact origin/start against the original manager immediately before cancel."""
+        if (
+            task_ref.get("epoch") != PROCESS_EPOCH
+            or task_ref.get("generation") != self._generation
+        ):
+            raise ValueError("任务身份无效")
+        current = next(
+            (
+                row
+                for row in self._list_subagent_tasks(role_id)
+                if row["task_ref"] == task_ref
+            ),
+            None,
+        )
+        if current is None:
+            return "no_longer_running"
+        return (
+            "cancellation_requested"
+            if await self._subagent_manager.cancel(task_ref["id"])
+            else "no_longer_running"
+        )
 
     def list_tasks(self, role_id: str) -> list[dict[str, object]]:
         """Returns the current task snapshot owned by one role."""
@@ -51,26 +85,6 @@ class RoleTaskService:
                 str(task.get("id") or ""),
             ),
         )
-
-    async def cancel_task(self, role_id: str, task_id: str) -> list[dict[str, object]]:
-        """Cancels a cancellable task after validating its role ownership."""
-        manager = self._subagent_manager
-        if manager is not None:
-            role_session_key = self._session_key_for_role(role_id)
-            subagent_job = next(
-                (
-                    job
-                    for job in manager.list_running_jobs()
-                    if str(job.get("job_id") or "") == task_id
-                    and str(job.get("origin_chat_id") or "") == role_session_key
-                ),
-                None,
-            )
-            if subagent_job is not None:
-                if not await manager.cancel(task_id):
-                    raise RuntimeError("取消任务失败")
-                return self.list_tasks(role_id)
-        raise KeyError("角色任务不存在")
 
     def _list_subagent_tasks(self, role_id: str) -> list[dict[str, object]]:
         manager = self._subagent_manager
@@ -87,6 +101,13 @@ class RoleTaskService:
                 "detail": str(job["task"]),
                 "created_at": str(job["started_at"]),
                 "cancellable": True,
+                "task_ref": {
+                    "kind": "subagent",
+                    "epoch": PROCESS_EPOCH,
+                    "generation": self._generation,
+                    "id": str(job["job_id"]),
+                    "started_at": str(job["started_at"]),
+                },
             }
             for job in manager.list_running_jobs()
             if str(job.get("origin_chat_id") or "") == role_session_key
@@ -94,6 +115,9 @@ class RoleTaskService:
 
     def _list_memory_tasks(self, role_id: str) -> list[dict[str, object]]:
         optimizer = self._memory_optimizer()
+        if optimizer is not self._last_provider:
+            self._last_provider = optimizer
+            self._provider_id = uuid4().hex
         run = optimizer.active_run() if optimizer is not None else None
         if run is None or run.role_id != role_id:
             return []
@@ -107,5 +131,14 @@ class RoleTaskService:
                 "detail": "整理角色记忆与自我认知",
                 "created_at": run.started_at.isoformat(),
                 "cancellable": False,
+                "task_ref": {
+                    "kind": "memory_maintenance",
+                    "epoch": PROCESS_EPOCH,
+                    "provider_id": self._provider_id,
+                    "run_id": hashlib.sha256(
+                        (self._provider_id + run.started_at.isoformat()).encode()
+                    ).hexdigest(),
+                    "started_at": run.started_at.isoformat(),
+                },
             }
         ]

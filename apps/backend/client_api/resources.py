@@ -31,12 +31,14 @@ class ClientResources:
         *,
         uploads: RemoteUploads | None = None,
         card_resource: Callable[[dict, str], tuple[Path, str]] | None = None,
+        conversations=None,
     ) -> None:
         self.workspace = workspace.resolve()
         self.roles = role_store
         self.sessions = session_store
         self.uploads = uploads
         self.card_resource = card_resource
+        self.conversations = conversations
         directory = self.workspace / "private_runtime" / "client-resources"
         directory.mkdir(parents=True, exist_ok=True)
         if not directory.resolve().is_relative_to(self.workspace):
@@ -88,6 +90,10 @@ class ClientResources:
         """Resolve through current membership, never a client-supplied path."""
         owner = self.address(ref)
         kind = owner.get("kind")
+        from .phone_resources import PHONE_KINDS, phone_resource_source
+
+        if kind in PHONE_KINDS:
+            return phone_resource_source(self, owner)
         if kind == "message":
             role_id = owner["role_id"]
             store = self.sessions() if callable(self.sessions) else self.sessions
@@ -134,7 +140,13 @@ class ClientResources:
             return self.card_resource(owner, scope)
         raise ValueError("资源种类无效")
 
-    def canonical(self, path: Path, *, read_limit_bytes: int = MAX_FILE_BYTES) -> Path:
+    def canonical(
+        self,
+        path: Path,
+        *,
+        read_limit_bytes: int = MAX_FILE_BYTES,
+        avatar_owner: bool = False,
+    ) -> Path:
         """Require both a managed root and its current target to remain owned."""
         roots = [
             self.workspace / value
@@ -148,6 +160,8 @@ class ClientResources:
                 "private_runtime/client-card-resources",
             )
         ]
+        if avatar_owner:
+            roots = [self.workspace / "private_runtime/channel-avatars"]
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(self.workspace) or not any(
             root.resolve().is_relative_to(self.workspace)
@@ -167,7 +181,10 @@ class ClientResources:
         try:
             path, name = self.source(ref, scope)
             resolved = self.canonical(
-                path, read_limit_bytes=self.read_limit(ref, scope)
+                path,
+                read_limit_bytes=self.read_limit(ref, scope),
+                avatar_owner=self.address(ref).get("kind")
+                in {"phone_chat_avatar", "phone_sender_avatar", "identity_avatar"},
             )
             stat = resolved.stat()
             original = original_media_path(self.workspace, str(resolved))
@@ -213,6 +230,14 @@ class ClientResources:
     def read_limit(self, ref: str, scope: str) -> int:
         """Limits come from the verified owner, never a native caller hint."""
         owner = self.address(ref)
+        if owner.get("kind") in {
+            "phone_chat_avatar",
+            "phone_sender_avatar",
+            "identity_avatar",
+        }:
+            from core.channel_avatars import MAX_AVATAR_BYTES
+
+            return MAX_AVATAR_BYTES
         if owner.get("kind") == "export":
             return MAX_CARD_BYTES
         if owner.get("kind") == "upload" and self.uploads is not None:
@@ -225,7 +250,12 @@ class ClientResources:
         """Native delivery rechecks these exact file identity values after opening."""
         path, name = self.source(ref, scope)
         limit = self.read_limit(ref, scope)
-        canonical = self.canonical(path, read_limit_bytes=limit)
+        canonical = self.canonical(
+            path,
+            read_limit_bytes=limit,
+            avatar_owner=self.address(ref).get("kind")
+            in {"phone_chat_avatar", "phone_sender_avatar", "identity_avatar"},
+        )
         stat = canonical.stat()
         return ClientLocalResource(
             path=str(path),

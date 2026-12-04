@@ -1,36 +1,22 @@
-import { useState } from "react";
+import type { AccountsController } from "../../../../client/src/accounts/accountsController";
+import { AccountList } from "../../../../client/src/accounts/AccountList";
+import { useAccountsState } from "../../../../client/src/accounts/useAccounts";
+import { useClientNavigationContext, type ClientEditorIdentity } from "../../../../client/src/navigation/ClientNavigation";
 import { AccountDetailDialog } from "./AccountDetailDialog";
-import { AccountList } from "./AccountList";
-import { useAccounts } from "./useAccounts";
 import { pluginUiRegistry } from "../plugins/pluginUiRegistry";
 import { usePluginEnabledState } from "../plugins/usePluginEnabledState";
 
-/** The selected platform detail; its account ID arrives after creation. */
-type SelectedAccount = { pluginId: string; accountId: string | null };
-
-/** The role page's 账号 tab: one row per channel, each opening its account detail. */
-export function RoleAccountsPanel({ roleId }: { roleId: string }) {
-  const { accounts, error, loading, reload } = useAccounts();
+/** Windows metadata and private forms surround the root-owned public account workspace. */
+export function RoleAccountsPanel({ owner, retainedEditors }: {
+  owner: AccountsController; retainedEditors(): readonly ClientEditorIdentity[];
+}) {
+  const state = useAccountsState(owner), navigation = useClientNavigationContext();
   const isPluginEnabled = usePluginEnabledState();
-  const [selected, setSelected] = useState<SelectedAccount | null>(null);
-  const owned = accounts?.filter((item) => item.roleId === roleId) ?? null;
   const platforms = pluginUiRegistry.listAccountDetails(isPluginEnabled);
+  const open = (commit: () => void) => { void navigation.request({ retainedEditors: retainedEditors(), commit }); };
   return <div className="grid gap-3">
-    <AccountList platforms={platforms} accounts={owned} error={error} onRefresh={() => void reload()}
-      onOpen={(pluginId, accountId) => setSelected({ pluginId, accountId })} />
-    {selected ? <AccountDetailDialog
-      account={owned?.find((account) => account.id === selected.accountId) ?? null}
-      pluginId={selected.pluginId}
-      roleId={roleId}
-      loading={loading}
-      error={error}
-      onRefresh={() => void reload()}
-      onClose={() => setSelected(null)}
-      onChanged={async (accountId) => {
-        // A created account turns the add dialog into that account's detail.
-        if (accountId) setSelected({ pluginId: selected.pluginId, accountId });
-        await reload();
-      }}
-    /> : null}
+    <AccountList platforms={platforms} accounts={state.accounts} error={state.error} onRefresh={() => void owner.refresh()}
+      onOpen={account => open(() => owner.openAccount(account))} onCreate={pluginId => open(() => owner.openCreate(pluginId))} />
+    {state.selected ? <AccountDetailDialog owner={owner} retainedEditors={retainedEditors} /> : null}
   </div>;
 }

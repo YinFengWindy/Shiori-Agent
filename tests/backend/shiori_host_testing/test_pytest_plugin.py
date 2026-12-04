@@ -49,7 +49,9 @@ async def test_plugin_account_report_and_bridge_listing_share_role_store(
         runtime_store = core.role_runtime_registry.repository.store
         assert bridge.roles is runtime_store
 
-        listed = await plugin_bridge_request(bridge, "accounts.list")
+        listed = await plugin_bridge_request(
+            bridge, "accounts.list", {"role_id": "owner"}
+        )
         assert listed.error is None, listed.error
         assert len(listed.payload["accounts"]) == 1
         account = listed.payload["accounts"][0]

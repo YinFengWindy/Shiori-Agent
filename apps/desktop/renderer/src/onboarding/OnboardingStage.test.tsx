@@ -37,7 +37,7 @@ test("a real refreshed workspace step keeps the created role's cleanup recovery 
     creation = useRoleCreation({ services: h.services, host, lifetime: "test" });
     const settingsController = useSettingsPageController({ services: h.services, lifetime: "test", ready: true, activate: false });
     controller = useOnboardingController({ services: h.services, settings: settingsController.owner, host: onboardingHost, ready: true, lifetime: "test" });
-    const navigation = useClientNavigation({ lifetime: "test", editor: creation.navigationEditor });
+    const navigation = useClientNavigation({ lifetime: "test", editorSources: [creation.editorSource] });
     return <ClientApplicationProvider services={h.services}><ClientHostProvider host={host}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <OnboardingStage roleCreation={creation} controller={controller} paused={false} />
     </ClientNavigationProvider></SettingsControllerProvider></ClientHostProvider></ClientApplicationProvider>;

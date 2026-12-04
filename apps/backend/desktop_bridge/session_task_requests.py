@@ -112,17 +112,19 @@ class DesktopSessionTaskRequestHandler:
             return {"tasks": self._role_tasks.list_tasks(role_id)}
         if method == "roles.tasks.cancel":
             role_id = self._role_id(payload)
-            task_id = str(payload.get("task_id") or "").strip()
             self._role_service.repository.get_required(role_id)
-            if not task_id:
-                raise ValueError("task_id 不能为空")
-            tasks = await self._role_tasks.cancel_task(role_id, task_id)
+            task_ref = payload["task_ref"]
+            status = await self._role_tasks.cancel_ref(role_id, task_ref)
             await self._emit_tasks_updated(
                 request_id=request_id,
                 role_id=role_id,
                 emit_event=emit_event,
             )
-            return {"tasks": tasks}
+            return {
+                "tasks": self._role_tasks.list_tasks(role_id),
+                "task_ref": task_ref,
+                "status": status,
+            }
         return None
 
     async def _session_payload(

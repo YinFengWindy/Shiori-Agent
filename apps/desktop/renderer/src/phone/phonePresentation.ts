@@ -1,8 +1,6 @@
 import type { ComponentType } from "react";
 import { type AccountSnapshot, accountOnline } from "@yinfengwindy/shiori-sdk";
 import { accountChannelLabel, accountName } from "../accounts/accountPresentation";
-import { extractChatPreviewText } from "../../../src/shared/chatPreviewText";
-import type { PhoneConversation } from "./phoneClient";
 
 /** One app on the phone's home screen: an account of the role. */
 export type PhoneApp = {
@@ -44,22 +42,4 @@ export function phoneApps(
         offline: !accountOnline(account),
       };
     });
-}
-
-/** The conversations an app lists: those its account carries, keeping the bridge's newest-first order. */
-export function accountConversations(conversations: readonly PhoneConversation[], accountId: string) {
-  return conversations.filter((conversation) => conversation.accountId === accountId);
-}
-
-/**
- * A conversation row's second line: the newest message flattened to one
- * line (「[图片]」 for a picture alone). In a group, what someone else said
- * is prefixed with their name; the role's own messages carry no prefix.
- */
-export function phoneConversationPreview({ chatType, lastMessage }: PhoneConversation) {
-  const body = extractChatPreviewText(lastMessage.content) || (lastMessage.hasMedia ? "[图片]" : "");
-  if (chatType === "group" && lastMessage.role === "user" && lastMessage.senderName) {
-    return `${lastMessage.senderName}：${body}`;
-  }
-  return body;
 }

@@ -3,8 +3,12 @@
 export type AdvancedSettingsPatch = { "max_tokens"?: number; "max_iterations"?: number; "search_enabled"?: boolean; "spawn_enabled"?: boolean; "memory_window"?: number; "summary_token_limit"?: number; "compaction_retained_turns"?: number; "trigger_ratio"?: number; "target_ratio"?: number; "safety_margin_tokens"?: number; "dev_mode"?: boolean; };
 /** Explicitly remove the saved credential. */
 export type ClearCredential = { "action": "clear"; };
+/** Only edited fields; false and empty lists are meaningful values. */
+export type ClientAccountRulesPatch = { "private_enabled"?: boolean; "group_enabled"?: boolean; "blocked_sender_ids"?: Array<string>; "allow_full_tools"?: boolean; };
 /** One role-owned asset category and its send permission. */
 export type ClientRoleAssetCategory = { "id": string; "name": string; "allow_role_send": boolean; };
+/** The exact original manager generation and job start. */
+export type ClientSubagentRef = { "kind": "subagent"; "epoch": string; "generation": string; "id": string; "started_at": string; };
 /** Preserve the current raw credential, including an environment reference. */
 export type KeepCredential = { "action": "keep"; };
 /** Use an existing image verified by its persisted message owner. */
@@ -44,9 +48,37 @@ export type RoleRuntimePatch = { "mood_catalog"?: Array<string>; "default_mood"?
 /** Only fields changed by this client are committed. */
 export type SettingsPatch = { "models"?: ModelChanges; "advanced"?: AdvancedSettingsPatch; "streaming_enabled"?: boolean; };
 /** Version of the shared host business request contract. */
-export const CLIENT_API_VERSION = 5 as const;
+export const CLIENT_API_VERSION = 6 as const;
 /** Payloads admitted by both the local-owner and paired-owner endpoints. */
 export type ClientRequestMap = {
+  "roles.tasks.list": { "role_id": string; };
+  "roles.tasks.cancel": { "role_id": string; "task_ref": ClientSubagentRef; };
+  "accounts.list": { "role_id": string; };
+  "accounts.get": { "role_id": string; "account_id": string; };
+  "accounts.rules.set": { "role_id": string; "account_id": string; "account_version": string; "patch": ClientAccountRulesPatch; };
+  "accounts.delete": { "role_id": string; "account_id": string; "account_version": string; };
+  "identities.list": Record<string, never>;
+  "identities.pairing.create": Record<string, never>;
+  "identities.unbind": { "identity_id": string; };
+  "phone.conversations.list": { "role_id": string; };
+  "phone.conversation.messages": { "role_id": string; "thread_id": string; "before_seq"?: number | null; "limit"?: number; };
+  "phone.conversation.note": { "role_id": string; "thread_id": string; };
+  "phone.conversation.note.save": { "role_id": string; "thread_id": string; "note": string; };
+  "phone.conversation.activity": { "role_id": string; "thread_id": string; };
+  "phone.conversation.members": { "role_id": string; "thread_id": string; };
+  "phone.member.profile": { "role_id": string; "thread_id": string; "sender_id": string; };
+  "phone.member.profile.save": { "role_id": string; "thread_id": string; "sender_id": string; "brief"?: string; "profile"?: string; };
+  "phone.member.profile.delete": { "role_id": string; "thread_id": string; "sender_id": string; };
+  "phone.listening.messages": { "role_id": string; "thread_id": string; "before_seq"?: number | null; "limit"?: number; };
+  "phone.listening.state": { "role_id": string; "thread_id": string; };
+  "phone.listening.set": { "role_id": string; "thread_id": string; "enabled": boolean; };
+  "phone.listening.cap.set": { "role_id": string; "thread_id": string; "daily_cap": number | null; };
+  "phone.listening.defaults": Record<string, never>;
+  "phone.listening.defaults.save": { "default_daily_cap": number; };
+  "memory.provider": Record<string, never>;
+  "roles.memory.documents": { "role_id": string; "provider_revision": string; };
+  "roles.memory.semantic.list": { "role_id": string; "provider_revision": string; "q"?: string; "memory_type"?: string; "memory_domain"?: string; "status"?: string; "sort_order"?: "asc" | "desc"; "page"?: number; "page_size"?: number; };
+  "roles.memory.semantic.detail": { "role_id": string; "provider_revision": string; "item_id": string; };
   "roles.create": { "role_id": string; "name": string; "system_prompt": string; "description"?: string; "background"?: string; "profile"?: RoleProfilePatch; "runtime_patch"?: RoleRuntimePatch; "avatar_attachment_id"?: string; };
   "roles.update": { "role_id": string; "fields"?: RoleFieldsPatch; "runtime_patch"?: RoleRuntimePatch; "avatar_attachment_id"?: string; };
   "roles.delete": { "role_id": string; };

@@ -16,6 +16,8 @@ import { confirmPersonaLines } from "../shared/mascot/mascotLines";
 import { DesktopRoleAssetsPage as RoleAssetsPage } from "../client/roles/DesktopRoleAssetsPage";
 import { RoleCreatePage } from "../roles/RoleCreatePage";
 import { DesktopRoleDetailPage as RoleDetailPage } from "../client/roles/DesktopRoleDetailPage";
+import type { AccountsController } from "../../../../client/src/accounts/accountsController";
+import type { ClientEditorIdentity } from "../../../../client/src/navigation/ClientNavigation";
 import { RoleManagementPage } from "../roles/RoleManagementPage";
 import { RoleCardExportDialog } from "../roles/RoleCardExportDialog";
 import type { useRoleCardExport } from "../../../../client/src/roles/useRoleCardExport";
@@ -53,6 +55,14 @@ type RightSidebarViewState = {
 };
 
 type DesktopAppFrameProps = {
+  tasksOwner: React.ComponentProps<typeof ChatSurface>["tasksOwner"];
+  phoneOwner: React.ComponentProps<typeof ChatSurface>["phoneOwner"];
+  phoneOpen: boolean;
+  retainedPhonePeers(): readonly ClientEditorIdentity[];
+  onTogglePhone(): void;
+  onPhoneClosed(): void;
+  accountsOwner: AccountsController;
+  retainedRoleEditors(): readonly ClientEditorIdentity[];
   roleCardExport: ReturnType<typeof useRoleCardExport>;
   roleError: string;
   creationStatus: "editing" | "unknown" | "created";
@@ -157,6 +167,7 @@ type DesktopAppFrameProps = {
   onUpdateRoleForm: React.Dispatch<React.SetStateAction<RoleFormState>>;
   onResetRoleForm: () => void;
   onSaveRole: () => void;
+  onRequestRoleTabChange: React.ComponentProps<typeof RoleDetailPage>["onRequestTabChange"];
   savingRoleAssets: boolean;
   selectedAvatarAsset: string;
   selectedChatBackground: string;
@@ -189,6 +200,8 @@ type DesktopAppFrameProps = {
   leaveConfirmOpen: boolean;
   leaveRoleName: string;
   leaveBusy: boolean;
+  leavePending: boolean;
+  leaveUnknown: boolean;
   leaveError: string;
   onConfirmLeave: () => void;
   onCancelLeave: () => void;
@@ -196,6 +209,14 @@ type DesktopAppFrameProps = {
 
 /** Renders the desktop shell around the already-prepared application state. */
 export function DesktopAppFrame({
+  accountsOwner,
+  tasksOwner,
+  phoneOwner,
+  phoneOpen,
+  retainedPhonePeers,
+  onTogglePhone,
+  onPhoneClosed,
+  retainedRoleEditors,
   roleCardExport, roleError, creationStatus, onReconcileCreation, onPickNewRoleAvatar, onClearNewRoleAvatar,
   sidebarCollapsed,
   windowMaximized,
@@ -281,6 +302,7 @@ export function DesktopAppFrame({
   onUpdateRoleForm,
   onResetRoleForm,
   onSaveRole,
+  onRequestRoleTabChange,
   savingRoleAssets,
   selectedAvatarAsset,
   selectedChatBackground,
@@ -312,6 +334,8 @@ export function DesktopAppFrame({
   leaveConfirmOpen,
   leaveRoleName,
   leaveBusy,
+  leavePending,
+  leaveUnknown,
   leaveError,
   onConfirmLeave,
   onCancelLeave,
@@ -467,6 +491,12 @@ export function DesktopAppFrame({
           ) : null}
           {mainView.kind === "chat" ? (
             <ChatSurface
+              tasksOwner={tasksOwner}
+              phoneOwner={phoneOwner}
+              phoneOpen={phoneOpen}
+              retainedPhonePeers={retainedPhonePeers}
+              onTogglePhone={onTogglePhone}
+              onPhoneClosed={onPhoneClosed}
               chatImagesLoading={chatImagesLoading}
               onOpenModelSettings={() => onOpenSettingsSection("models")}
               activeRoleId={activeRoleId}
@@ -534,6 +564,8 @@ export function DesktopAppFrame({
           ) : null}
           {mainView.kind === "role-detail" ? (
             <RoleDetailPage
+              accountsOwner={accountsOwner}
+              retainedRoleEditors={retainedRoleEditors}
               activeRole={detailRole}
               activeRoleId={detailRoleId}
               bridgeReady={bridgeReady}
@@ -550,6 +582,7 @@ export function DesktopAppFrame({
               onUpdateRoleForm={onUpdateRoleForm}
               onResetRoleForm={onResetRoleForm}
               onSaveRole={onSaveRole}
+              onRequestTabChange={onRequestRoleTabChange}
             />
           ) : null}
           {mainView.kind === "role-assets" ? (
@@ -618,10 +651,11 @@ export function DesktopAppFrame({
         open={leaveConfirmOpen}
         title="放弃未保存的修改？"
         persona={confirmPersonaLines.discardChanges}
-        description={`对“${leaveRoleName || "角色"}”的修改还没有保存，离开后会丢失。`}
+        description={`对“${leaveRoleName || "当前页面"}”的修改还没有保存，离开后会丢失。${leaveUnknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`}
         confirmLabel="放弃修改"
         cancelLabel="继续编辑"
         busy={leaveBusy}
+        confirmDisabled={leavePending}
         error={leaveError}
         onClose={onCancelLeave}
         onConfirm={onConfirmLeave}

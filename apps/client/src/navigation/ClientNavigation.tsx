@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { createClientLeaveGuard, type ClientNavigationContext, type NavigationIntent } from "./clientLeaveGuard";
 import { createClientOverlayStack, type ClientOverlayRegistration } from "./clientOverlayStack";
-export type { ActiveClientEditor, NavigationIntent } from "./clientLeaveGuard";
+export type { ActiveClientEditor, ClientEditorIdentity, ClientEditorSource, NavigationIntent } from "./clientLeaveGuard";
 export type { ClientOverlayRegistration, ClientOverlayStack } from "./clientOverlayStack";
 
 /** Own only leave confirmation and overlay ordering; the shell owns navigation. */
@@ -13,7 +13,12 @@ export function useClientNavigation(options: ClientNavigationContext) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const overlays = useMemo(() => createClientOverlayStack(), [options.lifetime]);
   const confirmation = useSyncExternalStore(guard.subscribe, guard.getSnapshot, guard.getSnapshot);
-  useEffect(() => { guard.invalidate(); }, [guard, options.lifetime, options.editor?.key, options.editor?.lifetime]);
+  const hasUnsavedChanges = useSyncExternalStore(guard.subscribe, guard.hasUnsavedChanges, guard.hasUnsavedChanges);
+  useEffect(() => {
+    const unsubscribes = options.editorSources.map(source => source.subscribe(guard.invalidate));
+    guard.invalidate();
+    return () => { for (const unsubscribe of unsubscribes) unsubscribe(); };
+  }, [guard, options.lifetime, options.editorSources]);
   useEffect(() => () => guard.cancelLeave(), [guard]);
   const requestBack = useCallback(async (intent: NavigationIntent | null): Promise<"handled" | "root"> => {
     if (overlays.dismissTop() !== "empty") return "handled";
@@ -21,7 +26,7 @@ export function useClientNavigation(options: ClientNavigationContext) {
     await guard.request(intent);
     return "handled";
   }, [guard, overlays]);
-  return useMemo(() => ({ request: guard.request, requestBack, confirmation, confirmLeave: guard.confirmLeave, cancelLeave: guard.cancelLeave, overlays }), [guard, requestBack, confirmation, overlays]);
+  return useMemo(() => ({ request: guard.request, requestBack, confirmation, hasUnsavedChanges, confirmLeave: guard.confirmLeave, cancelLeave: guard.cancelLeave, overlays }), [guard, requestBack, confirmation, hasUnsavedChanges, overlays]);
 }
 
 /** The shared interaction owner supplied to descendants of a shell. */

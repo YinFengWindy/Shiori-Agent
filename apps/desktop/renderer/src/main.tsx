@@ -1,4 +1,7 @@
 import { useRoleEditor } from "../../../client/src/roles/useRoleEditor";
+import { useAccountsController } from "../../../client/src/accounts/useAccounts";
+import { useRoleTasksController } from "../../../client/src/tasks/useRoleTasks";
+import { usePhoneWorkspace } from "../../../client/src/phone/usePhoneWorkspace";
 import { useRoleCreation } from "../../../client/src/roles/useRoleCreation";
 import { useRoleAssets } from "../../../client/src/roles/useRoleAssets";
 import { useRoleCardExport } from "../../../client/src/roles/useRoleCardExport";
@@ -12,7 +15,7 @@ import { createChatContextOwner } from "../../../client/src/chat/chatContextOwne
 import { createMessageNavigator } from "../../../client/src/chat/messageNavigator";
 import type { ChatMessageReference } from "../../../client/src/shared/types";
 import { ClientApplicationProvider } from "../../../client/src/application/ClientApplication";
-import { ClientNavigationProvider, useClientNavigation } from "../../../client/src/navigation/ClientNavigation";
+import { ClientNavigationProvider, useClientNavigation, type ClientEditorIdentity } from "../../../client/src/navigation/ClientNavigation";
 import { createDesktopClientApi } from "./client/desktopClientApi";
 import { DesktopPluginChatImageActions as PluginChatImageActions } from "./plugins/DesktopPluginChatImageActions";
 import type React from "react";
@@ -171,7 +174,7 @@ function App(): React.ReactElement {
     openChatView,
     openSettingsWorkspace,
     updateSettingsSubsection,
-    openRoleWorkspace,
+    openRoleWorkspace: openRoleWorkspaceRoute,
     openPluginPage,
     navigateHistory,
     peekHistory,
@@ -331,21 +334,52 @@ function App(): React.ReactElement {
 
   // Every navigation intent below that can leave the role editor goes through
   // `guardLeave`, so unsaved role edits are never dropped silently.
-  const navigation = useClientNavigation({
-    lifetime,
-    editor: mainView.kind === "role-create" ? roleCreation.navigationEditor
-      : mainView.kind === "role-detail" || mainView.kind === "role-assets" ? roleEditor.navigationEditor : null,
-  });
-  function guardLeave(commit: () => void | Promise<void>, nextDraftKey: string | null = null): Promise<boolean> {
-    return navigation.request({ nextDraftKey, commit }).catch(error => { feedback.error(String(error)); return false; });
+  const accounts = useAccountsController(services, bridgeReady);
+  const tasksOwner = useRoleTasksController(services);
+  const phoneOwner = usePhoneWorkspace(services, bridgeReady);
+  const [phoneTarget, setPhoneTarget] = useState({ roleId: "", lifetime });
+  const phoneRoleId = phoneTarget.lifetime === lifetime ? phoneTarget.roleId : "";
+  const setPhoneRoleId = (roleId: string) => setPhoneTarget({ roleId, lifetime });
+  function openRoleWorkspace(...args: Parameters<typeof openRoleWorkspaceRoute>) {
+    const next = args[0];
+    if (next.kind === "role-detail" || next.kind === "role-assets") accounts.openRole(next.roleId);
+    openRoleWorkspaceRoute(...args);
+  }
+  const editorSources = useMemo(() => [roleEditor.editorSource, roleCreation.editorSource, accounts.editorSource, phoneOwner.editorSource], [roleEditor.editorSource, roleCreation.editorSource, accounts, phoneOwner]);
+  const navigation = useClientNavigation({ lifetime, editorSources });
+  const retainedPhonePeers = () => editorSources.filter(source => source !== phoneOwner.editorSource).flatMap(source => source.getSnapshot().map(editor => editor.identity));
+  function togglePhone(): void {
+    const closing = phoneRoleId === activeRoleId;
+    void navigation.request({ retainedEditors: retainedPhonePeers(), commit() {
+      if (closing) phoneOwner.close(); else phoneOwner.openRole(activeRoleId);
+      setPhoneRoleId(closing ? "" : activeRoleId);
+    } }).catch(error => feedback.error(String(error)));
+  }
+  const retainedRoleEditors = (roleId: string) => [
+    ...(roleEditor.roleId === roleId ? roleEditor.editorSource.getSnapshot().map(item => item.identity) : []),
+    ...accounts.retainedEditors(roleId),
+  ];
+  const retainedCreationEditors = () => roleCreation.editorSource.getSnapshot().map(item => item.identity);
+  function guardLeave(commit: () => void | Promise<void>, retainedEditors: readonly ClientEditorIdentity[] = []): Promise<boolean> {
+    return navigation.request({ retainedEditors, commit: async () => {
+      phoneOwner.close(); setPhoneRoleId("");
+      for (const roleId of new Set(accounts.getSnapshot().editors.filter(editor => !retainedEditors.includes(editor.identity)).map(editor => editor.account.role_id))) accounts.closeRole(roleId);
+      await commit();
+    } }).catch(error => { feedback.error(String(error)); return false; });
   }
   function navigateShellHistory(direction: "back" | "forward"): void {
     const target = peekHistory(direction);
     const targetView = target?.view;
     const intent = target ? {
-      nextDraftKey: targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? `role:${targetView.roleId}:edit`
-        : targetView?.kind === "role-create" ? roleCreation.navigationEditor.key : null,
-      commit: () => navigateHistory(direction, openRole),
+      retainedEditors: targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? retainedRoleEditors(targetView.roleId)
+        : targetView?.kind === "role-create" ? retainedCreationEditors() : [],
+      commit: () => {
+        phoneOwner.close(); setPhoneRoleId("");
+        const keepRoleId = targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? targetView.roleId : "";
+        for (const roleId of new Set(accounts.getSnapshot().editors.map(editor => editor.account.role_id))) if (roleId !== keepRoleId) accounts.closeRole(roleId);
+        if (keepRoleId) accounts.openRole(keepRoleId);
+        return navigateHistory(direction, openRole);
+      },
     } : null;
     const action = direction === "back" ? navigation.requestBack(intent) : intent ? navigation.request(intent) : Promise.resolve(false);
     void action.catch(error => feedback.error(String(error)));
@@ -410,6 +444,14 @@ function App(): React.ReactElement {
   return (
     <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <DesktopAppFrame
+        accountsOwner={accounts}
+        tasksOwner={tasksOwner}
+        phoneOwner={phoneOwner}
+        phoneOpen={phoneRoleId === activeRoleId && Boolean(phoneRoleId)}
+        retainedPhonePeers={retainedPhonePeers}
+        onTogglePhone={togglePhone}
+        onPhoneClosed={() => setPhoneRoleId("")}
+        retainedRoleEditors={() => retainedRoleEditors(detailRoleId)}
         sidebarCollapsed={leftSidebar.collapsed}
         windowMaximized={windowMaximized}
         canGoBack={canGoBack}
@@ -449,7 +491,7 @@ function App(): React.ReactElement {
             return;
           }
           openRoleWorkspace({ kind: "roles-list" });
-        }, section === "role-create" ? roleCreation.navigationEditor.key : null)}
+        }, section === "role-create" ? retainedCreationEditors() : [])}
         roles={roles}
         activeRoleId={activeRoleId}
         unreadCounts={unreadCounts}
@@ -488,13 +530,13 @@ function App(): React.ReactElement {
         onGoToPreviousChatImage={selectPreviousChatImage}
         onOpenChatImageLightbox={openSelectedChatImageLightbox}
         onOpenChatImagePreview={openChatImagePreview}
-        onOpenRoleDetail={() => guardLeave(() => openRoleDetail(activeRoleId), `role:${activeRoleId}:edit`)}
+        onOpenRoleDetail={() => guardLeave(() => openRoleDetail(activeRoleId), retainedRoleEditors(activeRoleId))}
         onJumpToMessage={jumpToChatMessage}
         onBeginAttachmentDrag={beginAttachmentDrag}
         onCopyMessage={(content) => void copyChatMessage(content)}
         detailRole={detailRole}
         pendingRoleCardAction={pendingRoleCardAction}
-        onOpenRoleManagementDetail={(roleId) => guardLeave(() => void openRoleDetailWithTransition(roleId, () => void openRoleDetail(roleId)), `role:${roleId}:edit`)}
+        onOpenRoleManagementDetail={(roleId) => guardLeave(() => void openRoleDetailWithTransition(roleId, () => void openRoleDetail(roleId)), retainedRoleEditors(roleId))}
         onGoToRoleChat={(roleId) => guardLeave(() => {
           openChatView({ recordHistory: false });
           void openRole(roleId, null, { recordHistory: true });
@@ -502,7 +544,7 @@ function App(): React.ReactElement {
         onImportRoleCard={() => guardLeave(() => {
           openRoleWorkspace({ kind: "role-create" });
           void roleCreation.previewRoleCard();
-        }, roleCreation.navigationEditor.key)}
+        }, retainedCreationEditors())}
         onRequestDeleteRole={setPendingDeleteRoleId}
         creating={roleCreation.creating || roleCreation.preparing || roleCreation.status !== "editing"}
         newRoleForm={roleCreation.form}
@@ -520,7 +562,8 @@ function App(): React.ReactElement {
         roleForm={roleForm}
         roleFormDirty={roleEditor.dirty}
         savingRole={roleEditor.saving}
-        onOpenAssetsPage={() => guardLeave(() => openRoleAssets(detailRoleId), `role:${detailRoleId}:edit`)}
+        onOpenAssetsPage={() => guardLeave(() => openRoleAssets(detailRoleId), retainedRoleEditors(detailRoleId))}
+        onRequestRoleTabChange={(_tab, commit) => guardLeave(commit, retainedRoleEditors(detailRoleId))}
         onOpenPluginSettings={(pluginId) => guardLeave(() => openSettingsWorkspace("plugins", { subsectionId: pluginId ?? undefined }))}
         onRoleModelChanged={() => void loadRolesFromBridge()}
         onUpdateRoleForm={updateRoleForm}
@@ -529,7 +572,7 @@ function App(): React.ReactElement {
         savingRoleAssets={roleAssets.saving}
         selectedAvatarAsset={detailRole?.avatar ?? ""}
         selectedChatBackground={detailRole?.chat_background ?? ""}
-        onBackToRoleDetail={() => guardLeave(() => openRoleWorkspace({ kind: "role-detail", roleId: detailRoleId }), `role:${detailRoleId}:edit`)}
+        onBackToRoleDetail={() => guardLeave(() => openRoleWorkspace({ kind: "role-detail", roleId: detailRoleId }), retainedRoleEditors(detailRoleId))}
         onPickRoleAssets={(categoryId) => void roleAssets.pick(categoryId)}
         onUpdateRoleAssetOrganization={(categories, bindings, removedIllustrations) => roleAssets.organize(categories, bindings, removedIllustrations)}
         onRemoveRoleAsset={(path) => void roleAssets.remove(path)}
@@ -566,6 +609,8 @@ function App(): React.ReactElement {
         leaveConfirmOpen={Boolean(navigation.confirmation)}
         leaveRoleName={navigation.confirmation?.label ?? ""}
         leaveBusy={navigation.confirmation?.busy ?? false}
+        leavePending={navigation.confirmation?.pending ?? false}
+        leaveUnknown={navigation.confirmation?.unknown ?? false}
         leaveError={navigation.confirmation?.error ?? ""}
         onConfirmLeave={() => { void navigation.confirmLeave().catch(error => feedback.error(String(error))); }}
         onCancelLeave={navigation.cancelLeave}

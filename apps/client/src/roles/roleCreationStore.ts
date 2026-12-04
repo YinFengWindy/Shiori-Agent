@@ -191,7 +191,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         }
         pending = true;
         const ticket = life, generation = services.resources.generation;
-        publish({ ...state, error: "" });
+        publish({ ...state, preparing: true, error: "" });
         try {
             // An explicit retry keeps the upload identity when its first preview reply was lost.
             let source = state.imported.preview ? "" : state.imported.source;
@@ -230,6 +230,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
         finally {
             if (ticket === life) {
                 pending = false;
+                publish({ ...state, preparing: false });
             }
         }
     }
@@ -311,7 +312,7 @@ export function createRoleCreationStore(services: ClientApplicationServices, hos
             return () => {
                 listeners.delete(listener);
             };
-        }, pickAvatar, clearAvatar: () => userAction(clearAvatar), previewRoleCard, cancelRoleCardImport: () => userAction(cancelImport), reset: () => userAction(() => reset()), discard: async () => { await reset(true); }, completeHandoff, submit, reconcile,
+        }, pickAvatar, clearAvatar: () => userAction(clearAvatar), previewRoleCard, cancelRoleCardImport: () => userAction(cancelImport), reset: () => userAction(() => reset()), discard: async () => { if (!await reset(true)) throw new Error("角色草稿已失效"); }, completeHandoff, submit, reconcile,
         updateForm(next: SetStateAction<NewRoleFormState>) {
             if (state.status !== "editing") {
                 return;

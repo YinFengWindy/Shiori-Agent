@@ -6,21 +6,6 @@ import type {
 /** Session type a channel declares; the desktop session is private. */
 export type RoleChatType = "private" | "group";
 
-/** Host-owned role work; scheduled jobs are the schedule plugin's own block. */
-export type RoleTaskKind = "subagent" | "memory_maintenance";
-
-/** Role-owned background work returned by the desktop bridge. */
-export type RoleTask = {
-  id: string;
-  role_id: string;
-  kind: RoleTaskKind;
-  status: string;
-  label: string;
-  detail: string;
-  created_at: string;
-  cancellable: boolean;
-};
-
 export type { ChatTurnMetrics, ChatReplyTarget, ChatSendRequest, ChatMessageReference } from "../../../../client/src/shared/types";
 
 export type { RoleFormState, NewRoleFormState, RoleProfileDraft, RoleCardImportAsset, RoleCardImportPreview, PendingRoleCardAction } from "../../../../client/src/roles/types";

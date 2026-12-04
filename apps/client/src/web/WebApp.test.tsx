@@ -4,7 +4,7 @@ import { test } from "node:test";
 import React, { act } from "react";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
-import type { ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
+import type { ClientAccount, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
 import { WebApp } from "./WebApp";
 import { testSettings } from "../settings/settingsTestHarness";
 
@@ -16,9 +16,13 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
   page: { messages: [], limit: 50, has_more: false, oldest_seq: null, newest_seq: null, session_oldest_seq: null,
     session_newest_seq: null, total_count: 0, before_seq: null, next_before_seq: null, revision: 1 },
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
+const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
 async function mountWebShell(roles: ClientRole[] = [role]) {
   let connections = 0;
+  let accounts = [account], watermark = 0;
+  let deliverEvent: (event: unknown) => void;
+  let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
   class Socket {
     static OPEN = 1;
@@ -26,19 +30,35 @@ async function mountWebShell(roles: ClientRole[] = [role]) {
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
-    constructor() { connections++; queueMicrotask(() => this.emit({ type: "ready", protocol: 1, client_api_version: CLIENT_API_VERSION,
+    constructor() { deliverEvent = event => this.emit(event); connections++; queueMicrotask(() => this.emit({ type: "ready", protocol: 1, client_api_version: CLIENT_API_VERSION,
       instance_id: "instance", device: { id: "device" }, connection_id: "connection", epoch: "epoch" })); }
     emit(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
     send(text: string) {
       const request = JSON.parse(text); if (request.type === "ping") return;
       methods.push(request.method);
+      if (request.method === "accounts.rules.set") {
+        acknowledgeRules = () => {
+          accounts = accounts.map(item => item.id === request.payload.account_id ? { ...item, response_rules: { ...item.response_rules, ...request.payload.patch } } : item);
+          this.emit({ id: request.id, type: "response", method: request.method, payload: { account: accounts[0] }, error: null });
+        };
+        return;
+      }
       if (request.method === "settings.apply") {
         queueMicrotask(() => this.emit({ id: request.id, type: "response", method: request.method, payload: {},
           error: { code: "conflict", message: "设置版本已更新", details: { request_outcome: "rejected" } } }));
         return;
       }
+      if (request.method === "accounts.delete") accounts = [];
       const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
-        : request.method === "settings.read" ? testSettings() : null;
+        : request.method === "settings.read" ? testSettings()
+        : request.method === "roles.modelOptions" ? { registrations: [] }
+        : request.method === "accounts.list" ? { accounts }
+        : request.method === "accounts.delete" ? { account_id: account.id, account_version: account.account_version }
+        : request.method === "roles.tasks.list" ? { tasks: [] }
+        : request.method === "memory.provider" ? { plugin_id: null, provider_revision: null, status: "disabled", error: "" }
+        : request.method === "phone.conversations.list" ? { conversations: [] }
+        : request.method === "phone.listening.defaults" ? { default_daily_cap: 10 }
+        : request.method === "identities.list" ? { identities: [] } : null;
       assert.ok(payload, `unexpected method ${request.method}`);
       queueMicrotask(() => this.emit({ id: request.id, type: "response", method: request.method, payload, error: null }));
     }
@@ -53,9 +73,31 @@ async function mountWebShell(roles: ClientRole[] = [role]) {
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, ...descriptor });
   }
-  function Browser() { window.location.href = "https://shiori.example/"; return <WebApp />; }
+  let installedHistory = false;
+  function Browser() {
+    window.location.href = "https://shiori.example/";
+    if (!installedHistory) {
+      installedHistory = true;
+      // HappyDOM replaceState truncates Forward entries. Model browser history's
+      // replacement semantics, with actual queued popstate consumed by WebApp.
+      let position = 0;
+      const entries: unknown[] = [null];
+      const history = {
+        get state() { return entries[position]; }, get length() { return entries.length; },
+        pushState(data: unknown) { entries.splice(position + 1); entries.push(data); position++; },
+        replaceState(data: unknown) { entries[position] = data; },
+        go(delta: number) { const next = position + delta; if (next < 0 || next >= entries.length) return; position = next; const state = entries[position]; setTimeout(() => window.dispatchEvent(new window.PopStateEvent("popstate", { state })), 0); },
+        back() { this.go(-1); }, forward() { this.go(1); },
+      };
+      Object.defineProperty(window, "history", { configurable: true, value: history });
+    }
+    return <WebApp />;
+  }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, get connections() { return connections; }, async cleanup() {
+  return { view, methods, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
+    accounts = next;
+    deliverEvent({ type: "event", method: "accounts.updated", payload: { account_id: account.id }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
+  }, async cleanup() {
     await view.cleanup();
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name);
@@ -98,6 +140,82 @@ test("the actual Web shell preserves chat and failed settings drafts across brow
   } finally { await h.cleanup(); }
 });
 
+test("account browser Forward restores its exact destination", async () => {
+  const h = await mountWebShell();
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="chat-header-avatar-button"]')!.click());
+    await act(async () => named("账号").click());
+    await act(async () => Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("Shared account"))!.click());
+    assert.ok(document.querySelector('[aria-label="关闭账号详情"]'));
+    const accountEntry = window.history.state, length = window.history.length;
+    assert.deepEqual(accountEntry.account, { accountId: account.id, version: account.account_version });
+    assert.equal(accountEntry.roleId, role.id);
+    assert.equal(JSON.stringify(accountEntry).includes(account.config_ref), false);
+    await act(async () => { window.history.back(); await pause(); });
+    assert.equal(document.querySelector('[aria-label="关闭账号详情"]'), null);
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭账号详情"]'), "Forward must restore the account detail whose history entry was replayed");
+    assert.equal(window.history.length, length, "restoring an overlay replaces its token without adding an entry");
+    await act(async () => { window.history.back(); await pause(); });
+    await act(async () => { window.history.back(); await pause(); });
+    assert.equal(h.view.container.querySelector('[data-testid="role-detail-page"]'), null);
+    await act(async () => { window.history.forward(); await pause(); });
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭账号详情"]'), "the account tab restores after the role page was unmounted");
+    assert.equal(window.history.length, length);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭账号详情"]')!.click());
+    await act(async () => { await pause(); });
+    assert.equal(window.history.state.account, undefined, "direct close clears only the current destination");
+    await act(async () => h.updateAccounts([{ ...account, account_version: "replacement", display_name: "Replacement account" }]));
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.deepEqual(window.history.state.account, accountEntry.account);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    assert.match(dialog.textContent ?? "", /账号已失效/);
+    assert.equal(dialog.querySelector("textarea"), null, "old history cannot edit a replacement incarnation");
+  } finally { await h.cleanup(); }
+});
+
+test("account history keeps dirty and pending drafts until approved close, and deletion clears the route", async () => {
+  const h = await mountWebShell();
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="chat-header-avatar-button"]')!.click());
+    await act(async () => named("账号").click());
+    await act(async () => Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("Shared account"))!.click());
+    const target = window.history.state.account, index = window.history.state.index;
+    const input = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
+    await changeInputValue(input, "draft-peer");
+    await act(async () => { window.history.back(); await pause(); });
+    assert.ok(named("放弃修改并离开"));
+    await act(async () => { named("取消").click(); await pause(); });
+    assert.deepEqual(window.history.state.account, target); assert.equal(window.history.state.index, index);
+    assert.equal(input.value, "draft-peer");
+    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(item => item.textContent === "保存")!.click());
+    await changeInputValue(input, "later-peer");
+    await act(async () => { window.history.back(); await pause(); });
+    assert.equal(named("放弃修改并离开").disabled, true);
+    assert.equal(input.value, "later-peer");
+    await act(async () => h.acknowledgeRules());
+    await act(async () => { named("放弃修改并离开").click(); await pause(); });
+    assert.equal(document.querySelector('[aria-label="关闭账号详情"]'), null);
+    assert.equal(window.history.state.account, undefined);
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭账号详情"]'));
+    await act(async () => named("删除账号").click());
+    await act(async () => { named("确认删除").click(); await pause(); });
+    assert.equal(document.querySelector('[aria-label="关闭账号详情"]'), null);
+    assert.equal(window.history.state.account, undefined);
+    await act(async () => { window.history.forward(); await pause(); });
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /账号已失效/);
+    assert.equal(document.querySelector('[role="dialog"] textarea'), null);
+  } finally { await h.cleanup(); }
+});
+
 test("an unconfigured Web instance shares its unfinished onboarding model with settings and allows skipping", async () => {
   const h = await mountWebShell([]), { view } = h;
   const model = () => view.container.querySelector<HTMLInputElement>('[aria-label="模型"]');
@@ -116,5 +234,62 @@ test("an unconfigured Web instance shares its unfinished onboarding model with s
     assert.equal(model()?.value, "unfinished-local-model");
     assert.equal(h.methods.includes("settings.apply"), false);
     assert.equal(h.connections, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("the browser exposes every shared domain and guards account and nested phone drafts", async () => {
+  const h = await mountWebShell(), { view } = h;
+  const named = (label: string) => {
+    const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent === label);
+    assert.ok(found, `missing ${label}`); return found;
+  };
+  try {
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[data-testid="chat-header-avatar-button"]')!.click());
+    await act(async () => named("账号").click());
+    const existing = Array.from(view.container.querySelectorAll("button")).find(item => item.textContent?.includes("Shared account"))!;
+    await act(async () => existing.click());
+    await changeInputValue(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!, "local-peer");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭账号详情"]')!.click());
+    assert.match(document.body.textContent ?? "", /未保存修改会被丢弃/);
+    await act(async () => named("取消").click());
+    assert.equal(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!.value, "local-peer");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭账号详情"]')!.click());
+    await act(async () => named("放弃修改并离开").click());
+    assert.equal(document.querySelector('[aria-label="关闭账号详情"]'), null);
+    await act(async () => named("记忆").click());
+    assert.match(view.container.textContent ?? "", /记忆服务未启用/);
+    await act(async () => named("去聊天").click());
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[aria-label="查看角色任务"]')!.click());
+    assert.ok(h.methods.includes("roles.tasks.list"));
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭角色任务"]')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[aria-label="打开角色手机"]')!.click());
+    assert.match(document.body.textContent ?? "", /Shared account/);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="旁听设置"]')!.click());
+    const cap = document.querySelector<HTMLInputElement>('[role="dialog"] input[inputmode="numeric"]');
+    assert.ok(cap); assert.equal(cap.value, "10");
+    await changeInputValue(cap, "20");
+    await act(async () => document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.match(document.body.textContent ?? "", /默认旁听上限的未保存修改/);
+    assert.equal(cap.value, "20");
+    await act(async () => named("取消").click());
+    assert.ok(document.querySelector('[aria-label="关闭角色手机"]'));
+    await act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.match(document.body.textContent ?? "", /默认旁听上限的未保存修改/);
+    await act(async () => named("取消").click());
+    assert.equal(cap.value, "20", "browser Back cancellation keeps the phone draft and current history entry");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭角色手机"]')!.click());
+    await act(async () => named("放弃修改并离开").click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    assert.equal(document.querySelector('[aria-label="关闭角色手机"]'), null);
+    await act(async () => view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
+    await act(async () => named("我的身份").click());
+    assert.ok(h.methods.includes("identities.list"));
+    assert.ok(h.methods.includes("accounts.list"));
+    assert.ok(h.methods.includes("memory.provider"));
+    assert.ok(h.methods.includes("phone.conversations.list"));
+    assert.ok(h.methods.includes("phone.listening.defaults"));
+    assert.equal("miraDesktop" in view.window, false);
   } finally { await h.cleanup(); }
 });

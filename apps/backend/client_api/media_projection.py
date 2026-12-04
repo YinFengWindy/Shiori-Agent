@@ -68,6 +68,41 @@ class RemoteMediaProjection:
                     ],
                 }
             )
+        from .contracts.phone import (
+            ClientPhoneMessage,
+            ClientPhoneQuote,
+            ClientPhoneConversation,
+        )
+        from .contracts.domains import ClientIdentity
+
+        if isinstance(value, (ClientPhoneMessage, ClientPhoneQuote)):
+            items = [self.project(item) for item in value.media_items]
+            updates = {
+                "media_items": items,
+                "media": [item.url or "" for item in items],
+            }
+            if isinstance(value, ClientPhoneMessage):
+                avatar = (
+                    self.project(value.sender_avatar_resource)
+                    if value.sender_avatar_resource
+                    else None
+                )
+                updates.update(
+                    sender_avatar_resource=avatar,
+                    sender_avatar_abs=avatar.url if avatar else None,
+                    quote=self.project(value.quote) if value.quote else None,
+                )
+            return value.model_copy(update=updates)
+        if isinstance(value, (ClientPhoneConversation, ClientIdentity)):
+            avatar = (
+                self.project(value.avatar_resource) if value.avatar_resource else None
+            )
+            return value.model_copy(
+                update={
+                    "avatar_resource": avatar,
+                    "avatar_abs": avatar.url if avatar else None,
+                }
+            )
         if isinstance(value, ClientMessage):
             items = [self.project(item) for item in value.media_items]
             return value.model_copy(

@@ -57,6 +57,14 @@ class UserIdentityStore:
         """Withdraws a listener added with ``add_change_listener``."""
         self._listeners = [known for known in self._listeners if known != listener]
 
+    def add_pairing_listener(self, listener: Callable[[dict], None]) -> None:
+        """Observe creation/consumption even if binding persistence later fails."""
+        self._pairing.add_listener(listener)
+
+    def remove_pairing_listener(self, listener: Callable[[dict], None]) -> None:
+        """Withdraw a pending pairing observer."""
+        self._pairing.remove_listener(listener)
+
     def list(self) -> list[UserIdentity]:
         """All bindings, oldest first."""
         with self._lock:
@@ -216,7 +224,10 @@ class UserIdentityStore:
 
     def _notify(self) -> None:
         for listener in list(self._listeners):
-            listener()
+            try:
+                listener()
+            except Exception:
+                logger.exception("Identity observer failed after persistence")
 
 
 def _with_chat(

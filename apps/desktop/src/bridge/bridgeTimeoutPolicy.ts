@@ -15,6 +15,9 @@ export function bridgeRequestTimeoutMs(method: string, requestedTimeoutMs?: numb
   // plugin config save waits for the settings lock, that plugin's in-flight
   // calls (bounded by the backend's drain timeout), its setup or restore, or a
   // full generation swap, none of which has a fixed bound.
+  // Account cleanup may wait on a plugin's disconnect and purge. Role deletion
+  // awaits the same cleanup before deleting the role and its session.
+  if (method === "accounts.delete" || method === "roles.delete") return null;
   if (method === "settings.apply" || method === "runtime.apply" || method === "plugin.config.set" || method === "plugins.trust" || method === "chat.context.compact" || method === "plugins.communication.services.call") return null;
   if (requestedTimeoutMs !== undefined) {
     if (!Number.isInteger(requestedTimeoutMs) || requestedTimeoutMs <= 0 || requestedTimeoutMs > 2_147_483_647) {

@@ -17,7 +17,7 @@ function Settings({services,children}:{services:ClientApplicationServices;childr
  const controller=useSettingsPageController({services,lifetime:"fixture",ready:false,activate:false});
  return <SettingsControllerProvider controller={controller}>{children}</SettingsControllerProvider>;
 }
-function Navigation({children}:{children:ReactNode}) {const navigation=useClientNavigation({lifetime:"fixture",editor:null});return <ClientNavigationProvider navigation={navigation}>{children}</ClientNavigationProvider>;}
+function Navigation({children}:{children:ReactNode}) {const navigation=useClientNavigation({lifetime:"fixture",editorSources:[]});return <ClientNavigationProvider navigation={navigation}>{children}</ClientNavigationProvider>;}
 /** Preserve providers on rerenders; original DOM harness owns teardown. */
 export async function mountRoleComponent(element:ReactNode,options?:Parameters<typeof mount>[1]) {
  const view=await mount(roleTestProviders(element),options);

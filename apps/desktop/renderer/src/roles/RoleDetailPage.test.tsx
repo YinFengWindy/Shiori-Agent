@@ -18,9 +18,15 @@ import { affectionUiRegistry } from "../plugins/affectionUiRegistry";
 import type { PluginRoleSettingsProps } from "@yinfengwindy/shiori-sdk";
 import { proactiveRoleSettings } from "../../../../../plugins/proactive/ui/roleSettings";
 import { readRoleProactiveForm } from "../../../../../plugins/proactive/ui/roleProactiveDefaults";
+import { useAccountsController } from "../../../../client/src/accounts/useAccounts";
+import { useClientApplication } from "../../../../client/src/application/ClientApplication";
 type PageProps = Parameters<typeof RoleDetailPage>[0];
+function TestRoleDetailPage(props: Omit<PageProps, "accountsOwner" | "retainedRoleEditors" | "onRequestTabChange">) {
+    const owner = useAccountsController(useClientApplication(), false);
+    return <RoleDetailPage {...props} accountsOwner={owner} retainedRoleEditors={() => owner.retainedEditors(props.activeRoleId)} onRequestTabChange={async (_next, commit) => { commit(); return true; }} />;
+}
 function pageElement(overrides: Partial<PageProps> = {}) {
-    return (<RoleDetailPage activeRole={null} activeRoleId="role-1" bridgeReady previewAvatar={null} currentMood="" moodIllustrationUrl="" roleForm={createEmptyRoleForm()} roleFormDirty={false} savingRole={false} onBackToList={() => undefined} onGoToChat={() => undefined} onOpenAssetsPage={() => undefined} onRoleModelChanged={() => undefined} onUpdateRoleForm={() => undefined} onResetRoleForm={() => undefined} onSaveRole={() => undefined} {...overrides}/>);
+    return (<TestRoleDetailPage activeRole={null} activeRoleId="role-1" bridgeReady previewAvatar={null} currentMood="" moodIllustrationUrl="" roleForm={createEmptyRoleForm()} roleFormDirty={false} savingRole={false} onBackToList={() => undefined} onGoToChat={() => undefined} onOpenAssetsPage={() => undefined} onRoleModelChanged={() => undefined} onUpdateRoleForm={() => undefined} onResetRoleForm={() => undefined} onSaveRole={() => undefined} {...overrides}/>);
 }
 function renderPage(overrides: Partial<PageProps> = {}) {
     return renderToStaticMarkup(pageElement(overrides));

@@ -13,6 +13,8 @@ import { RoleDetailToolbar } from "./RoleDetailToolbar";
 import { RoleProfilePanel } from "./RoleProfilePanel";
 
 export type RoleDetailPageProps = {
+  /** A shell may control the tab to restore a serialized destination. */
+  activeTab?: RoleDetailTabId;
   slots?: {memory?: React.ReactNode; affection?: React.ReactNode; accounts?: React.ReactNode; capabilities?: React.ReactNode};
   activeRole: RoleRecord | null;
   activeRoleId: string;
@@ -34,10 +36,13 @@ export type RoleDetailPageProps = {
   onUpdateRoleForm: React.Dispatch<React.SetStateAction<RoleFormState>>;
   onResetRoleForm: () => void;
   onSaveRole: () => void;
+  /** Retain root-owned drafts and apply this entire tab change only after approval. */
+  onRequestTabChange: (next: RoleDetailTabId, commit: () => void) => Promise<boolean>;
 };
 
 /** Renders the focused role archive editor: a character header over a shared draft across task tabs. */
 export function RoleDetailPage({
+  activeTab: controlledTab,
   slots = {},
   activeRole,
   bridgeReady,
@@ -54,11 +59,13 @@ export function RoleDetailPage({
   onUpdateRoleForm,
   onResetRoleForm,
   onSaveRole,
+  onRequestTabChange,
 }: RoleDetailPageProps) {
   const toFileUrl = useRoleAssetUrl();
   const pageRef = useRef<HTMLElement | null>(null);
   const pendingScrollTopRef = useRef<number | null>(null);
-  const [activeTab, setActiveTab] = useState<RoleDetailTabId>("profile");
+  const [localTab, setActiveTab] = useState<RoleDetailTabId>("profile");
+  const activeTab = controlledTab ?? localTab;
   const tab: RoleDetailTabId = ((activeTab === "memory" || activeTab === "affection" || activeTab === "accounts") && !slots[activeTab]) ? "profile" : activeTab;
   // The first tab appears with the page; only later switches animate in.
   const [tabSwitched, setTabSwitched] = useState(false);
@@ -114,7 +121,7 @@ export function RoleDetailPage({
           canGoToChat={bridgeReady && Boolean(activeRole)}
           saveState={saveState}
           onBack={onBackToList}
-          onChangeTab={(tab) => { setTabSwitched(true); setActiveTab(tab); }}
+          onChangeTab={(tab) => { void onRequestTabChange(tab, () => { setTabSwitched(true); setActiveTab(tab); }); }}
           onGoToChat={onGoToChat}
           onReset={onResetRoleForm}
           onSave={onSaveRole}

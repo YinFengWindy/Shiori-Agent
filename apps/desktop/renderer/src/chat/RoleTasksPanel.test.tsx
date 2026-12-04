@@ -6,12 +6,13 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PluginRoleTasksProps } from "@yinfengwindy/shiori-sdk";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
-import type { RoleTask } from "../shared/types";
+import type { ClientRoleTask } from "../../../../client/src/api/responses.generated";
 import { roleTasksUiRegistry } from "../plugins/roleTasksUiRegistry";
 import { resetPluginEnabledStateForTests, setPluginEnabledSnapshot } from "../plugins/pluginEnabledStateStore";
 import { RoleTasksPanel } from "./RoleTasksPanel";
 
-const task: RoleTask = {
+const task: ClientRoleTask = {
+  task_ref: { kind: "subagent", id: "subagent", epoch: "instance", generation: "generation-1", started_at: "2026-07-11T10:00:00+00:00" },
   id: "subagent",
   role_id: "mira",
   kind: "subagent",
@@ -31,7 +32,7 @@ function ScheduleBlock({ roleId, view, onViewChange }: PluginRoleTasksProps) {
 }
 
 function panel() {
-  return <RoleTasksPanel roleId="mira" tasks={[task]} cancellingTaskId="" error="" onClearError={() => undefined} onCancel={async () => undefined} />;
+  return <RoleTasksPanel roleId="mira" tasks={[task]} cancellingTaskKey="" unknownTaskKeys={[]} notice="" error="" onClearError={() => undefined} onCancel={async () => true} />;
 }
 
 async function withSchedule<T>(enabled: boolean, run: () => Promise<T> | T): Promise<T> {

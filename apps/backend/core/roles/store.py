@@ -37,6 +37,7 @@ class RoleStore:
         self.assets_dir = self._repository.assets_dir
         self.manifest_path = self._repository.manifest_path
         self._lock = self._repository.lock
+        self._external_listeners: list[Callable[[str, str], None]] = []
         self._model_catalog: Callable[[], set[str]] | None = None
         self._assets = RoleAssetStore(self.roles_dir, self.assets_dir)
         self.extensions = RoleExtensions(self._repository)
@@ -50,6 +51,26 @@ class RoleStore:
         # Cached avatars of channel senders and chats (#514): written by plugins
         # through ``ctx.avatars``, read by the phone and identity bridge.
         self.avatars = ChannelAvatarStore(workspace)
+
+    def add_external_listener(self, listener: Callable[[str, str], None]) -> None:
+        """Subscribe to durable external-memory invalidations across generations."""
+        self._external_listeners.append(listener)
+
+    def remove_external_listener(self, listener: Callable[[str, str], None]) -> None:
+        """Withdraw the published transport's observer."""
+        self._external_listeners = [
+            item for item in self._external_listeners if item != listener
+        ]
+
+    def external_memory_changed(self, role_id: str, thread_id: str = "") -> None:
+        """A committed external layer remains changed if later consolidation fails."""
+        import logging
+
+        for listener in tuple(self._external_listeners):
+            try:
+                listener(role_id, thread_id)
+            except Exception:
+                logging.getLogger(__name__).exception("External memory observer failed")
 
     def bound_user_senders(self, role_id: str) -> BoundUserSenders:
         """The senders on ``role_id``'s channels bound to the user right now.

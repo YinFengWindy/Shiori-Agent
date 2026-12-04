@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -64,7 +64,13 @@ def _chat_type_of(recorded: set[str]) -> ChatType | None:
 class ConversationService:
     """Owns the mapping between legacy session keys and formal conversation threads."""
 
-    def __init__(self, session_manager: "SessionManager") -> None:
+    def __init__(
+        self,
+        session_manager: "SessionManager",
+        *,
+        role_exists: Callable[[str], bool] | None = None,
+    ) -> None:
+        self._role_exists = role_exists
         self._session_manager = session_manager
         shared_store = getattr(session_manager, "conversation_store", None)
         if shared_store is not None:
@@ -95,7 +101,9 @@ class ConversationService:
 
     def role_channel_thread(self, role_id: str, thread_id: str) -> ThreadRecord | None:
         """``thread_id`` when it is one of the role's current channel conversations."""
-        if not thread_id:
+        if not thread_id or (
+            self._role_exists is not None and not self._role_exists(role_id)
+        ):
             return None
         thread = self._store.get_thread(thread_id)
         if (
@@ -113,6 +121,8 @@ class ConversationService:
         An archived thread belonged to the role before its chat was rebound
         to another role, so it is not one of the role's conversations now.
         """
+        if self._role_exists is not None and not self._role_exists(role_id):
+            raise ValueError("角色不存在")
         return [
             thread
             for thread in self._store.list_threads()

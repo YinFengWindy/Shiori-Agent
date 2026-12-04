@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { act, useEffect, useRef, useState } from "react";
+import { act, useEffect, useMemo, useRef, useState } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { useSettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
@@ -9,7 +9,7 @@ import type { AppMainView } from "../shared/types";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
 import type { ClientRole as RoleRecord } from "../../../../client/src/api/responses.generated";
 import { clientRoleFixture } from "../shared/testing/clientRoles";
-import { useClientNavigation } from "../../../../client/src/navigation/ClientNavigation";
+import { useClientNavigation, type ClientEditorIdentity } from "../../../../client/src/navigation/ClientNavigation";
 
 type HarnessApi = ReturnType<typeof useNavigationHistory> & {
   mainView: AppMainView;
@@ -18,6 +18,7 @@ type HarnessApi = ReturnType<typeof useNavigationHistory> & {
   draft: string;
   editDraft(value: string): void;
   navigation: ReturnType<typeof useClientNavigation>;
+  identities: Map<string, ClientEditorIdentity>;
 };
 
 function Harness({ capture, roles = [] }: { capture: (api: HarnessApi) => void; roles?: RoleRecord[] }) {
@@ -27,11 +28,13 @@ function Harness({ capture, roles = [] }: { capture: (api: HarnessApi) => void; 
   const activeRoleIdRef = useRef("");
   const lastNonSettingsViewRef = useRef<AppMainView>({ kind: "chat" });
   const [draft, editDraft] = useState("saved");
-  const navigation = useClientNavigation({ lifetime: "desktop-history-test", editor:
-    mainView.kind === "role-detail" || mainView.kind === "role-assets" ? {
-      key: `role:${mainView.roleId}:edit`, lifetime: 1, label: mainView.roleId,
-      dirty: draft !== "saved", discard: () => editDraft("saved"),
-    } : null });
+  const [identities] = useState(() => new Map(roles.map(role => [role.id, { key: `role:${role.id}:edit`, lifetime: 1 }])));
+  const editorSources = useMemo(() => {
+    const identity = mainView.kind === "role-detail" || mainView.kind === "role-assets" ? identities.get(mainView.roleId) : undefined;
+    const snapshot = identity ? [{ identity, label: mainView.kind === "role-detail" || mainView.kind === "role-assets" ? mainView.roleId : "", dirty: draft !== "saved", pending: false, unknown: false, discard: () => editDraft("saved") }] : [];
+    return [{ getSnapshot: () => snapshot, subscribe: () => () => {} }];
+  }, [mainView, draft, identities]);
+  const navigation = useClientNavigation({ lifetime: "desktop-history-test", editorSources });
 
   const api = useNavigationHistory({
     mainView,
@@ -47,7 +50,7 @@ function Harness({ capture, roles = [] }: { capture: (api: HarnessApi) => void; 
     openRoleEditor: () => {},
   });
 
-  capture({ ...api, mainView, settingsSection, activeSettingsSubsections: settingsSubsectionMemory.activeSubsections, draft, editDraft, navigation });
+  capture({ ...api, mainView, settingsSection, activeSettingsSubsections: settingsSubsectionMemory.activeSubsections, draft, editDraft, navigation, identities });
   return null;
 }
 
@@ -70,7 +73,7 @@ describe("useNavigationHistory settings subtab memory (issue #230 AC 4)", () => 
       const entry = api().peekHistory(direction);
       assert.ok(entry);
       return api().navigation.request({
-        nextDraftKey: entry.view.kind === "role-detail" || entry.view.kind === "role-assets" ? `role:${entry.view.roleId}:edit` : null,
+        retainedEditors: entry.view.kind === "role-detail" || entry.view.kind === "role-assets" ? [api().identities.get(entry.view.roleId)!] : [],
         commit: () => api().navigateHistory(direction, openRole),
       });
     };
@@ -192,9 +195,12 @@ it("cached message navigation records settings and detail returns only after the
     const history = useNavigationHistory({ mainView, settingsSection: section, settingsSubsectionMemory: useSettingsSubsectionMemory(),
       activeRoleIdRef, lastNonSettingsViewRef: useRef<AppMainView>({ kind: "chat" }), roles: [role],
       setSettingsSection: setSection, revealSidebar() {}, setMainView, applyRoleSnapshot: item => setRoleId(item.id), openRoleEditor() {} });
-    const guard = useClientNavigation({ lifetime: "cached-history", editor: mainView.kind === "role-detail" ? {
-      key: `role:${role.id}:edit`, lifetime: 1, label: role.name, dirty: true, discard() {},
-    } : null });
+    const [identity] = useState(() => ({ key: `role:${role.id}:edit`, lifetime: 1 }));
+    const editorSources = useMemo(() => {
+      const snapshot = mainView.kind === "role-detail" ? [{ identity, label: role.name, dirty: true, pending: false, unknown: false, discard() { snapshot[0].dirty = false; } }] : [];
+      return [{ getSnapshot: () => snapshot, subscribe: () => () => {} }];
+    }, [mainView, identity]);
+    const guard = useClientNavigation({ lifetime: "cached-history", editorSources });
     const openRoleRequestIdRef = useRef(0);
     const latestCallbacks = useLatestRef({ ...history, applyRoleSnapshot: (item: RoleRecord) => setRoleId(item.id) });
     useEffect(() => {
@@ -202,7 +208,7 @@ it("cached message navigation records settings and detail returns only after the
       setActiveRoleId: setRoleId, applyRoleSnapshot: item => setRoleId(item.id), ...history,
       latestCallbacks,
       feedback: { error(message) { throw new Error(message); }, info() {}, success() {}, warning() {} } });
-    latest = { ...history, view: mainView, guard, open: () => guard.request({ nextDraftKey: null,
+    latest = { ...history, view: mainView, guard, open: () => guard.request({ retainedEditors: [],
       commit: async () => { await roleNavigation.openMessageRole(role.id, () => true, history.openChatView); } }) };
     }, [store, activeRoleIdRef, mainViewRef, history, latestCallbacks, mainView, guard]);
     return null;

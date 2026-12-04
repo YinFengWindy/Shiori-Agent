@@ -17,7 +17,7 @@ async def connection(endpoint, **kwargs):
         await socket.send(json.dumps({"type": "auth", "token": endpoint["token"]}))
         ready = json.loads(await socket.recv())
         assert ready["type"] == "ready" and ready["protocol"] == 1
-        assert ready["client_api_version"] == 5 and ready["watermark"] == 0
+        assert ready["client_api_version"] == 6 and ready["watermark"] == 0
         assert ready["connection_id"] and ready["epoch"]
         yield socket
 
@@ -28,6 +28,127 @@ async def response(socket):
             frame = json.loads(await socket.recv())
             if frame.get("type") == "response":
                 return frame
+
+
+async def test_local_and_paired_accounts_share_incarnation_and_merge_only_changed_fields(
+    local_endpoint, local_bridge
+):
+    from client_api.gateway import RemoteGateway
+    from tests.backend.client_api.test_gateway import call, create_role
+
+    await create_role(local_bridge)
+    accounts = local_bridge.role_store.accounts
+    generation = accounts._runtime.published_generation
+    record = accounts.register(
+        plugin_id="qq-test",
+        platform="qq",
+        platform_account_id="owner",
+        config_ref="saved-account-reference",
+        token="private-token",
+        role_id="mira",
+        generation=generation,
+    ).record
+    saved = []
+    accounts.set_rules_handler(
+        record.plugin_id,
+        lambda _ref, rules: saved.append(rules),
+        generation=generation,
+    )
+    accounts.report(
+        record.id,
+        "private-token",
+        generation=generation,
+        connection="error",
+        error="token=private-token at private/path",
+    )
+    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    remote = await call(
+        gateway, "accounts.get", {"role_id": "mira", "account_id": record.id}
+    )
+    assert remote["error"] is None
+    account = remote["payload"]["account"]
+    assert account["config_ref"] == "saved-account-reference"
+    assert "private-token" not in json.dumps(remote)
+    identity = {
+        "role_id": "mira",
+        "account_id": record.id,
+        "account_version": account["account_version"],
+    }
+    async with connection(local_endpoint) as socket:
+        await socket.send(
+            json.dumps(
+                {
+                    "id": "local-get",
+                    "method": "accounts.get",
+                    "payload": {"role_id": "mira", "account_id": record.id},
+                }
+            )
+        )
+        local = await response(socket)
+        assert local["payload"] == remote["payload"]
+        await socket.send(
+            json.dumps(
+                {
+                    "id": "local-patch",
+                    "method": "accounts.rules.set",
+                    "payload": {**identity, "patch": {"private_enabled": False}},
+                }
+            )
+        )
+        assert (await response(socket))["error"] is None
+    patched = await call(
+        gateway,
+        "accounts.rules.set",
+        {**identity, "patch": {"blocked_sender_ids": ["blocked"]}},
+    )
+    assert patched["error"] is None
+    assert not saved[-1].private_enabled and saved[-1].blocked_sender_ids == (
+        "blocked",
+    )
+    assert (
+        patched["payload"]["account"]["account_version"] == identity["account_version"]
+    )
+
+
+async def test_identity_account_label_comes_from_the_shared_published_account(
+    local_bridge,
+):
+    from client_api.gateway import RemoteGateway
+    from core.identity import IdentityChat
+    from tests.backend.client_api.test_gateway import call, create_role
+
+    await create_role(local_bridge)
+    roles = local_bridge.role_store
+    record = roles.accounts.register(
+        plugin_id="qq-test",
+        platform="qq",
+        platform_account_id="owner",
+        config_ref="account-private-reference",
+        token="private-token",
+        role_id="mira",
+        display_name="小栞",
+        generation=roles.accounts._runtime.published_generation,
+    ).record
+    code = roles.identities.create_pairing_code()
+    bound = roles.identities.pair(
+        code.code,
+        record=record,
+        user_id="peer",
+        scope="account",
+        chat=IdentityChat(record.id, "qq", "peer"),
+    )
+    assert bound is not None
+    local = await local_bridge.invoke(
+        {"id": "identities", "method": "identities.list", "payload": {}}
+    )
+    gateway = RemoteGateway(local_bridge, roles.workspace)
+    remote = await call(gateway, "identities.list")
+    assert local.error is remote["error"] is None
+    assert local.payload == remote["payload"]
+    identity = remote["payload"]["identities"][0]
+    assert identity["account_label"] == "小栞"
+    assert identity["account_id"] == record.id and identity["scope"] == "account"
+    assert "account-private-reference" not in json.dumps(remote)
 
 
 @pytest.fixture
@@ -418,3 +539,126 @@ async def test_oversized_business_events_close_both_connections_explicitly(
                     assert snapshot["payload"]["observed_watermark"] == 0
     finally:
         await controller.aclose()
+
+
+@pytest.fixture
+async def memory_boundary(local_bridge):
+    from types import SimpleNamespace
+    from agent.plugin_host.call_gate import PluginCallGate
+    from desktop_bridge.memory_reads import MemoryReadAdapter, MEMORY_READ_METHODS
+    from desktop_bridge.method_policy import MethodPolicy
+    from shiori_sdk.rpc import Concurrency
+    from core.common.runtime_scope import current_runtime_lease
+    from tests.backend.client_api.test_gateway import create_role
+
+    await create_role(local_bridge)
+    app = local_bridge.service.app
+    registry = app.core.plugin_rpc
+    view = SimpleNamespace(
+        state="ACTIVE",
+        plugin_id="memoryprobe",
+        activation_token="first",
+        record=SimpleNamespace(manifest=SimpleNamespace(provides=["memory_engine"])),
+    )
+    kernel = SimpleNamespace(
+        views=lambda: [view], kernel=SimpleNamespace(get=lambda _: object())
+    )
+    gate = PluginCallGate("memoryprobe")
+    states = []
+
+    async def read(payload):
+        lease = current_runtime_lease()
+        assert lease is not None and lease.core is app.core
+        states.append(payload)
+        if payload.get("q") == "fail":
+            raise RuntimeError("credential=DO_NOT_EXPOSE path=C:/private")
+        return {
+            "role_id": payload["role_id"],
+            "status": "ready",
+            "items": [],
+            "total": 0,
+        }
+
+    for method in MEMORY_READ_METHODS:
+        registry.register(
+            "memoryprobe." + method,
+            "memoryprobe",
+            gate.guard(read),
+            MethodPolicy(concurrency=Concurrency.MUTATION),
+        )
+    local_bridge._memory = MemoryReadAdapter(
+        lambda: kernel,
+        lambda: registry,
+        lambda: app.generation,
+        local_bridge.role_store,
+    )
+    yield SimpleNamespace(
+        view=view,
+        states=states,
+        revision=local_bridge._memory.provider()["provider_revision"],
+    )
+    for method in MEMORY_READ_METHODS:
+        registry.unregister("memoryprobe." + method)
+
+
+async def test_local_stream_memory_uses_captured_guard_policy_and_runtime_context(
+    local_bridge, local_endpoint, memory_boundary
+):
+    async with connection(local_endpoint) as socket:
+        await socket.send(
+            json.dumps(
+                {
+                    "id": "memory",
+                    "method": "roles.memory.semantic.list",
+                    "payload": {
+                        "role_id": "mira",
+                        "provider_revision": memory_boundary.revision,
+                    },
+                }
+            )
+        )
+        answer = await response(socket)
+        assert answer["error"] is None and answer["payload"]["items"] == []
+        assert memory_boundary.states == [{"role_id": "mira"}]
+
+
+async def test_paired_memory_queued_old_provider_never_reads_successor_and_errors_are_safe(
+    local_bridge, memory_boundary
+):
+    from client_api.gateway import RemoteGateway
+    from tests.backend.client_api.test_gateway import call
+
+    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    lock = local_bridge._dispatcher._mutation_lock
+    await lock.acquire()
+    pending = asyncio.create_task(
+        call(
+            gateway,
+            "roles.memory.semantic.list",
+            {"role_id": "mira", "provider_revision": memory_boundary.revision},
+        )
+    )
+    await asyncio.sleep(0)
+    # If the public alias incorrectly took a read lane it would execute here.
+    await asyncio.sleep(0)
+    assert not pending.done() and memory_boundary.states == []
+    memory_boundary.view.activation_token = "replacement"
+    lock.release()
+    answer = await pending
+    assert (
+        answer["error"]["code"] == "memory_provider_changed"
+        and memory_boundary.states == []
+    )
+    answer = await call(
+        gateway,
+        "roles.memory.semantic.list",
+        {
+            "role_id": "mira",
+            "provider_revision": local_bridge._memory.provider()["provider_revision"],
+            "q": "fail",
+        },
+    )
+    assert answer["error"]["code"] == "memory_read_failed"
+    assert "DO_NOT_EXPOSE" not in json.dumps(answer) and "C:/private" not in json.dumps(
+        answer
+    )

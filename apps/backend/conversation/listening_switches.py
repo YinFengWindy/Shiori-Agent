@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -66,8 +68,24 @@ class ListeningSwitches:
     def __init__(
         self, connection: sqlite3.Connection, lock: threading.Lock | threading.RLock
     ) -> None:
+        self._listeners: list[Callable[[str], None]] = []
         self._conn = connection
         self._lock = lock
+
+    def add_change_listener(self, listener: Callable[[str], None]) -> None:
+        """Observe committed changes from both role tools and clients."""
+        self._listeners.append(listener)
+
+    def remove_change_listener(self, listener: Callable[[str], None]) -> None:
+        """Detach a retired runtime observer."""
+        self._listeners = [item for item in self._listeners if item != listener]
+
+    def _notify(self, thread_id: str) -> None:
+        for listener in tuple(self._listeners):
+            try:
+                listener(thread_id)
+            except Exception:
+                logging.getLogger(__name__).exception("Listening observer failed")
 
     def settings(self, thread_id: str) -> ListeningSettings:
         """The group's listening switch and cap override; off without a row."""
@@ -80,7 +98,12 @@ class ListeningSwitches:
             return self._settings(thread_id).daily_cap or self._default_daily_cap()
 
     def set_enabled(
-        self, thread_id: str, enabled: bool, *, operator: ListeningOperator
+        self,
+        thread_id: str,
+        enabled: bool,
+        *,
+        operator: ListeningOperator,
+        validate: Callable[[], object] | None = None,
     ) -> ListeningSettings:
         """Turns listening on or off for a group, logging who changed it.
 
@@ -90,6 +113,8 @@ class ListeningSwitches:
         operator = _operator(operator)
         now = _now()
         with self._lock:
+            if validate is not None:
+                validate()
             if self._settings(thread_id).enabled == enabled:
                 return self._settings(thread_id)
             with immediate_transaction(self._conn):
@@ -109,12 +134,22 @@ class ListeningSwitches:
                     """,
                     (thread_id, int(enabled), operator, now),
                 )
-            return self._settings(thread_id)
+            result = self._settings(thread_id)
+        self._notify(thread_id)
+        return result
 
-    def set_daily_cap(self, thread_id: str, cap: object) -> ListeningSettings:
+    def set_daily_cap(
+        self,
+        thread_id: str,
+        cap: object,
+        *,
+        validate: Callable[[], object] | None = None,
+    ) -> ListeningSettings:
         """Overrides the group's daily cap; None goes back to the global default."""
         clean = None if cap is None else valid_daily_cap(cap)
         with self._lock, immediate_transaction(self._conn):
+            if validate is not None:
+                validate()
             self._conn.execute(
                 """
                 INSERT INTO listening_groups (thread_id, daily_cap, updated_at)
@@ -124,6 +159,7 @@ class ListeningSwitches:
                 """,
                 (thread_id, clean, _now()),
             )
+        self._notify(thread_id)
         return self.settings(thread_id)
 
     def toggles(self, thread_id: str, limit: int = 20) -> list[ListeningToggle]:
@@ -164,6 +200,7 @@ class ListeningSwitches:
                 """,
                 (clean,),
             )
+        self._notify("")
         return clean
 
     def _settings(self, thread_id: str) -> ListeningSettings:

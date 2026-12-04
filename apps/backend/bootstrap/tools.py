@@ -544,7 +544,12 @@ def build_core_runtime(
     channel_directory = (
         shared.channel_directory if shared is not None else ChannelDirectory()
     )
-    group_environment = GroupEnvironment(workspace, session_manager.conversation_store)
+    group_environment = GroupEnvironment(
+        workspace,
+        session_manager.conversation_store,
+        on_committed=role_store.external_memory_changed,
+        role_exists=lambda role_id: role_store.get_role(role_id) is not None,
+    )
     loop_deps = _build_loop_deps(
         config=config,
         workspace=workspace,

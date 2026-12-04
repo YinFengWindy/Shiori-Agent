@@ -9,7 +9,7 @@ function harness() {
   let lifetime = "instance:device:one", commits = 0;
   const entries: unknown[] = [null], pending: unknown[] = [], traversals: number[] = [];
   const overlays = createClientOverlayStack();
-  const guard = createClientLeaveGuard(() => ({ lifetime, editor }));
+  const guard = createClientLeaveGuard(() => ({ lifetime, editorSources: [{ getSnapshot: () => editor ? [editor] : [], subscribe: () => () => {} }] }));
   const history: Pick<History, "state" | "pushState" | "replaceState" | "go" | "back"> = {
     get state() { return entries[position]; },
     pushState(data) { entries.splice(position + 1); entries.push(data); position++; },
@@ -28,7 +28,8 @@ function harness() {
       await guard.request(intent); return "handled";
     } };
   const owner = createWebHistory({ lifetime, isCurrent: () => lifetime === "instance:device:one", history, url: () => "https://shiori.example/", navigation: () => navigation,
-    view: () => view, commit: next => { view = next; commits++; }, report: error => { throw error; } });
+    view: () => view, retainedEditors: next => editor && (next.kind === "role-detail" || next.kind === "role-assets") && editor.identity.key === `role:${next.roleId}:edit` ? [editor.identity] : [],
+    commit: next => { view = next; commits++; }, report: error => { throw error; } });
   async function pump() {
     for (let limit = 0; limit < 20; limit++) {
       if (pending.length) owner.pop(pending.shift());
@@ -39,7 +40,11 @@ function harness() {
   }
   return { owner, history, overlays, guard, pump, traversals,
     get position() { return position; }, get view() { return view; }, get commits() { return commits; },
-    setEditor(value: ActiveClientEditor | null) { editor = value; },
+    setEditor(value: { key: string; lifetime: number; label: string; dirty: boolean; discard(): void }) {
+      const identity = { key: value.key, lifetime: value.lifetime };
+      editor = { identity, label: value.label, dirty: value.dirty, pending: false, unknown: false,
+        discard() { value.discard(); if (editor?.identity === identity) editor = { ...editor, dirty: false }; } };
+    },
     advanceAuthorization() { lifetime = "instance:device:two"; },
     changeAuthorization() { lifetime = "instance:device:two"; guard.invalidate(); owner.dispose(); },
   };
@@ -154,7 +159,7 @@ test("detail and assets share the dirty editor across browser history, while ano
   assert.equal(h.view.roleId, "other"); assert.equal(discarded, 1); h.owner.dispose();
 });
 
-test("search and status overlays participate in Back and Forward without changing the chat role", async () => {
+test("chat tools restore through history and phone internal Back does not prematurely close its overlay", async () => {
   const h = harness(); await h.owner.openRole("joye");
   h.owner.openTool("search");
   const search = h.overlays.register({ dismiss() { h.owner.closeTool(); search.unregister(); } });
@@ -170,6 +175,27 @@ test("search and status overlays participate in Back and Forward without changin
   const status = h.overlays.register({ dismiss() { h.owner.closeTool(); status.unregister(); } });
   h.history.back(); await h.pump();
   assert.equal(h.view.roleId, "joye"); assert.equal(h.view.tool, undefined);
+  h.owner.openTool("tasks");
+  const tasks = h.overlays.register({ dismiss() { h.owner.closeTool(); tasks.unregister(); } });
+  h.history.back(); await h.pump();
+  assert.equal(h.view.tool, undefined);
+  h.history.go(1); await h.pump();
+  assert.equal(h.view.tool, "tasks");
+  assert.equal(h.view.roleId, "joye");
+  const restoredTasks = h.overlays.register({ dismiss() { h.owner.closeTool(); restoredTasks.unregister(); } });
+  h.owner.closeTool(); restoredTasks.unregister(); await h.pump();
+  h.owner.openTool("phone");
+  let internal = true;
+  const phone = h.overlays.register({ dismiss() {
+    if (internal) internal = false;
+    else { h.owner.closeTool(); phone.unregister(); }
+  } });
+  h.history.back(); await h.pump();
+  assert.equal(internal, false); assert.equal(h.view.tool, "phone"); assert.equal(h.position, 2);
+  h.history.back(); await h.pump();
+  assert.equal(h.view.tool, undefined); assert.equal(h.position, 1);
+  h.history.go(1); await h.pump();
+  assert.equal(h.view.tool, "phone"); assert.equal(h.view.roleId, "joye");
   h.owner.dispose();
 });
 
@@ -185,4 +211,30 @@ test("a superseded search intent cannot change route or history after leave conf
   assert.equal(await pending, false);
   assert.equal(h.view.roleId, "joye"); assert.equal(h.view.kind, "role-detail"); assert.equal(h.position, 1);
   h.owner.dispose();
+});
+
+test("account history accepts only scoped existing incarnations and strips destinations when leaving or resetting", async () => {
+  const h = harness(), target = { accountId: "account", version: "incarnation" };
+  await h.owner.openView({ kind: "role-detail", roleId: "joye", imageKey: "", draftId: "" });
+  h.owner.setRoleTab("accounts"); h.owner.openAccount(target);
+  const account = h.overlays.register({ dismiss() { h.owner.closeAccount(); account.unregister(); } });
+  assert.deepEqual(h.view.account, target);
+  h.history.back(); await h.pump();
+  assert.equal(h.view.account, undefined);
+  h.history.go(1); await h.pump();
+  assert.deepEqual(h.view.account, target);
+  const restored = h.overlays.register({ dismiss() { h.owner.closeAccount(); restored.unregister(); } });
+  assert.equal(h.position, 2);
+  h.owner.closeAccount(); restored.unregister(); await h.pump();
+  await h.owner.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "" });
+  assert.equal(h.view.account, undefined); assert.equal(h.view.roleTab, undefined);
+  assert.equal(Object.hasOwn(h.history.state, "account"), false);
+  await h.owner.openView({ kind: "role-detail", roleId: "joye", imageKey: "", draftId: "" });
+  h.owner.openAccount(target);
+  const again = h.overlays.register({ dismiss() { h.owner.closeAccount(); again.unregister(); } });
+  h.owner.pop({ ...h.history.state, account: { accountId: target.accountId, version: null } });
+  assert.deepEqual(h.view, webRoleListView(), "a creation sentinel cannot restore as an existing destination");
+  assert.equal(Object.hasOwn(h.history.state, "account"), false);
+  assert.equal(Object.hasOwn(h.history.state, "roleTab"), false);
+  again.unregister(); h.owner.dispose();
 });

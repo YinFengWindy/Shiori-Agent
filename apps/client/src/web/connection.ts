@@ -71,9 +71,9 @@ export class WebConnection {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new ClientApiError("连接未就绪", "connection", "rejected"));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      // Accepted settings or compaction work can outlive a read deadline. A transport closure
+      // Accepted settings, compaction or account cleanup can outlive a read deadline. A transport closure
       // ends our wait as unknown; elapsed wall time never establishes rejection.
-      const timer = (method === "settings.apply" || method === "chat.context.compact") ? undefined
+      const timer = (method === "settings.apply" || method === "chat.context.compact" || method === "accounts.delete" || method === "roles.delete") ? undefined
         : setTimeout(() => { this.pending.delete(id); reject(new ClientApiError("请求结果尚未确认", "connection")); }, 30000);
       this.pending.set(id, { resolve, reject, timer });
       try { this.socket!.send(JSON.stringify({ id, method, payload })); }

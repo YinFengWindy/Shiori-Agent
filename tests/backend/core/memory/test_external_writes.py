@@ -277,3 +277,39 @@ def test_unchanged_edit_and_reads_do_not_advance_revision(tmp_path: Path) -> Non
     )
     assert unchanged == edited == environment.read("mira", _THREAD)
     assert environment.conversation_store.get_thread_state(_THREAD) == state
+
+
+def test_rollback_does_not_notify_but_partial_external_apply_still_invalidates(
+    tmp_path, monkeypatch
+):
+    events = []
+    environment = GroupEnvironment(
+        tmp_path,
+        ConversationStore(tmp_path / "sessions.db"),
+        on_committed=lambda role, thread: events.append((role, thread)),
+    )
+
+    def fail_note(*_args):
+        raise OSError("note failed")
+
+    monkeypatch.setattr(environment, "write_note", fail_note)
+    with pytest.raises(OSError):
+        edit_group_environment(
+            environment,
+            "mira",
+            _THREAD,
+            group_note="new",
+            summary="rollback",
+            label="group",
+            updated_at=_EDITED,
+        )
+    assert events == [] and environment.read("mira", _THREAD).recent_activity == ""
+    # Consolidation's summary is committed independently before its note write.
+    with pytest.raises(OSError):
+        environment.apply(
+            "mira",
+            GroupEnvironmentUpdate(_THREAD, "group", "durable summary", "failed note"),
+            updated_at=_EDITED,
+        )
+    assert environment.read("mira", _THREAD).recent_activity == "durable summary"
+    assert events == [("mira", _THREAD)]

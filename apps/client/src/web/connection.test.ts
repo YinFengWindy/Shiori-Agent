@@ -4,7 +4,7 @@ import { CLIENT_API_VERSION } from "../api/requests.generated";
 import { ClientApiError, createClientApi } from "../api/clientApi";
 import { WebConnection } from "./connection";
 
-test("long settings apply and context compaction keep waiting while reads expire and disconnect stays unknown", async t => {
+test("long settings, compaction and deletion keep waiting while reads expire and disconnect stays unknown", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const sent: Array<{ id: string; method: string }> = [];
   class Socket {
@@ -41,6 +41,9 @@ test("long settings apply and context compaction keep waiting while reads expire
       patch: { advanced: { max_iterations: 8 } } }).then(value => { settled = true; return value; });
     let compactSettled = false;
     const compacting = connection.request("chat.context.compact", { role_id: "role" }).then(value => { compactSettled = true; return value; });
+    let deleted = 0;
+    const deletingAccount = connection.request("accounts.delete", { role_id: "role", account_id: "account", account_version: "version" }).then(value => { deleted++; return value; });
+    const deletingRole = connection.request("roles.delete", { role_id: "role" }).then(value => { deleted++; return value; });
     const reading = api.request("settings.read", {}).catch(error => error);
     t.mock.timers.tick(31_000);
     const readError: unknown = await reading;
@@ -48,12 +51,19 @@ test("long settings apply and context compaction keep waiting while reads expire
     assert.equal(readError.outcome, "unknown");
     assert.equal(settled, false);
     assert.equal(compactSettled, false, "accepted compaction must survive the ordinary 30 second read deadline");
+    assert.equal(deleted, 0, "accepted cleanup must survive the ordinary read deadline");
+    socket.emit({ type: "response", id: sent[2].id, method: "accounts.delete", payload: { deleted: true }, error: null });
+    socket.emit({ type: "response", id: sent[3].id, method: "roles.delete", payload: { deleted: true }, error: null });
+    assert.deepEqual((await deletingAccount).payload, { deleted: true });
+    assert.deepEqual((await deletingRole).payload, { deleted: true });
     socket.emit({ type: "response", id: sent[1].id, method: "chat.context.compact", payload: {}, error: null });
     await compacting;
     socket.emit({ type: "response", id: sent[0].id, method: "settings.apply", payload: { epoch: "epoch", generation: 2, changed: true }, error: null });
     assert.deepEqual(await applying, { epoch: "epoch", generation: 2, changed: true });
     const interrupted = api.request("settings.apply", { operation_id: "second", expected_epoch: "epoch", expected_generation: 2, patch: {} }).catch(error => error);
     const interruptedCompact = connection.request("chat.context.compact", { role_id: "role" }).catch(error => error);
+    const interruptedAccount = connection.request("accounts.delete", { role_id: "role", account_id: "another", account_version: "version" }).catch(error => error);
+    const interruptedRole = connection.request("roles.delete", { role_id: "another" }).catch(error => error);
     connection.close();
     const compactFailure: unknown = await interruptedCompact;
     assert.ok(compactFailure instanceof ClientApiError);
@@ -61,7 +71,11 @@ test("long settings apply and context compaction keep waiting while reads expire
     const failure: unknown = await interrupted;
     assert.ok(failure instanceof ClientApiError);
     assert.equal(failure.outcome, "unknown");
-    assert.deepEqual(sent.map(item => item.method), ["settings.apply", "chat.context.compact", "settings.read", "settings.apply", "chat.context.compact"], "transport never resends the accepted operation");
+    for (const failure of await Promise.all([interruptedAccount, interruptedRole])) {
+      assert.ok(failure instanceof ClientApiError);
+      assert.equal(failure.outcome, "unknown");
+    }
+    assert.deepEqual(sent.map(item => item.method), ["settings.apply", "chat.context.compact", "accounts.delete", "roles.delete", "settings.read", "settings.apply", "chat.context.compact", "accounts.delete", "roles.delete"], "transport never resends the accepted operation");
   } finally {
     connection.close();
     if (previousSocket) Object.defineProperty(globalThis, "WebSocket", previousSocket); else Reflect.deleteProperty(globalThis, "WebSocket");

@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
+from collections.abc import Callable
 
 from agent.background.runtime import (
     AgentBackgroundJobRunner,
@@ -88,8 +89,28 @@ class SubagentManager:
         self._running_jobs: dict[str, RunningSubagentJob] = {}
         self._origins: dict[str, InboundMessage] = {}
         self._cancel_announced: set[str] = set()
+        self._change_listeners: list[Callable[[str], None]] = []
         # Bound by the runtime once the generation's plugin kernel is loaded.
         self._kernel: KernelSource | None = None
+
+    def add_change_listener(self, listener: Callable[[str], None]) -> None:
+        """Observe actual start and retirement, with no permanent task ledger."""
+        self._change_listeners.append(listener)
+
+    def remove_change_listener(self, listener: Callable[[str], None]) -> None:
+        """Detach the retired generation's presenter."""
+        self._change_listeners = [
+            item for item in self._change_listeners if item != listener
+        ]
+
+    def _notify_changed(self, origin_chat_id: str) -> None:
+        if not origin_chat_id.startswith("role:"):
+            return
+        for listener in tuple(self._change_listeners):
+            try:
+                listener(origin_chat_id.removeprefix("role:"))
+            except Exception:
+                logger.exception("Task observer failed")
 
     def bind_kernel(self, kernel: KernelSource) -> None:
         """子 Agent 的每次工具调用都经 ``kernel`` 返回的当前插件内核发出事件。"""
@@ -244,6 +265,7 @@ class SubagentManager:
             started_at=datetime.now(timezone.utc).isoformat(),
         )
         bg_task.add_done_callback(lambda _: self._forget_running_job(job_id))
+        self._notify_changed(origin_chat_id)
         logger.info(
             "[spawn] started job_id=%s label=%r profile=%s retry_count=%d origin=%s:%s reason=%s confidence=%s",
             job_id,
@@ -289,7 +311,9 @@ class SubagentManager:
 
     def _forget_running_job(self, job_id: str) -> None:
         self._running_tasks.pop(job_id, None)
-        self._running_jobs.pop(job_id, None)
+        job = self._running_jobs.pop(job_id, None)
+        if job is not None:
+            self._notify_changed(job.origin_chat_id)
         self._origins.pop(job_id, None)
         self._cancel_announced.discard(job_id)
 

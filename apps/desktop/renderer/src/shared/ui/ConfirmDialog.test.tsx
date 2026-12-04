@@ -19,7 +19,7 @@ test("desktop Back and Escape consume only the top actual dialog before page nav
     const [search, setSearch] = useState(true);
     const [confirm, setConfirm] = useState(true);
     return <>
-      <button data-testid="back" onClick={() => void navigation.requestBack({ nextDraftKey: null, commit: () => { pageMoves++; } })}>Back</button>
+      <button data-testid="back" onClick={() => void navigation.requestBack({ retainedEditors: [], commit: () => { pageMoves++; } })}>Back</button>
       <RoleSearchDialog open={search} query="draft" searching={false} results={[]} onClose={() => setSearch(false)} onSelectResult={() => {}} onUpdateQuery={() => {}} />
       <ConfirmDialog open={confirm} title="Discard?" description="Unsaved role" confirmLabel="Discard" onClose={() => setConfirm(false)} onConfirm={() => setConfirm(false)} />
     </>;
