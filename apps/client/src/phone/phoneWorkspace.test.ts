@@ -45,6 +45,85 @@ test("note and hidden member drafts survive internal pages; leaving the conversa
   owner.dispose();
 });
 
+test("unrelated account publication and an event gap preserve a definitive note save", async () => {
+  const { owner, services, next } = await setup(), threadId = conversation().thread_id;
+  try {
+    const note = owner.openDraft("note", threadId);
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "stored" }); await settle();
+    owner.edit(note, "note", "submitted");
+    const saving = owner.save(note), write = await next("phone.conversation.note.save");
+    services.sessions.receive({ method: "accounts.updated", connection_id: "first", epoch: "epoch", watermark: 2, payload: { account_id: "unrelated" } });
+    assert.equal(owner.getSnapshot().drafts[0].pending, true);
+    assert.equal(owner.getSnapshot().drafts[0].unknown, false);
+    owner.edit(note, "note", "typed later");
+    write.ok({ thread_id: threadId, note: "submitted" });
+    assert.equal(await saving, true);
+    assert.equal(owner.getSnapshot().drafts[0].fields.note, "typed later");
+    assert.equal(owner.getSnapshot().drafts[0].notice, "已保存");
+  } finally { owner.dispose(); }
+});
+
+test("open information reconciles its members, activity and listening after account publication", async () => {
+  const { owner, services, next } = await setup(), threadId = conversation().thread_id;
+  const listening = { thread_id: threadId, enabled: true, daily_cap: null, default_daily_cap: 10, toggles: [] };
+  try {
+    owner.navigate({ kind: "info", accountId: "account", threadId });
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "stored" });
+    (await next("phone.listening.state")).ok(listening);
+    (await next("phone.conversation.activity")).ok({ thread_id: threadId, recent_activity: "activity" });
+    (await next("phone.conversation.members")).ok({ thread_id: threadId, members: [member("A")] }); await settle();
+    const note = owner.getSnapshot().drafts.find(draft => draft.kind === "note")!.identity;
+    owner.edit(note, "note", "local note");
+    const switching = owner.setListening(threadId, false), toggle = await next("phone.listening.set");
+    services.sessions.receive({ method: "accounts.updated", connection_id: "first", epoch: "epoch", watermark: 1, payload: { account_id: "unrelated" } });
+    (await next("accounts.list")).ok({ accounts: [] });
+    (await next("phone.conversations.list")).ok({ conversations: [conversation()] }); await settle();
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "remote note" });
+    (await next("phone.conversation.activity")).ok({ thread_id: threadId, recent_activity: "restored activity" });
+    (await next("phone.conversation.members")).ok({ thread_id: threadId, members: [member("A"), member("B")] }); await settle();
+    assert.equal(owner.getSnapshot().drafts.find(draft => draft.kind === "cap")?.pending, true);
+    toggle.ok({ ...listening, enabled: false });
+    assert.equal(await switching, true);
+    assert.equal(owner.getSnapshot().view.kind, "info");
+    assert.equal(owner.getSnapshot().activity, "restored activity");
+    assert.equal(owner.getSnapshot().members.length, 2);
+    assert.equal(owner.getSnapshot().listening?.enabled, false);
+    assert.equal(owner.getSnapshot().drafts.find(draft => draft.identity === note)?.fields.note, "local note");
+    services.sessions.disconnect();
+    services.sessions.resetConnection({ connectionId: "second", epoch: "epoch" });
+    (await next("accounts.list")).ok({ accounts: [] });
+    (await next("phone.conversations.list")).ok({ conversations: [conversation()] }); await settle();
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "remote note" });
+    (await next("phone.listening.state")).ok({ ...listening, enabled: false });
+    (await next("phone.conversation.activity")).ok({ thread_id: threadId, recent_activity: "after reconnect" });
+    (await next("phone.conversation.members")).ok({ thread_id: threadId, members: [member("B")] }); await settle();
+    assert.equal(owner.getSnapshot().activity, "after reconnect");
+    assert.deepEqual(owner.getSnapshot().members.map(item => item.sender_id), ["B"]);
+    const reading = owner.readInfo(threadId), lateActivity = await next("phone.conversation.activity"), lateMembers = await next("phone.conversation.members");
+    owner.navigate({ kind: "chat", accountId: "account", threadId });
+    lateActivity.ok({ thread_id: threadId, recent_activity: "late from previous page" });
+    lateMembers.ok({ thread_id: threadId, members: [member("A")] }); await reading;
+    assert.equal(owner.getSnapshot().activity, "after reconnect");
+  } finally { owner.dispose(); }
+});
+
+test("authoritative thread loss retires its draft and prevents a late accepted response from restoring it", async () => {
+  const { owner, next } = await setup(), threadId = conversation().thread_id;
+  try {
+    const note = owner.openDraft("note", threadId);
+    (await next("phone.conversation.note")).ok({ thread_id: threadId, note: "before" }); await settle();
+    owner.edit(note, "note", "submitted");
+    const saving = owner.save(note), write = await next("phone.conversation.note.save");
+    const refreshing = owner.refresh();
+    (await next("accounts.list")).ok({ accounts: [] });
+    (await next("phone.conversations.list")).ok({ conversations: [] }); await refreshing;
+    write.ok({ thread_id: threadId, note: "submitted" });
+    assert.equal(await saving, false);
+    assert.equal(owner.getSnapshot().drafts.length, 0);
+    assert.equal(owner.getSnapshot().conversations?.length, 0);
+  } finally { owner.dispose(); }
+});
+
 test("member writes patch only edited fields and preserve typing after submission and remote rereads", async () => {
   const { owner, next } = await setup(), threadId = conversation().thread_id;
   const identity = owner.openDraft("member", threadId, "A");

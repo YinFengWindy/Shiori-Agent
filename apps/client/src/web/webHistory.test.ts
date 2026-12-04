@@ -212,3 +212,29 @@ test("a superseded search intent cannot change route or history after leave conf
   assert.equal(h.view.roleId, "joye"); assert.equal(h.view.kind, "role-detail"); assert.equal(h.position, 1);
   h.owner.dispose();
 });
+
+test("account history accepts only scoped existing incarnations and strips destinations when leaving or resetting", async () => {
+  const h = harness(), target = { accountId: "account", version: "incarnation" };
+  await h.owner.openView({ kind: "role-detail", roleId: "joye", imageKey: "", draftId: "" });
+  h.owner.setRoleTab("accounts"); h.owner.openAccount(target);
+  const account = h.overlays.register({ dismiss() { h.owner.closeAccount(); account.unregister(); } });
+  assert.deepEqual(h.view.account, target);
+  h.history.back(); await h.pump();
+  assert.equal(h.view.account, undefined);
+  h.history.go(1); await h.pump();
+  assert.deepEqual(h.view.account, target);
+  const restored = h.overlays.register({ dismiss() { h.owner.closeAccount(); restored.unregister(); } });
+  assert.equal(h.position, 2);
+  h.owner.closeAccount(); restored.unregister(); await h.pump();
+  await h.owner.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "" });
+  assert.equal(h.view.account, undefined); assert.equal(h.view.roleTab, undefined);
+  assert.equal(Object.hasOwn(h.history.state, "account"), false);
+  await h.owner.openView({ kind: "role-detail", roleId: "joye", imageKey: "", draftId: "" });
+  h.owner.openAccount(target);
+  const again = h.overlays.register({ dismiss() { h.owner.closeAccount(); again.unregister(); } });
+  h.owner.pop({ ...h.history.state, account: { accountId: target.accountId, version: null } });
+  assert.deepEqual(h.view, webRoleListView(), "a creation sentinel cannot restore as an existing destination");
+  assert.equal(Object.hasOwn(h.history.state, "account"), false);
+  assert.equal(Object.hasOwn(h.history.state, "roleTab"), false);
+  again.unregister(); h.owner.dispose();
+});

@@ -20,7 +20,8 @@ export function createIdentitiesController(services: ClientApplicationServices) 
     read = 0,
     connected = true,
     latestPairing: ClientPairingUpdated | null = null,
-    eventRevision = 0;
+    eventRevision = 0,
+    invalidatedPairingRevision = 0;
   let bindings: Set<string> | null = null;
   const listeners = new Set<() => void>(),
     publish = (next: typeof state) => {
@@ -80,6 +81,12 @@ export function createIdentitiesController(services: ClientApplicationServices) 
     if (notification.type === "resync") {
       connected = true;
       if (notification.reason === "connection") clear();
+      else {
+        // An identity list cannot prove that a skipped pairing event left this secret valid.
+        latestPairing = null;
+        invalidatedPairingRevision = ++eventRevision;
+        publish({ ...state, code: null });
+      }
       void refresh();
       return;
     }
@@ -125,6 +132,7 @@ export function createIdentitiesController(services: ClientApplicationServices) 
       try {
         const result = await services.request("identities.pairing.create", {});
         if (ticket !== life) return;
+        if (observed < invalidatedPairingRevision) return;
         // A safe lifecycle event can overtake the secret response, including consumption.
         if (observed !== eventRevision
           && (latestPairing?.pairing_id !== result.pairing_id || latestPairing.status !== "created")) return;

@@ -20,6 +20,7 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
     listening: null as ClientListeningState | null, infoError: "",
   };
   let connected = false, open = false, life = 0, read = 0, infoRead = 0, serial = 0;
+  let draftReadSerial = 0, reconcileDrafts = false;
   let scope = services.sessions.getSnapshot().scope;
   const listeners = new Set<() => void>();
   const unknown = new Set<string>();
@@ -55,10 +56,11 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
 
   function retire(clear: boolean) {
     life++; read++; infoRead++; draftReads.clear();
+    reconcileDrafts = !clear;
     if (clear) { unknown.clear(); open = false; }
     else for (const draft of state.drafts) if (draft.pending) unknown.add(draft.identity.key);
     publish({
-      ...state, lifetime: life, accounts: null, conversations: null, loading: false,
+      ...state, lifetime: state.lifetime + 1, accounts: null, conversations: null, loading: false,
       activity: "", members: [], listening: null, infoError: "",
       drafts: clear ? [] : state.drafts.map(draft => ({
         ...draft, pending: false, loading: false,
@@ -66,6 +68,16 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
       })),
       roleId: clear ? "" : state.roleId,
       view: clear ? { kind: "home" } : state.view,
+    });
+  }
+
+  function reconcileReads() {
+    // Revoke authorization-derived reads, preserving accepted actions on this connection.
+    read++; infoRead++; draftReads.clear(); reconcileDrafts = true;
+    publish({
+      ...state, lifetime: state.lifetime + 1, accounts: null, conversations: null, loading: false,
+      activity: "", members: [], listening: null, infoError: "",
+      drafts: state.drafts.map(draft => ({ ...draft, loading: false })),
     });
   }
 
@@ -87,7 +99,18 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
         if (!keep && draft.pending) unknown.add(draft.identity.key);
         return keep;
       });
-      publish({ ...state, accounts: accounts.accounts, conversations: conversations.conversations, drafts, error: "" });
+      const view = state.view;
+      const inaccessible = "threadId" in view && !conversations.conversations.some(item => item.thread_id === view.threadId
+        && item.account_id === view.accountId && !item.is_user_chat);
+      if (inaccessible) infoRead++;
+      publish({ ...state, accounts: accounts.accounts, conversations: conversations.conversations, drafts, error: "",
+        ...(inaccessible ? { activity: "", members: [], listening: null, infoError: "" } : {}),
+      });
+      if (reconcileDrafts) {
+        reconcileDrafts = false;
+        for (const draft of drafts) void readDraft(draft.identity);
+      }
+      if (state.view.kind === "info") void readInfo(state.view.threadId);
     } catch (error) {
       if (ticket === life && version === read) publish({ ...state, error: errorMessage(error) });
     } finally {
@@ -113,7 +136,9 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
   }
 
   function showListening(result: ClientListeningState | null) {
-    if (result && "threadId" in state.view && state.view.threadId === result.thread_id) {
+    const view = state.view;
+    if (result && view.kind === "info" && view.threadId === result.thread_id
+      && state.conversations?.some(item => item.thread_id === result.thread_id && item.account_id === view.accountId && !item.is_user_chat)) {
       publish({ ...state, listening: result });
     }
   }
@@ -121,7 +146,7 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
   async function readDraft(identity: ClientEditorIdentity) {
     const draft = findDraft(identity);
     if (!draft || !connected || draft.pending) return;
-    const ticket = life, version = (draftReads.get(identity) ?? 0) + 1;
+    const ticket = life, version = ++draftReadSerial;
     draftReads.set(identity, version);
     const currentRead = () => ticket === life && draftReads.get(identity) === version && Boolean(findDraft(identity));
     update(identity, { loading: true, error: "" });
@@ -143,24 +168,29 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
   }
 
   async function readInfo(threadId: string) {
-    if (!connected || !state.conversations?.some(item => item.thread_id === threadId && !item.is_user_chat)) return;
+    const view = state.view;
+    if (!connected || view.kind !== "info" || view.threadId !== threadId
+      || !state.conversations?.some(item => item.thread_id === threadId && item.account_id === view.accountId && !item.is_user_chat)) return;
     const ticket = life, version = ++infoRead, payload = { role_id: state.roleId, thread_id: threadId };
+    const currentRead = () => ticket === life && version === infoRead && state.view === view
+      && state.conversations?.some(item => item.thread_id === threadId && item.account_id === view.accountId && !item.is_user_chat);
     publish({ ...state, infoError: "" });
     try {
       const [activity, members] = await Promise.all([
         services.request("phone.conversation.activity", payload),
         services.request("phone.conversation.members", payload),
       ]);
-      if (ticket !== life || version !== infoRead) return;
+      if (!currentRead()) return;
       if (activity.thread_id !== threadId || members.thread_id !== threadId) throw new Error("会话结果不匹配");
       publish({ ...state, activity: activity.recent_activity, members: members.members });
     } catch (error) {
-      if (ticket === life && version === infoRead) publish({ ...state, infoError: errorMessage(error) });
+      if (currentRead()) publish({ ...state, infoError: errorMessage(error) });
     }
   }
 
   function canWrite(draft: PhoneDraft | undefined): draft is PhoneDraft {
-    return Boolean(draft && connected && !draft.loading && !draft.pending && !draft.unknown && !draft.deleted
+    return Boolean(draft && connected && (draft.kind === "defaults" || state.conversations?.some(item => item.thread_id === draft.threadId && !item.is_user_chat))
+      && !draft.loading && !draft.pending && !draft.unknown && !draft.deleted
       && Object.keys(draft.baseline).length && !unknown.has(draft.identity.key));
   }
   function failWrite(identity: ClientEditorIdentity, error: unknown) {
@@ -237,15 +267,15 @@ export function createPhoneWorkspace(services: ClientApplicationServices) {
     if (notification.type === "revoked") { connected = false; retire(true); return; }
     if (notification.type === "disconnected") { connected = false; retire(false); return; }
     if (notification.type === "resync") {
-      connected = true; retire(false);
-      void refresh().then(() => { for (const draft of state.drafts) void readDraft(draft.identity); });
+      connected = true;
+      if (notification.reason === "connection") retire(false); else reconcileReads();
+      void refresh();
       return;
     }
     const event = notification.event;
     if (event.method === "accounts.updated" || event.method === "identities.updated") {
-      // Revoke old flags and in-flight authorization before reading their replacement.
-      retire(false);
-      void refresh().then(() => { for (const draft of state.drafts) void readDraft(draft.identity); });
+      reconcileReads();
+      void refresh();
     } else if (event.method === "phone.conversation.updated" && event.payload.role_id === state.roleId || event.method === "runtime.applied") {
       void refresh();
     }

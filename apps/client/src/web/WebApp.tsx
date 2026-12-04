@@ -81,6 +81,8 @@ export function WebApp() {
         if (!client.services.sessions.getSnapshot().roles.some(role => role.id === next.roleId)) { setView(webRoleListView()); return; }
         editor.open(next.roleId);
         accounts.openRole(next.roleId);
+        if (next.kind === "role-detail" && next.account) accounts.openAccountTarget(next.account);
+        else accounts.closeSelection();
       }
       setView(next.kind === "role-create" ? { ...next, draftId: creation.targetId } : next);
       if (next.kind === "chat" && next.roleId && (next.roleId !== view.roleId || view.kind !== "chat") && client.status === "ready") void client.services.sessions.sync(next.roleId);

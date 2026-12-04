@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { useLatestRef } from "@yinfengwindy/shiori-sdk";
 import type { ClientNavigation } from "../navigation/ClientNavigation";
 import type { ClientEditorIdentity } from "../navigation/clientLeaveGuard";
+import type { AccountTarget } from "../accounts/accountsController";
+import type { RoleDetailTabId } from "../roles/RoleDetailTabs";
 import { createWebHistory, type WebViewState } from "./webHistory";
 
 /** Bind browser events to the shell's history transaction, without owning a second route. */
@@ -41,6 +43,9 @@ export function useWebNavigation(options: {
   };
   return {
     openView,
+    openAccount: (target: AccountTarget) => owner.current?.openAccount(target),
+    closeAccount: () => owner.current?.closeAccount(),
+    setRoleTab: (tab: RoleDetailTabId) => owner.current?.setRoleTab(tab),
     openRole: (id: string, isCurrent?: () => boolean) => openView({ kind: "chat", roleId: id, imageKey: "", draftId: "" }, isCurrent),
     backToRoles: () => owner.current?.backToRoles(),
     openTool: (tool: WebViewState["tool"]) => owner.current?.openTool(tool),

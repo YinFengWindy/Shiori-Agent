@@ -30,6 +30,43 @@ test("safe pairing replacement/consumption events overtake delayed secret replie
   assert.equal(owner.getSnapshot().code, null);
   owner.dispose();
 });
+
+test("a missed pairing event clears the displayed secret and fences a pending secret without retiring unbind", async () => {
+  const { services, next, pending } = roleHarness();
+  await services.sessions.identify();
+  services.sessions.resetConnection({ connectionId: "c", epoch: "e" });
+  const owner = createIdentitiesController(services);
+  const identity = { id: "binding", plugin_id: "qq", user_id: "42", scope: "platform" as const, account_id: "", bound_at: "one", avatar_abs: null, avatar_resource: null };
+  const expires_at = new Date(Date.now() + 600000).toISOString();
+  try {
+    const creating = owner.createCode();
+    (await next("identities.pairing.create")).ok({ pairing_id: "old", code: "OLD", expires_at }); await creating;
+    services.sessions.receive({ method: "accounts.updated", connection_id: "c", epoch: "e", watermark: 2, payload: { account_id: "a" } });
+    assert.equal(owner.getSnapshot().code, null);
+    const delayed = owner.createCode(), secret = await next("identities.pairing.create");
+    owner.requestUnbind(identity);
+    const unbinding = owner.confirmUnbind(), unbind = await next("identities.unbind");
+    const syncing = services.sessions.sync("joye");
+    (await next("session.sync")).ok({
+      session: { key: "role:joye", created_at: "", updated_at: "", last_consolidated: 0, metadata: { role_id: "joye" }, revision: 1 },
+      page: { messages: [], limit: 50, has_more: false, oldest_seq: null, newest_seq: null, session_oldest_seq: null,
+        session_newest_seq: null, total_count: 0, before_seq: null, next_before_seq: null, revision: 1 },
+      revision: 1, epoch: "e", active_turn: null, connection_id: "c", watermark: 4, observed_watermark: 4,
+    });
+    await syncing;
+    assert.equal(owner.getSnapshot().unbinding, true);
+    secret.ok({ pairing_id: "late", code: "LATE", expires_at }); await delayed;
+    assert.equal(owner.getSnapshot().code, null);
+    unbind.ok({ identity_id: identity.id });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      while (pending.some(item => item.method === "identities.list")) (await next("identities.list")).ok({ identities: [] });
+    }
+    await unbinding;
+    assert.equal(owner.getSnapshot().pendingUnbind, null);
+    assert.equal(owner.getSnapshot().unbinding, false);
+  } finally { owner.dispose(); services.sessions.disconnect(); }
+});
 test("identity and account label refresh keep code, rebind clears it and expired response is never shown", async () => {
   const { services, next } = roleHarness();
   services.sessions.resetConnection({ connectionId: "c", epoch: "e" });

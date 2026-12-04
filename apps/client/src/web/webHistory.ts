@@ -1,21 +1,42 @@
 import type { ClientNavigation } from "../navigation/ClientNavigation";
 import type { ClientEditorIdentity } from "../navigation/clientLeaveGuard";
 import { isRecord } from "../shared/isRecord";
+import type { AccountTarget } from "../accounts/accountsController";
+import type { RoleDetailTabId } from "../roles/RoleDetailTabs";
 
 /** The browser shell's currently implemented destinations. */
-export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone" };
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone"; account?: AccountTarget; roleTab?: RoleDetailTabId };
 /** The root route carries no hidden role or upload target. */
 export function webRoleListView(): WebViewState { return { kind: "roles-list", roleId: "", imageKey: "", draftId: "" }; }
 type Entry = WebViewState & { owner: "shiori-client"; lifetime: string; index: number; overlayToken: string };
 type Transaction = { phase: "restoring" | "checking" | "replaying" | "closing"; target: Entry };
+
+/** History contains destinations only, never owner objects, drafts or account secrets. */
+function destination(view: WebViewState): WebViewState {
+  return { kind: view.kind, roleId: view.roleId, imageKey: view.imageKey, draftId: view.draftId,
+    ...(view.tool ? { tool: view.tool } : {}),
+    ...(view.kind === "role-detail" && view.roleId ? {
+      ...(view.roleTab ? { roleTab: view.roleTab } : {}),
+      ...(view.account ? { account: { accountId: view.account.accountId, version: view.account.version } } : {}),
+    } : {}),
+  };
+}
+function withDestination(base: Entry, view: WebViewState): Entry {
+  return { owner: base.owner, lifetime: base.lifetime, index: base.index, overlayToken: base.overlayToken, ...destination(view) };
+}
 
 function entry(value: unknown, lifetime: string): Entry | null {
   if (!isRecord(value) || value.owner !== "shiori-client" || value.lifetime !== lifetime
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
     || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets" && value.kind !== "settings")
     || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status" && value.tool !== "tasks" && value.tool !== "phone")
+    || (value.roleTab !== undefined && (value.kind !== "role-detail" || !value.roleId || typeof value.roleTab !== "string" || !["profile", "memory", "affection", "capabilities", "accounts"].includes(value.roleTab)))
+    || (value.account !== undefined && (value.kind !== "role-detail" || !value.roleId || !isRecord(value.account)
+      || typeof value.account.accountId !== "string" || !value.account.accountId.trim() || typeof value.account.version !== "string" || !value.account.version.trim()))
     || typeof value.draftId !== "string" || typeof value.roleId !== "string" || typeof value.imageKey !== "string" || typeof value.overlayToken !== "string") return null;
-  return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken, ...(value.tool ? { tool: value.tool } : {}) };
+  const roleTab = value.roleTab === "profile" || value.roleTab === "memory" || value.roleTab === "affection" || value.roleTab === "capabilities" || value.roleTab === "accounts" ? value.roleTab : undefined;
+  const account = isRecord(value.account) && typeof value.account.accountId === "string" && typeof value.account.version === "string" ? { accountId: value.account.accountId, version: value.account.version } : undefined;
+  return { owner: "shiori-client", lifetime, index: value.index, kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey, overlayToken: value.overlayToken, ...(value.tool ? { tool: value.tool } : {}), ...(roleTab ? { roleTab } : {}), ...(account ? { account } : {}) };
 }
 
 /** Browser history transactions; shared navigation remains the only leave/overlay authority. */
@@ -32,7 +53,7 @@ export function createWebHistory(options: {
   report(error: unknown): void;
 }) {
   const { history, lifetime } = options;
-  let current: Entry = { owner: "shiori-client", lifetime, index: 0, ...options.view(), overlayToken: "" };
+  let current: Entry = { owner: "shiori-client", lifetime, index: 0, ...destination(options.view()), overlayToken: "" };
   const entries = new Map<number, Entry>([[0, current]]);
   let transaction: Transaction | null = null;
   let disposed = false, restoringOverlay = false, interruptConfirmation = false, resettingOverlays = false;
@@ -48,12 +69,11 @@ export function createWebHistory(options: {
   function apply(target: Entry) {
     const tokens = options.navigation().overlays.getSnapshot();
     const token = tokens.includes(target.overlayToken) ? target.overlayToken : "";
-    restoringOverlay = Boolean((target.imageKey || target.tool) && !token);
-    current = { ...target, overlayToken: token };
-    if (!target.tool) delete current.tool;
+    restoringOverlay = Boolean((target.imageKey || target.tool || target.account) && !token);
+    current = { ...withDestination(target, target), overlayToken: token };
     entries.set(current.index, current);
     history.replaceState(current, "", options.url());
-    options.commit({ kind: target.kind, draftId: target.draftId, roleId: target.roleId, imageKey: target.imageKey, ...(target.tool ? { tool: target.tool } : {}) });
+    options.commit(destination(target));
   }
   function fail(error: unknown) { transaction = null; if (live()) options.report(error); }
   async function permitPop(work: Transaction) {
@@ -82,8 +102,7 @@ export function createWebHistory(options: {
       if (current.index > 0) {
         transaction = null;
         resettingOverlays = options.navigation().overlays.getSnapshot().length > 0;
-        const reset = { ...current, index: 0, ...webRoleListView(), overlayToken: "" };
-        delete reset.tool;
+        const reset = { ...withDestination(current, webRoleListView()), index: 0, overlayToken: "" };
         apply(reset);
       }
       return;
@@ -112,21 +131,31 @@ export function createWebHistory(options: {
     history.go(current.index - target.index);
   }
   function overlaysChanged() {
-    if (!live() || transaction) return;
+    if (!live()) return;
     const tokens = options.navigation().overlays.getSnapshot();
+    if (transaction) {
+      if (transaction.phase === "closing") {
+        // One committed action may remove both its confirmation and account
+        // overlay. The existing traversal must follow the surviving stack.
+        const top = tokens.at(-1) ?? "";
+        const previous = [...entries.values()].filter(item => item.index < current.index && item.overlayToken === top).at(-1);
+        if (previous) transaction.target = { ...withDestination(previous, options.view()), overlayToken: top };
+      }
+      return;
+    }
     if (resettingOverlays) { if (!tokens.length) resettingOverlays = false; return; }
     const top = tokens.at(-1) ?? "";
     if (top === current.overlayToken) return;
     if (current.overlayToken && !tokens.includes(current.overlayToken)) {
       const previous = [...entries.values()].filter(item => item.index < current.index && item.overlayToken === top).at(-1);
       if (previous) {
-        transaction = { phase: "closing", target: { ...previous, ...options.view(), overlayToken: top } };
+        transaction = { phase: "closing", target: { ...withDestination(previous, options.view()), overlayToken: top } };
         history.go(previous.index - current.index);
-      } else replace({ ...current, ...options.view(), overlayToken: top });
+      } else replace({ ...withDestination(current, options.view()), overlayToken: top });
       return;
     }
     if (top) {
-      const next = { ...current, ...options.view(), overlayToken: top };
+      const next = { ...withDestination(current, options.view()), overlayToken: top };
       if (restoringOverlay) { restoringOverlay = false; replace(next); }
       else push({ ...next, index: current.index + 1 });
     }
@@ -137,11 +166,10 @@ export function createWebHistory(options: {
     let committed = false;
     const allowed = await options.navigation().request({ retainedEditors: options.retainedEditors(view), commit: () => {
       if (!live() || !isCurrent()) return;
-      const next = { ...current, ...view, overlayToken: "" };
-      if (!view.tool) delete next.tool;
+      const next = { ...withDestination(current, view), overlayToken: "" };
       if (current.kind === "chat" && view.kind === "chat") replace(next);
       else push({ ...next, index: current.index + 1 });
-      options.commit(view);
+      options.commit(destination(view));
       committed = true;
     } });
     return allowed && committed;
@@ -158,6 +186,26 @@ export function createWebHistory(options: {
     pop,
     openRole,
     openView,
+    openAccount(account: AccountTarget) {
+      if (!live() || transaction || options.view().kind !== "role-detail") return;
+      const next: WebViewState = { ...options.view(), account, roleTab: "accounts" };
+      void options.navigation().request({ retainedEditors: options.retainedEditors(next), commit() {
+        if (live() && !transaction) options.commit(destination(next));
+      } }).catch(fail);
+    },
+    closeAccount() {
+      if (!live() || (transaction && transaction.phase !== "closing")) return;
+      const { account, ...view } = options.view(); void account;
+      if (transaction) transaction.target = withDestination(transaction.target, view);
+      options.commit(view);
+    },
+    setRoleTab(roleTab: RoleDetailTabId) {
+      if (!live() || transaction || options.view().kind !== "role-detail") return;
+      const { account, ...view } = options.view();
+      const next = { ...view, roleTab, ...(roleTab === "accounts" && account ? { account } : {}) };
+      options.commit(next);
+      replace(withDestination(current, next));
+    },
     openTool(tool: WebViewState["tool"]) {
       if (!live() || transaction) return;
       const next = { ...options.view(), tool };

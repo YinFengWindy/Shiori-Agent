@@ -20,6 +20,8 @@ export type AccountSelection = {
   accountId: string;
   version: string | null
 };
+/** A restorable existing account incarnation; creation has no such target. */
+export type AccountTarget = { accountId: string; version: string };
 /** One independently retained host rule editor. */
 export type AccountRuleEditor = {
   identity: ClientEditorIdentity;
@@ -118,21 +120,22 @@ export function createAccountsController(services: ClientApplicationServices) {
       };
     });
     const selected = state.selected;
-    const created = selected?.kind === "existing" && selected.version === null
-      ? accounts.find(account => account.id === selected.accountId)
+    const resolved = selected?.kind === "existing"
+      ? accounts.find(account => account.id === selected.accountId
+        && (selected.version === null || account.account_version === selected.version))
       : undefined;
     publish({
       ...state,
       accounts,
       editors,
       error: "",
-      selected: created ? {
+      selected: resolved ? {
         kind: "existing",
-        accountId: created.id,
-        version: created.account_version
+        accountId: resolved.id,
+        version: resolved.account_version
       } : selected
     });
-    if (created) openAccount(created);
+    if (resolved) openAccount(resolved);
   }
   async function refresh(): Promise<ClientAccount[] | null> {
     if (!connected || !state.roleId) return null;
@@ -200,11 +203,20 @@ export function createAccountsController(services: ClientApplicationServices) {
         }]
     });
   }
-  function invalidate(clear: boolean) {
-    life++;
+  function openAccountTarget(target: AccountTarget) {
+    publish({ ...state, selected: { kind: "existing", ...target } });
+    const account = state.accounts?.find(item => item.role_id === state.roleId
+      && item.id === target.accountId && item.account_version === target.version);
+    if (account) openAccount(account);
+  }
+  function invalidateReads() {
     read++;
     reading = undefined;
     reread = false;
+  }
+  function invalidate(clear: boolean) {
+    life++;
+    invalidateReads();
     if (clear) actions.clear();
     else {
       for (const editor of state.editors) if (editor.pending) actions.set(accountKey(editor.account), "rules");
@@ -250,7 +262,9 @@ export function createAccountsController(services: ClientApplicationServices) {
     }
     if (notification.type === "resync") {
       connected = true;
-      invalidate(false);
+      // A gap/snapshot repairs reads on the same connection; accepted writes can still settle.
+      if (notification.reason === "connection") invalidate(false);
+      else invalidateReads();
       void refresh();
       return;
     }
@@ -264,6 +278,7 @@ export function createAccountsController(services: ClientApplicationServices) {
     editorSource,
     refresh,
     openAccount,
+    openAccountTarget,
     connect(ready: boolean) {
       if (connected === ready) return;
       connected = ready;
@@ -352,6 +367,8 @@ export function createAccountsController(services: ClientApplicationServices) {
           }
         );
         if (ticket !== life) return false;
+        const current = state.editors.find(item => item.identity === identity);
+        if (!current || current.stale || accountKey(current.account) !== key) return false;
         if (accountKey(result.account) !== key) throw new Error("账号保存结果已失效");
         read++;
         reading = undefined;
