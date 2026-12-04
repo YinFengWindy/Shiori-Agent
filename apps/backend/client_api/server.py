@@ -18,6 +18,7 @@ from desktop_bridge.server import DesktopBridgeServer
 from .caller import ClientCaller
 from .frames import ClientEventTooLarge, encode_frame
 from .observation import ClientObservation
+from .native_channel import NativeConnection
 
 PROTOCOL_VERSION = 1
 transport_logger = logging.getLogger("shiori.client_api.transport")
@@ -48,11 +49,15 @@ class LocalClientServer:
             logger=transport_logger,
         )
         port = next(iter(self._server.sockets)).getsockname()[1]
-        return {
+        endpoint = {
             "url": f"ws://127.0.0.1:{port}/bridge",
             "token": self._token,
             "protocol": PROTOCOL_VERSION,
         }
+        native = self.bridge.native_parent.bootstrap()
+        if native is not None:
+            endpoint["native"] = native
+        return endpoint
 
     @staticmethod
     def _check_path(connection: ServerConnection, request: Request) -> Response | None:
@@ -61,6 +66,7 @@ class LocalClientServer:
         return None
 
     async def _connect(self, connection: ServerConnection) -> None:
+        native_connection: NativeConnection | None = None
         try:
             async with asyncio.timeout(5):
                 raw = await connection.recv()
@@ -79,25 +85,62 @@ class LocalClientServer:
                 await connection.close(1008, "Authentication required")
                 return
             observation = ClientObservation()
+            native_ready = {}
+            if "native" in authentication:
+
+                async def send_native(payload: dict[str, Any]) -> None:
+                    await connection.send(json.dumps(payload, ensure_ascii=False))
+
+                async def close_native() -> None:
+                    await connection.close(1001, "Native connection replaced")
+
+                native_connection = await self.bridge.native_parent.register(
+                    authentication["native"],
+                    connection_id=observation.connection_id,
+                    send=send_native,
+                    close=close_native,
+                )
+                native_ready = {
+                    "native": self.bridge.native_parent.ready(native_connection)
+                }
             await connection.send(
                 json.dumps(
                     {
                         "type": "ready",
                         "protocol": PROTOCOL_VERSION,
                         **observation.ready(),
+                        **native_ready,
                     }
                 )
             )
 
             async def read_line() -> str | None:
-                try:
-                    frame = await connection.recv()
-                except ConnectionClosed:
-                    return None
-                if not isinstance(frame, str):
-                    await connection.close(1003, "JSON text required")
-                    return None
-                return frame
+                while True:
+                    try:
+                        frame = await connection.recv()
+                    except ConnectionClosed:
+                        return None
+                    if not isinstance(frame, str):
+                        await connection.close(1003, "JSON text required")
+                        return None
+                    try:
+                        value = json.loads(frame)
+                    except (ValueError, RecursionError):
+                        # Ordinary malformed JSON retains its original business
+                        # error behavior; it cannot authenticate a native frame.
+                        return frame
+                    if isinstance(value, dict) and str(
+                        value.get("type", "")
+                    ).startswith("native."):
+                        try:
+                            await self.bridge.native_parent.receive(
+                                native_connection, value
+                            )
+                        except (ValueError, TypeError, RecursionError):
+                            await connection.close(1008, "Invalid native frame")
+                            return None
+                        continue
+                    return frame
 
             async def write_payload(payload: dict[str, Any]) -> None:
                 try:
@@ -113,16 +156,17 @@ class LocalClientServer:
             await self.bridge.serve_streams(
                 read_line=read_line,
                 write_payload=write_payload,
-                caller=ClientCaller.local_owner(),
+                caller=ClientCaller.local_owner(observation.connection_id),
                 observation=observation,
             )
-        except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
+        except ClientEventTooLarge:
+            return
+        except (TimeoutError, ValueError, UnicodeDecodeError):
             await connection.close(1008, "Authentication required")
         except ConnectionClosed:
             return
-        except ClientEventTooLarge:
-            return
         finally:
+            self.bridge.native_parent.disconnect(native_connection)
             await connection.close()
 
     async def aclose(self) -> None:

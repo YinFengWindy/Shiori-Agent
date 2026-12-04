@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from client_api.files import ClientFiles
+    from client_api.caller import ClientCaller
 
 # Stable across runtime generations, different after a process restart.
 PROCESS_EPOCH = uuid4().hex
@@ -17,4 +18,10 @@ operation_fingerprint: ContextVar[str | None] = ContextVar(
 # The process file owner is injected only while an admitted request executes.
 prepared_files: ContextVar["ClientFiles | None"] = ContextVar(
     "prepared_files", default=None
+)
+
+# The same server-authenticated caller rechecks queued work at the actual owner
+# lock; this is internal request context, never a plugin SDK capability.
+request_caller: ContextVar["ClientCaller | None"] = ContextVar(
+    "request_caller", default=None
 )

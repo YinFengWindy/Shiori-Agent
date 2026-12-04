@@ -121,6 +121,24 @@ class DesktopChatService:
         turn = self._tasks_by_session.get(session_key)
         return turn is not None and not turn.completed and not turn.task.done()
 
+    def activity_snapshot(self) -> tuple[tuple[str, str, str], ...]:
+        """All owned turns, including superseded predecessors and late finishers."""
+        return tuple(
+            (
+                turn.turn_id,
+                turn.session_key,
+                (
+                    "finishing"
+                    if turn.completed or turn.cancel_requested
+                    else "running" if turn.started else "queued"
+                ),
+            )
+            for turn in self._turns
+            if not turn.task.done()
+            or turn.late_finisher is not None
+            and not turn.late_finisher.done()
+        )
+
     def active_turn_state(self, session_key: str) -> dict[str, Any] | None:
         """Return reconnect-visible turn ownership without restarting its task."""
         turn = self._tasks_by_session.get(session_key)

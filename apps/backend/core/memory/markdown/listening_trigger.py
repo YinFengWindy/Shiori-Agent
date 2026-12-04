@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+from uuid import uuid4
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
@@ -55,6 +56,7 @@ class ListeningTrigger:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         # 有新记录入库、需要再检查一次的群。
         self._requested: set[str] = set()
+        self._checking: dict[str, str] = {}
         self._sweeper: asyncio.Task[None] | None = None
         self._stopped = asyncio.Event()
 
@@ -105,6 +107,18 @@ class ListeningTrigger:
         if thread_id not in self._tasks:
             self._start(thread_id)
 
+    def activity_snapshot(self) -> tuple:
+        """Only real per-group consolidation work; an idle sweep timer is not work."""
+        waiting = tuple(
+            (id(task), thread_id, thread_id in self._requested)
+            for thread_id, task in self._tasks.items()
+            if not task.done() and thread_id not in self._checking
+        )
+        return (
+            *waiting,
+            *((token, thread_id, False) for thread_id, token in self._checking.items()),
+        )
+
     async def sweep(self) -> None:
         """One pass over every group with records past its cursor, in turn.
 
@@ -139,7 +153,13 @@ class ListeningTrigger:
 
     async def _check(self, thread_id: str) -> bool:
         """整理该群到期的批次；失败时记日志并返回 False。"""
-        result = await self._consolidation.consolidate(thread_id, today=_today())
+        token = uuid4().hex
+        self._checking[thread_id] = token
+        try:
+            result = await self._consolidation.consolidate(thread_id, today=_today())
+        finally:
+            if self._checking.get(thread_id) == token:
+                self._checking.pop(thread_id, None)
         if result.trace.get("mode") != "failed":
             return True
         logger.warning(

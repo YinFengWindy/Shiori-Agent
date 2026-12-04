@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { loadClientResource, readClientResource, saveClientResource } from "./clientResourceIO";
+import { copyClientResourceForOpen, loadClientResource, readClientResource, saveClientResource } from "./clientResourceIO";
 import { matchesClientSchema, type ClientLocalResource } from "../bridge/clientResources.generated";
 
 async function resource(path: string): Promise<ClientLocalResource> {
@@ -83,6 +83,39 @@ test("native save cancellation writes nothing and save uses the previewed immuta
     assert.deepEqual(await saveClientResource("ref", resolve, async () => ({ canceled: false, filePath: destination })), { status: "saved" });
     assert.equal(await readFile(destination, "utf8"), "snapshot bytes");
     assert.equal(await readFile(source, "utf8"), "snapshot bytes");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("native copy leases begin after destination choice and end after success or write failure", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "shiori-borrowed-save-"));
+  try {
+    const source = join(directory, "source.json"), destination = join(directory, "saved.json");
+    await writeFile(source, "immutable report");
+    const descriptor = { ...await resource(source), name: "report.json" };
+    let borrowed = 0, released = 0, chosen = false, expires = false;
+    const resolve = async () => { if (expires) throw new Error("expired"); return descriptor; };
+    const borrow = async () => {
+      assert.equal(chosen, true);
+      borrowed += 1;
+      // The actual lease holds these immutable bytes even after normal
+      // metadata resolution stops admitting a new reader.
+      expires = true;
+      return { resource: descriptor, release: async () => { released += 1; } };
+    };
+    await saveClientResource("report", resolve, async () => ({ canceled: true, filePath: "" }), borrow);
+    assert.equal(borrowed, 0);
+    assert.deepEqual(await saveClientResource("report", resolve, async () => { chosen = true; return { canceled: false, filePath: destination }; }, borrow), { status: "saved" });
+    assert.equal(await readFile(destination, "utf8"), "immutable report");
+    assert.equal(released, 1);
+    expires = false;
+    await assert.rejects(saveClientResource("report", resolve, async () => ({ canceled: false, filePath: join(directory, "missing", "file.json") }), borrow));
+    assert.equal(released, 2);
+    expires = false;
+    chosen = true;
+    const localCopy = await copyClientResourceForOpen("report", borrow, join(directory, "opened"));
+    assert.equal(released, 3);
+    await rm(source);
+    assert.equal(await readFile(localCopy, "utf8"), "immutable report", "external app reads a current-device copy after backend release");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

@@ -7,6 +7,7 @@ import type { BridgeRequest, BridgeResponse } from "./shared.js";
 import type { DesktopBridgeCommand } from "../runtimePaths.js";
 import { bridgeRequestTimeoutMs, bridgeTimeoutPolicy } from "./bridgeTimeoutPolicy.js";
 import { BridgeWebSocket } from "./bridgeWebSocket.js";
+import type { NativeHostSupervisor } from "./nativeHostSupervisor.js";
 
 const BRIDGE_START_RETRY_DELAY_MS = 250;
 
@@ -35,9 +36,16 @@ type BridgeProcessSession = {
 export class DesktopBridgeClient extends EventEmitter {
   private session: BridgeProcessSession | null = null;
   private lastError: string | null = null;
+  private nativeHost: NativeHostSupervisor | undefined;
 
   constructor(private readonly command: DesktopBridgeCommand) {
     super();
+  }
+
+  /** Binds the real parent before the first child starts; never exposed over renderer IPC. */
+  setNativeHost(host: NativeHostSupervisor): void {
+    if (this.session || this.nativeHost) throw new Error("Native parent already initialized");
+    this.nativeHost = host;
   }
 
   /** Exposes the authenticated socket identity to renderers that mounted after ready. */
@@ -238,7 +246,7 @@ export class DesktopBridgeClient extends EventEmitter {
           this.lastError = null;
           this.emit("event", { id: "bridge-ready", type: "event", method: "bridge.ready", payload: identity });
         },
-      });
+      }, this.nativeHost);
     }
     return session;
   }

@@ -96,3 +96,22 @@ test("a matching fingerprint with a conflict is not an acknowledged trust grant"
   assert.equal(queue.getSnapshot().stale, true);
   assert.equal(queue.begin(), null);
 });
+
+test("a trusted roster cancels only an unsubmitted prompt; an original unknown receipt remains recoverable", () => {
+  const queue = new PluginTrustQueue();
+  const candidate = plugin("one");
+  const granted = plugin("one", { canTrust: false, trusted: true, state: "ACTIVE", trustFingerprint: null });
+  queue.initialize("app-one", storage());
+  queue.synchronize([candidate]);
+  queue.synchronize([granted]);
+  assert.equal(queue.getSnapshot().request, null);
+  queue.synchronize([candidate]);
+  const submitted = queue.begin();
+  queue.fail("unknown");
+  queue.synchronize([granted]);
+  assert.equal(queue.getSnapshot().request?.operationId, submitted?.operationId);
+  assert.equal(queue.begin(), null, "changed content/state blocks another write");
+  assert.equal(queue.beginRecovery()?.operationId, submitted?.operationId, "read-only receipt recovery survives stale candidate state");
+  queue.complete();
+  assert.equal(queue.getSnapshot().request, null);
+});

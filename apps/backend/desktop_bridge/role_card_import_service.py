@@ -52,6 +52,7 @@ class DesktopRoleCardImportService:
         self._committing: set[str] = set()
         self._invalidated: set[str] = set()
         self._pending_roles: dict[str, str] = {}
+        self._borrowed: dict[str, int] = {}
 
     async def preview(self, payload: dict[str, Any]) -> dict[str, Any]:
         files = prepared_files.get()
@@ -230,12 +231,37 @@ class DesktopRoleCardImportService:
     ) -> tuple[Path, str]:
         """Only an existing applicant's exact preview image can be read."""
         self._check_scope(import_id, scope)
-        if import_id not in self._imports or type(index) is not int or index < 0:
+        if (
+            import_id not in self._imports
+            or import_id in self._invalidated
+            or type(index) is not int
+            or index < 0
+        ):
             raise FileNotFoundError("角色卡预览已失效")
         path = self._staging_root / import_id / f"asset-{index}.png"
         if not path.is_file():
             raise FileNotFoundError("角色卡预览已失效")
         return path, path.name
+
+    def borrow_resource(self, import_id: str, index: int, scope: str):
+        """Retain the preview directory until its actual resource copy ends."""
+        self.resolve_resource(import_id, index, scope)
+        self._borrowed[import_id] = self._borrowed.get(import_id, 0) + 1
+        decremented = False
+
+        def release():
+            nonlocal decremented
+            if not decremented:
+                count = self._borrowed[import_id] - 1
+                if count:
+                    self._borrowed[import_id] = count
+                else:
+                    self._borrowed.pop(import_id)
+                decremented = True
+            if import_id in self._invalidated and import_id not in self._committing:
+                self._drop_closed(import_id)
+
+        return release
 
     def _cleanup_preview_assets(self, import_id: str) -> None:
         if not import_id:
@@ -260,11 +286,15 @@ class DesktopRoleCardImportService:
             self._drop_closed(import_id)
 
     def _drop_closed(self, import_id: str) -> None:
+        if self._borrowed.get(import_id):
+            self._invalidated.add(import_id)
+            return
         self._rollback_pending_role(import_id)
         self._cleanup_preview_assets(import_id)
         entry = self._imports.pop(import_id, None)
         if entry is not None:
             entry.release()
+        self._invalidated.discard(import_id)
 
     @staticmethod
     def _profile_with_overrides(preview: Any, raw_overrides: Any) -> dict[str, Any]:

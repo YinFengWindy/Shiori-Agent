@@ -21,6 +21,8 @@ import qrcode
 
 from client_api.caller import device_scope
 from client_api.access_store import RemoteAccessStore, listen_port, public_origin
+from client_api.access_management import RemoteAccessManagement
+from desktop_bridge.operation_context import PROCESS_EPOCH
 
 logger = logging.getLogger(__name__)
 COOKIE_NAME = "__Host-shiori-device"
@@ -38,7 +40,9 @@ class AccessDenied(ValueError):
 class RemoteAccessController:
     """Own device authority independently of sockets and runtime generations."""
 
-    def __init__(self, bridge, workspace: Path, *, gateway=None) -> None:
+    def __init__(
+        self, bridge, workspace: Path, *, gateway=None, emit_event=None
+    ) -> None:
         self.bridge = bridge
         if gateway is None:
             from client_api.gateway import RemoteGateway
@@ -54,6 +58,14 @@ class RemoteAccessController:
         self._check: tuple[str, datetime] | None = None
         self._connections: dict[str, tuple[str, asyncio.Event]] = {}
         self._leases: dict[str, float] = {}
+        self.management = RemoteAccessManagement(self, emit_event)
+        self._listener_lock = asyncio.Lock()
+        self._reconcile_task: asyncio.Task | None = None
+        self._listener_starting = False
+        self._closing = False
+        self._pairing_id: str | None = None
+        self._pairing_expiry: asyncio.TimerHandle | None = None
+        self._scope_cleanup = None
         try:
             self._state = self.store.load()
         except (OSError, ValueError, KeyError, TypeError):
@@ -74,6 +86,15 @@ class RemoteAccessController:
         if self._state["enabled"] and not self._storage_failed:
             await self._start_listener()
 
+    def bind_scope_cleanup(self, cleanup) -> None:
+        """Register process-owned temporary resources alongside generation previews."""
+        self._scope_cleanup = cleanup
+
+    def _invalidate_scope(self, scope):
+        self.bridge.service.invalidate_client_scope(scope)
+        if self._scope_cleanup is not None:
+            self._scope_cleanup(scope)
+
     async def _start_listener(self) -> None:
         from client_api.remote_server import RemoteServer
 
@@ -91,9 +112,16 @@ class RemoteAccessController:
 
     async def aclose(self) -> None:
         """Withdraw transport authority and close remote sockets before runtime teardown."""
-        self._pairing = None
+        self._closing = True
+        self._clear_pairing("expired")
         self._check = None
         self._stop_connections()
+        if self._reconcile_task is not None:
+            await asyncio.shield(self._reconcile_task)
+        await self._close_listener()
+        await self.management.aclose()
+
+    async def _close_listener(self) -> None:
         if self._listener is not None:
             listener, self._listener = self._listener, None
             await listener.aclose()
@@ -115,7 +143,11 @@ class RemoteAccessController:
             "listener_state": (
                 "error"
                 if self._error
-                else "listening" if self._listener else "disabled"
+                else (
+                    "starting"
+                    if self._listener_starting
+                    else "listening" if self._listener else "disabled"
+                )
             ),
             "error": self._error,
             "devices": [
@@ -172,9 +204,7 @@ class RemoteAccessController:
         for device in self._state["devices"]:
             if secrets.compare_digest(device["token_hash"], digest):
                 if not self._device_current(device):
-                    self.bridge.service.invalidate_client_scope(
-                        device_scope(device["id"])
-                    )
+                    self._invalidate_scope(device_scope(device["id"]))
                     break
                 device["last_seen_at"] = _now().isoformat()
                 return device
@@ -217,11 +247,12 @@ class RemoteAccessController:
             self._stop_connections()
             for device_id in previous:
                 try:
-                    self.bridge.service.invalidate_client_scope(device_scope(device_id))
+                    self._invalidate_scope(device_scope(device_id))
                 except Exception as cleanup_error:
                     error.add_note(f"撤销预览清理失败: {cleanup_error}")
             raise
         self._state = state
+        self.management.changed("devices")
         current = (
             {
                 device["id"]
@@ -233,7 +264,7 @@ class RemoteAccessController:
         )
         for device_id in previous - current:
             self._stop_connections(device_id)
-            self.bridge.service.invalidate_client_scope(device_scope(device_id))
+            self._invalidate_scope(device_scope(device_id))
 
     async def handle(self, method: str, payload: dict) -> dict | None:
         """Serve only private, owner-authenticated control requests."""
@@ -261,7 +292,7 @@ class RemoteAccessController:
                 return self.create_pairing()
             return self.revoke(payload["device_id"])
 
-    async def _configure(self, payload: dict) -> dict:
+    async def _configure(self, payload: dict, *, deferred: bool = False) -> dict:
         enabled = payload["enabled"]
         if type(enabled) is not bool:
             raise ValueError("手机接入开关必须为布尔值")
@@ -278,23 +309,69 @@ class RemoteAccessController:
             state["devices"] = []
         state.update(enabled=enabled, public_origin=origin, port=port)
         self._save(state)
-        await self.aclose()
+        self._clear_pairing("expired")
+        self._check = None
+        self._stop_connections()
         self._error = None
-        if enabled:
-            await self._start_listener()
+        self._listener_starting = enabled
+        self.management.changed("configuration")
+        if deferred:
+            # This task is process-owned, never the request whose socket the
+            # listener's close must await. Authorization is already withdrawn.
+            if self._reconcile_task is None or self._reconcile_task.done():
+                self._reconcile_task = asyncio.create_task(self._reconcile_listener())
+        else:
+            await self._reconcile_listener()
         return self.status()
+
+    async def _reconcile_listener(self) -> None:
+        async with self._listener_lock:
+            while True:
+                revision = self.management.revision
+                await self._close_listener()
+                if (
+                    not self._closing
+                    and self._state["enabled"]
+                    and not self._storage_failed
+                ):
+                    await self._start_listener()
+                if revision == self.management.revision or self._closing:
+                    break
+            self._listener_starting = False
+            self.management.emit(
+                "remote.updated",
+                {
+                    "epoch": PROCESS_EPOCH,
+                    "revision": self.management.revision,
+                    "reason": "listener",
+                },
+            )
 
     def create_pairing(self) -> dict:
         """Create one short-lived ticket delivered only through the private connection."""
         self.require_enabled()
+        self._clear_pairing("expired")
         ticket = secrets.token_urlsafe(32)
         expires = _now() + timedelta(minutes=5)
         self._pairing = (hashlib.sha256(ticket.encode()).hexdigest(), expires)
+        self._pairing_id = uuid.uuid4().hex
+        self._pairing_expiry = asyncio.get_running_loop().call_later(
+            300, self._clear_pairing, "expired"
+        )
+        self.management.emit(
+            "remote.pairing.updated",
+            {
+                "pairing_id": self._pairing_id,
+                "status": "created",
+                "expires_at": expires.isoformat(),
+            },
+        )
         url = f"{self.origin}/pair#{ticket}"
         image = qrcode.make(url)
         buffer = io.BytesIO()
         image.save(buffer)
         return {
+            "pairing_id": self._pairing_id,
             "pairing_url": url,
             "qr_data_url": "data:image/png;base64,"
             + base64.b64encode(buffer.getvalue()).decode("ascii"),
@@ -323,7 +400,7 @@ class RemoteAccessController:
                 or any(ord(c) < 32 for c in name)
             ):
                 raise ValueError("设备名称应为 1 到 80 个字符")
-            self._pairing = None
+            self._clear_pairing("consumed")
             state = copy.deepcopy(self._state)
             state["devices"] = [
                 device for device in state["devices"] if self._device_current(device)
@@ -345,6 +422,22 @@ class RemoteAccessController:
             state["devices"].append(device)
             self._save(state)
             return self.device_view(device), token
+
+    def _clear_pairing(self, status: str) -> None:
+        if self._pairing_expiry is not None:
+            self._pairing_expiry.cancel()
+            self._pairing_expiry = None
+        if self._pairing is not None and self._pairing_id is not None:
+            self.management.emit(
+                "remote.pairing.updated",
+                {
+                    "pairing_id": self._pairing_id,
+                    "status": status,
+                    "expires_at": self._pairing[1].isoformat(),
+                },
+            )
+        self._pairing = None
+        self._pairing_id = None
 
     def revoke(self, device_id: object) -> dict:
         """Persist withdrawal before interrupting the device's live transports."""

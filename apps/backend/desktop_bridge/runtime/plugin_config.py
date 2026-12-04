@@ -100,56 +100,90 @@ class RuntimePluginConfig:
             raise RuntimeApplyError("runtime_invalid_request", "values 必须是对象")
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise RuntimeApplyError("runtime_invalid_request", "操作 ID 不能为空")
-        kernel = self._plugin_kernel()
-        # 取出模型类并一路持有：本方法要等事务锁，期间可能有别的 apply 发布新
-        # generation 并处置旧内核，届时再回查注册表会抛 KeyError（并发保存直接
-        # 变成 internal_error）。模型类不可变，与 generation 无关。
-        #
-        # 已知的窄限制：这次模型查找发生在 apply() 的幂等 memo 检查之前，所以
-        # 原样重试一次已成功的写入，若插件恰好在两次请求之间被卸载，会在这里
-        # 因 model_cls is None 直接抛 plugin_config_unsupported，触不到 memo。
-        # 没有把 memo 检查前移到这里，是因为 memo 的指纹取的是"校验后的
-        # normalized 值"，而校验依赖这里的模型类——插件已卸载时二者都拿不到，
-        # 没有一份不依赖模型、又能区分"这确实是同一次写入"的指纹可用；用未校验
-        # 的原始 values 当指纹则会让一次成功写入和一次因校验规则变化而实际不同
-        # 的写入无法区分。维持现状：卸载窗口内的重试被拒绝，而不是被静默放行。
-        model_cls = (
-            kernel.config_schemas.model_for(plugin_id) if kernel is not None else None
-        )
-        if model_cls is None:
-            raise RuntimeApplyError(
-                "plugin_config_unsupported",
-                f"插件 {plugin_id} 未声明配置模型",
-            )
-        persisted, _merge = self._validated_replacement(model_cls, plugin_id, values)
-
-        apply_payload: dict[str, Any] = {"operation_id": operation_id}
-        expected_generation = payload.get("expected_generation")
-        if expected_generation is not None:
-            apply_payload["expected_generation"] = expected_generation
-        result = await self._settings.apply(
-            apply_payload,
+        return await self._write_private(
+            payload,
+            values,
+            replace=True,
             prepare_service=prepare_service,
             publish_service=publish_service,
-            # 幂等指纹按"本次逻辑操作"计算，而不是派生出来的整份配置文本：
-            # 后者会随无关设置的变化而变，导致同一请求原样重试被误判为
-            # runtime_operation_conflict。
+        )
+
+    async def patch_local(
+        self,
+        payload: dict[str, Any],
+        *,
+        prepare_service: Callable,
+        publish_service: Callable,
+    ) -> dict[str, Any]:
+        """Merge SDK top-level changes under the existing configuration transaction lock."""
+        return await self._write_private(
+            payload,
+            payload["patch"],
+            replace=False,
+            prepare_service=prepare_service,
+            publish_service=publish_service,
+        )
+
+    async def _write_private(
+        self,
+        payload,
+        submitted,
+        *,
+        replace: bool,
+        prepare_service,
+        publish_service,
+    ):
+        plugin_id = payload["plugin_id"]
+        persisted = {}
+        private_result = {}
+
+        def derive(current_text):
+            nonlocal persisted
+            kernel = self._plugin_kernel()
+            model = kernel.config_schemas.model_for(plugin_id) if kernel else None
+            if model is None:
+                raise RuntimeApplyError(
+                    "plugin_config_unsupported", "插件未声明配置模型"
+                )
+            current = read_plugin_table(current_text, plugin_id)
+            current.pop(PLUGIN_ENABLED_CONFIG_KEY, None)
+            values = submitted if replace else {**current, **submitted}
+            persisted, merge = self._validated_replacement(model, plugin_id, values)
+            private_result.update(
+                plugin_id=plugin_id, values=persisted, env_status=_env_status(persisted)
+            )
+            return merge(current_text)
+
+        return await self._settings.apply(
+            {
+                key: payload[key]
+                for key in ("operation_id", "expected_generation")
+                if key in payload
+            },
+            prepare_service=prepare_service,
+            publish_service=publish_service,
             derive=DerivedWrite(
-                build_config_toml=_merge,
-                fingerprint_payload={"plugin_id": plugin_id, "values": persisted},
-                # 只改这一张表：能代内重载就只重载该插件及其硬依赖方（#857）。
+                build_config_toml=derive,
+                fingerprint_payload={
+                    "method": (
+                        "plugin.config.set" if replace else "plugin.config.patchLocal"
+                    ),
+                    "plugin_id": plugin_id,
+                    "submitted": submitted,
+                },
                 reload_plugin=plugin_id,
+                result_payload=lambda: private_result,
             ),
         )
-        return {
-            "plugin_id": plugin_id,
-            "values": persisted,
-            "env_status": _env_status(persisted),
-            **result,
-        }
 
     def _validated_replacement(
-        self, model_cls: type[BaseModel], plugin_id: str, values: dict[str, Any]
+        self,
+        model_cls: type[BaseModel],
+        plugin_id: str,
+        values: dict[str, Any],
+        *,
+        preserve_raw: bool = False,
+        after_validation: Callable | None = None,
     ) -> tuple[dict[str, Any], Callable[[str], str]]:
         """Validates a table; returns what to persist and its guarded text merge."""
         try:
@@ -165,7 +199,11 @@ class RuntimePluginConfig:
                     include_url=False, include_context=False, include_input=False
                 ),
             ) from exc
-        persisted = _persisted_values(values, normalized)
+        if after_validation is not None:
+            after_validation(normalized)
+        # Public changes already derive from committed raw values. Preserve
+        # untouched fields exactly, including older opaque plugin-owned keys.
+        persisted = values if preserve_raw else _persisted_values(values, normalized)
 
         # 复用设置事务：定位-替换式合并 TOML 文本后走既有事务化落盘 + 热更新路径，
         # 不另起一套写盘逻辑（见 core/common/plugin_config_text.py）。

@@ -126,9 +126,10 @@ async def serve_bridge(
                 core_runtime, app=runtime, config_path=Path(config_path)
             )
             remote_access = RemoteAccessController(
-                server, workspace or resolve_default_workspace()
+                server,
+                workspace or resolve_default_workspace(),
             )
-            server.set_local_control(remote_access.handle)
+            server.set_remote_access(remote_access)
             await remote_access.start()
             if transport == "websocket":
                 from client_api.server import serve_local_clients

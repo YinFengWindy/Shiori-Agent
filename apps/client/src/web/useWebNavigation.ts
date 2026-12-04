@@ -43,6 +43,8 @@ export function useWebNavigation(options: {
   };
   return {
     openView,
+    openPluginEntry: (entryRef: string) => owner.current?.openPluginEntry(entryRef),
+    closePluginEntry: () => owner.current?.closePluginEntry(),
     openAccount: (target: AccountTarget) => owner.current?.openAccount(target),
     closeAccount: () => owner.current?.closeAccount(),
     setRoleTab: (tab: RoleDetailTabId) => owner.current?.setRoleTab(tab),

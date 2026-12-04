@@ -3,6 +3,7 @@ import { afterEach, describe, it } from "node:test";
 import type { PluginUiModule } from "@yinfengwindy/shiori-sdk";
 import { applyPluginUiModules } from "./pluginUiModuleContract.js";
 import { pluginUiRegistry } from "./pluginUiRegistry.js";
+import { pluginSchemaSettingsBinding } from "./pluginSchemaSettingsSectionFactory.js";
 import {
   resetPluginSettingsAutoRegistrationForTests,
   synchronizePluginSettingsAutoRegistration,
@@ -18,6 +19,20 @@ afterEach(() => {
 });
 
 describe("synchronizePluginSettingsAutoRegistration (issue #230 AC 5/6)", () => {
+  it("keeps the exact private candidate on each native schema entry and never replaces a later custom owner", () => {
+    const plugin = { id: "auto-a", name: "Auto A", hasConfigSchema: true, candidateRef: "first-candidate" };
+    synchronizePluginSettingsAutoRegistration([plugin]);
+    const original = pluginUiRegistry.getSettingsSubsection("plugins", "auto-a")!.Component;
+    synchronizePluginSettingsAutoRegistration([{ ...plugin, candidateRef: "second-candidate" }]);
+    const replacement = pluginUiRegistry.getSettingsSubsection("plugins", "auto-a")!.Component;
+    assert.deepEqual(pluginSchemaSettingsBinding(original), { pluginId: "auto-a", candidateRef: "first-candidate" });
+    assert.deepEqual(pluginSchemaSettingsBinding(replacement), { pluginId: "auto-a", candidateRef: "second-candidate" });
+    pluginUiRegistry.unregisterSettingsSubsection("plugins", "auto-a");
+    const custom = () => null;
+    pluginUiRegistry.registerSettingsSubsection({ slot: "settings.subsection", parentId: "plugins", id: "auto-a", label: "Custom", pluginId: "auto-a", Component: custom });
+    synchronizePluginSettingsAutoRegistration([{ ...plugin, candidateRef: "third-candidate" }]);
+    assert.equal(pluginUiRegistry.getSettingsSubsection("plugins", "auto-a")!.Component, custom);
+  });
   it("registers a schema-driven subtab for a roster plugin with a config schema and no hand-written contribution", () => {
     synchronizePluginSettingsAutoRegistration([
       { id: "auto-a", name: "Auto Plugin A", hasConfigSchema: true },

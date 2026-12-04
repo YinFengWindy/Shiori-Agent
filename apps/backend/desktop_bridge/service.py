@@ -191,6 +191,7 @@ class DesktopBridgeService:
             role_store,
             session_manager._store,
             card_resource=self.resolve_client_card_resource,
+            card_borrow=self.borrow_client_card_resource,
             conversations=self.conversation_service,
         )
         self.session_presenter = DesktopSessionPresenter(
@@ -592,6 +593,14 @@ class DesktopBridgeService:
         if owner["kind"] == "export":
             return self.role_card_export_service.resolve_resource(owner["token"], scope)
         return self.role_card_import_service.resolve_resource(
+            owner["token"], owner["index"], scope
+        )
+
+    def borrow_client_card_resource(self, owner, scope):
+        """The generation's actual preview owner retains files during transfer."""
+        if owner["kind"] == "export":
+            return self.role_card_export_service.borrow_resource(owner["token"], scope)
+        return self.role_card_import_service.borrow_resource(
             owner["token"], owner["index"], scope
         )
 

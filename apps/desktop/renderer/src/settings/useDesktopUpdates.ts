@@ -26,15 +26,19 @@ export function useDesktopUpdates() {
     return () => { active = false; unsubscribe(); };
   }, [acceptState]);
 
-  async function runCommand(command: "check" | "install") {
+  async function runCommand(command: { kind: "check" } | { kind: "install"; expectedVersion: string }) {
     setError(null);
     try {
-      if (command === "check") acceptState(await window.miraDesktop.updates.check());
-      else await window.miraDesktop.updates.install();
+      if (command.kind === "check") acceptState(await window.miraDesktop.updates.check());
+      else await window.miraDesktop.updates.install(command.expectedVersion);
     } catch (reason) {
-      setError(errorFeedbackText(reason, command === "check" ? "检查更新失败" : "更新安装失败"));
+      setError(errorFeedbackText(reason, command.kind === "check" ? "检查更新失败" : "更新安装失败"));
     }
   }
 
-  return { state, error: state?.error ?? error, check: () => runCommand("check"), install: () => runCommand("install") };
+  return {
+    state, error: error ?? state?.error ?? null,
+    check: () => runCommand({ kind: "check" }),
+    install: (expectedVersion: string) => runCommand({ kind: "install", expectedVersion }),
+  };
 }

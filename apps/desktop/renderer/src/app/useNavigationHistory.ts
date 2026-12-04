@@ -9,6 +9,7 @@ import {
 import type { AppMainView } from "../shared/types";
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
 import type { SettingsSubsectionMemory } from "../settings/useSettingsSubsectionMemory";
+import type { PluginConfigTarget } from "../../../../client/src/plugins/pluginConfigController";
 
 type RoleWorkspaceView = Extract<AppMainView, { kind: "roles-list" | "role-create" | "role-detail" | "role-assets" }>;
 
@@ -55,12 +56,16 @@ export function useNavigationHistory({
   const navigationHistoryIndexRef = useRef(-1);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
+  const [pluginConfigTarget, setPluginConfigTarget] = useState<PluginConfigTarget | null>(null);
+  const [pluginEntryRef, setPluginEntryRef] = useState<string | null>(null);
 
   function buildNavigationEntry(
     view: AppMainView,
     roleId = activeRoleIdRef.current,
     section = settingsSection,
     subsectionId = settingsSubsectionMemory.resolve(section) ?? "",
+    pluginConfig = pluginConfigTarget,
+    entryRef = pluginEntryRef,
   ): NavigationEntry {
     const resolvedRoleId = view.kind === "role-detail" || view.kind === "role-assets" ? view.roleId : roleId;
     return {
@@ -68,6 +73,8 @@ export function useNavigationHistory({
       activeRoleId: resolvedRoleId,
       settingsSection: section,
       settingsSubsection: subsectionId,
+      ...(view.kind === "settings" && section === "plugins" && pluginConfig ? { pluginConfig: { ...pluginConfig } } : {}),
+      ...(view.kind === "settings" && section === "plugins" && !pluginConfig && entryRef ? { pluginEntryRef: entryRef } : {}),
     };
   }
 
@@ -79,10 +86,12 @@ export function useNavigationHistory({
    * visit restores the subtab the user actually left on rather than
    * whatever was active when this settings visit was first pushed.
    */
-  function updateSettingsSubsection(sectionId: string, subsectionId: string): void {
+  function updateSettingsSubsection(sectionId: string, subsectionId: string, pluginConfig: PluginConfigTarget | null = null, entryRef: string | null = null): void {
     settingsSubsectionMemory.remember(sectionId, subsectionId);
     if (mainView.kind === "settings" && settingsSection === sectionId) {
-      replaceNavigationEntry(buildNavigationEntry(mainView, activeRoleIdRef.current, sectionId, subsectionId));
+      setPluginConfigTarget(sectionId === "plugins" ? pluginConfig : null);
+      setPluginEntryRef(sectionId === "plugins" && !pluginConfig ? entryRef : null);
+      replaceNavigationEntry(buildNavigationEntry(mainView, activeRoleIdRef.current, sectionId, subsectionId, pluginConfig, entryRef));
     }
   }
 
@@ -160,10 +169,14 @@ export function useNavigationHistory({
    */
   function openSettingsWorkspace(
     section: SettingsSectionId = "models",
-    options?: { recordHistory?: boolean; subsectionId?: string },
+    options?: { recordHistory?: boolean; subsectionId?: string; pluginConfig?: PluginConfigTarget; pluginEntryRef?: string },
   ): void {
     const subsectionId = options?.subsectionId;
     if (subsectionId) settingsSubsectionMemory.remember(section, subsectionId);
+    const pluginConfig = section === "plugins" ? options?.pluginConfig ?? null : null;
+    setPluginConfigTarget(pluginConfig);
+    const entryRef = section === "plugins" && !pluginConfig ? options?.pluginEntryRef ?? null : null;
+    setPluginEntryRef(entryRef);
     openSettingsView(section);
     if (options?.recordHistory !== false) {
       pushNavigationEntry(buildNavigationEntry(
@@ -171,6 +184,8 @@ export function useNavigationHistory({
         activeRoleIdRef.current,
         section,
         subsectionId || (settingsSubsectionMemory.resolve(section) ?? ""),
+        pluginConfig,
+        entryRef,
       ));
     }
   }
@@ -198,6 +213,8 @@ export function useNavigationHistory({
 
     setSettingsSection(nextEntry.settingsSection);
     settingsSubsectionMemory.remember(nextEntry.settingsSection, nextEntry.settingsSubsection);
+    setPluginConfigTarget(nextEntry.view.kind === "settings" && nextEntry.settingsSection === "plugins" ? nextEntry.pluginConfig ?? null : null);
+    setPluginEntryRef(nextEntry.view.kind === "settings" && nextEntry.settingsSection === "plugins" && !nextEntry.pluginConfig ? nextEntry.pluginEntryRef ?? null : null);
     if (nextEntry.view.kind === "settings") {
       openSettingsView(nextEntry.settingsSection);
       return;
@@ -254,6 +271,8 @@ export function useNavigationHistory({
   return {
     canGoBack,
     canGoForward,
+    pluginConfigTarget: mainView.kind === "settings" && settingsSection === "plugins" ? pluginConfigTarget : null,
+    pluginEntryRef: mainView.kind === "settings" && settingsSection === "plugins" && !pluginConfigTarget ? pluginEntryRef : null,
     buildNavigationEntry,
     replaceNavigationEntry,
     openChatView,

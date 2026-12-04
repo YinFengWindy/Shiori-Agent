@@ -9,6 +9,7 @@ import logging
 import tomllib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -155,13 +156,16 @@ class DerivedWrite:
     # Set when the derived text only replaces this plugin's ``[plugins.<id>]``
     # table: ``apply`` then reloads that plugin within the current generation
     # instead of swapping the generation, whenever the plugin allows it.
-    reload_plugin: str | None = None
+    reload_plugin: str | Callable[[], str | None] | None = None
     # Set with ``reload_plugin`` when the write flips the plugin's enabled flag:
     # the plugin is loaded or unloaded within the generation instead.
     toggle: bool = False
     # Explicit trust transitions validate and admit one startup candidate inside
     # this same operation lock, before normal loading or generation publication.
     prepare_plugin_admission: Callable[[], Awaitable[str | None]] | None = None
+    # Private SDK writes retain their original full result at the commit point;
+    # replay must not read a newer plugin table or a now-unregistered schema.
+    result_payload: Callable[[], dict[str, Any]] | None = None
 
 
 # (operation_id, generation, reloaded plugin ids) of one applied in-generation reload.
@@ -261,18 +265,28 @@ class RuntimeSettingsApplication:
             if derive is not None:
                 derived_text = derive.build_config_toml(self.config_text)
                 payload = {**payload, "config_toml": derived_text}
-            return await self._apply(
+            result = await self._apply(
                 operation_id,
                 payload,
                 prepare_service,
                 publish_service,
                 fingerprint,
-                reload_plugin=derive.reload_plugin if derive is not None else None,
+                reload_plugin=(
+                    (
+                        derive.reload_plugin()
+                        if callable(derive.reload_plugin)
+                        else derive.reload_plugin
+                    )
+                    if derive is not None
+                    else None
+                ),
                 toggle=derive is not None and derive.toggle,
                 prepare_plugin_admission=(
                     derive.prepare_plugin_admission if derive is not None else None
                 ),
+                result_payload=derive.result_payload if derive is not None else None,
             )
+            return self._check_memo(operation_id, fingerprint) or result
 
     @staticmethod
     def _fingerprint(
@@ -313,7 +327,7 @@ class RuntimeSettingsApplication:
             raise RuntimeApplyRejected(
                 "runtime_operation_conflict", "操作 ID 已用于其他配置"
             )
-        return previous[1]
+        return deepcopy(previous[1])
 
     def operation(self, operation_id: str, expected_epoch: str) -> dict[str, Any]:
         """A missing receipt never proves that an uncertain write was rejected."""
@@ -350,6 +364,7 @@ class RuntimeSettingsApplication:
         reload_plugin: str | None = None,
         toggle: bool = False,
         prepare_plugin_admission: Callable[[], Awaitable[str | None]] | None = None,
+        result_payload: Callable[[], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         text = payload["config_toml"]
         updates = payload.get("role_model_updates", [])
@@ -392,12 +407,18 @@ class RuntimeSettingsApplication:
                     ),
                 )
             result = {"generation": generation, "changed": bool(updates)}
-            self._remember(operation_id, fingerprint, result)
+            self._remember(operation_id, fingerprint, result, result_payload)
             return result
         reload_plugin = admitted_plugin or reload_plugin
         if reload_plugin is not None and not updates:
             reloaded = await self._reload_plugin(
-                reload_plugin, config, text, operation_id, fingerprint, toggle=toggle
+                reload_plugin,
+                config,
+                text,
+                operation_id,
+                fingerprint,
+                toggle=toggle,
+                result_payload=result_payload,
             )
             if reloaded is not None:
                 return reloaded
@@ -453,7 +474,7 @@ class RuntimeSettingsApplication:
             "generation": self.app.generation,
             "changed": self.app.generation != generation,
         }
-        self._remember(operation_id, fingerprint, result)
+        self._remember(operation_id, fingerprint, result, result_payload)
         return result
 
     async def _reload_plugin(
@@ -465,6 +486,7 @@ class RuntimeSettingsApplication:
         fingerprint: str,
         *,
         toggle: bool,
+        result_payload: Callable[[], dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Applies a change confined to one plugin table without a generation swap.
 
@@ -494,7 +516,7 @@ class RuntimeSettingsApplication:
             self._commit(text)
             if plugin_ids:
                 result["reloaded_plugins"] = list(plugin_ids)
-            self._remember(operation_id, fingerprint, result)
+            self._remember(operation_id, fingerprint, result, result_payload)
 
         def on_replaced(plugin_ids: tuple[str, ...]) -> None:
             nonlocal publication
@@ -591,11 +613,18 @@ class RuntimeSettingsApplication:
         self.config_text = text
 
     def _remember(
-        self, operation_id: str, fingerprint: str, result: dict[str, Any]
+        self,
+        operation_id: str,
+        fingerprint: str,
+        result: dict[str, Any],
+        result_payload: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         # Retries arrive shortly after the original attempt; a bounded window
         # keeps idempotency without growing for the lifetime of the bridge.
-        self._results[(caller_scope.get(), operation_id)] = fingerprint, dict(result)
+        remembered = {**(result_payload() if result_payload else {}), **result}
+        self._results[(caller_scope.get(), operation_id)] = fingerprint, deepcopy(
+            remembered
+        )
         while len(self._results) > _RESULT_HISTORY_LIMIT:
             self._results.popitem(last=False)
 

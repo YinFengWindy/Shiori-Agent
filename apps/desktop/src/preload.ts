@@ -132,7 +132,7 @@ const api: DesktopApi = {
   updates: {
     getState: () => ipcRenderer.invoke("desktop:update-state"),
     check: () => ipcRenderer.invoke("desktop:update-check"),
-    install: () => ipcRenderer.invoke("desktop:update-install"),
+    install: (expectedVersion) => ipcRenderer.invoke("desktop:update-install", expectedVersion),
     onState(listener) {
       const wrapped = (_event: unknown, state: import("./updateContract.js").DesktopUpdateState) => listener(state);
       ipcRenderer.on("desktop:update-state", wrapped);

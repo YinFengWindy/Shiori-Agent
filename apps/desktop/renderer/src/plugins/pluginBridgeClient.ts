@@ -4,6 +4,7 @@ import { invokeBridgePayload, type DesktopInvoke } from "../shared/bridgeInvoke"
 import type { JsonSchema } from "./jsonSchemaForm";
 import type { RuntimePluginFrontend } from "../../../src/plugins/uiContract";
 import type { RoleChatType } from "../shared/types";
+import { matchesClientSchema, type PluginConfigLocalResult, type PluginConfigPatchLocal, type ClientPluginTarget } from "../../../../client/src/api/responses.generated";
 
 /**
  * Whether a field's `${NAME}` reference resolves in Shiori's environment
@@ -116,6 +117,9 @@ function mapChannelDeclaration(item: PluginChannelDeclarationPayload): PluginCha
 export type PluginCategory = "feature" | "channel" | "system";
 
 export type PluginSummary = {
+  /** Same-record opaque targets; absent only on legacy private roster fixtures. */
+  candidateRef?: ClientPluginTarget["candidate_ref"];
+  trustRef?: ClientPluginTarget["trust_ref"];
   id: string;
   /** Stable identity of this directory candidate, including duplicate IDs. */
   candidateId: string;
@@ -201,10 +205,16 @@ function invokePluginPayload<T>(invoke: DesktopInvoke, method: string, payload: 
   return invokeBridgePayload<T>(invoke, method, payload, PluginBridgeError, options);
 }
 
+function isConfigLocalResult(value: unknown): value is PluginConfigLocalResult {
+  return matchesClientSchema("PluginConfigLocalResult", value);
+}
+
 /** Calls the `plugin.config.*` and `plugins.*` management bridge contracts. */
 export interface PluginBridgeClient {
   trustPlugin(candidateId: string, fingerprint: string, options?: { enable?: boolean; operationId: string }): Promise<void>;
   getConfig(pluginId: string): Promise<PluginConfigSnapshot>;
+  /** Atomic private SDK top-level merge; full values never become a public projection. */
+  patchConfig(pluginId: string, patch: PluginConfigPatchLocal["patch"], options: { operationId: string }): Promise<PluginConfigLocalResult>;
   setConfig(
     pluginId: string,
     values: Record<string, unknown>,
@@ -262,10 +272,17 @@ export function createPluginBridgeClient(invoke?: DesktopInvoke): PluginBridgeCl
       }>(resolveInvoke(), "plugin.config.set", { plugin_id: pluginId, values, operation_id: options.operationId });
       return { pluginId: payload.plugin_id, values: payload.values, envStatus: payload.env_status, generation: payload.generation };
     },
+    async patchConfig(pluginId, patch, options) {
+      const request: PluginConfigPatchLocal = { plugin_id: pluginId, patch, operation_id: options.operationId };
+      const payload = await invokePluginPayload<unknown>(resolveInvoke(), "plugin.config.patchLocal", request);
+      if (!isConfigLocalResult(payload)) throw new PluginBridgeError("插件配置响应格式无效", "invalid_response");
+      return payload;
+    },
     async listPlugins() {
       const payload = await invokePluginPayload<{ plugins: Array<{
         id: string; name: string; version: string; description: string;
         candidate_id: string; source: "builtin" | "workspace"; directory: string;
+        candidate_ref?: ClientPluginTarget["candidate_ref"]; trust_ref?: ClientPluginTarget["trust_ref"];
         can_toggle: boolean; diagnostic: PluginDiagnostic | null;
         frontend_grant?: RuntimePluginFrontend;
         can_trust?: boolean; trusted?: boolean; trust_fingerprint?: string | null; content_fingerprint?: string | null; trust_directory?: string; trust_pending_restart?: boolean;
@@ -278,6 +295,8 @@ export function createPluginBridgeClient(invoke?: DesktopInvoke): PluginBridgeCl
       return payload.plugins.map((item) => ({
         id: item.id,
         candidateId: item.candidate_id,
+        candidateRef: item.candidate_ref,
+        trustRef: item.trust_ref,
         source: item.source,
         directory: item.directory,
         name: item.name,

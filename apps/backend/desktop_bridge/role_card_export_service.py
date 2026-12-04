@@ -68,6 +68,8 @@ class DesktopRoleCardExportService:
         if self._canonical_root.parent != self._canonical_base:
             raise ValueError("导出目录无效")
         self._exports: dict[str, dict[str, Any]] = {}
+        self._borrowed: dict[str, int] = {}
+        self._withdrawn: set[str] = set()
 
     async def preview(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Read the selected role once and retain exactly the previewed bytes."""
@@ -85,9 +87,18 @@ class DesktopRoleCardExportService:
         # Closed renderers cannot retain unbounded image snapshots.
         owned = [key for key in self._exports if self._scopes[key] == scope]
         while len(owned) >= 4:
-            self._drop(owned.pop(0))
+            victim = next((key for key in owned if not self._borrowed.get(key)), None)
+            if victim is None:
+                raise ValueError("导出资源正在保存，请等待完成")
+            self._drop(victim)
+            owned.remove(victim)
         while len(self._exports) >= 16:
-            self._drop(next(iter(self._exports)))
+            victim = next(
+                (key for key in self._exports if not self._borrowed.get(key)), None
+            )
+            if victim is None:
+                raise ValueError("导出资源正在保存，请等待完成")
+            self._drop(victim)
         self._check_directory()
         path = self._root / (export_id + "." + preview["format"])
         with path.open("xb") as output:
@@ -139,17 +150,42 @@ class DesktopRoleCardExportService:
 
     def _drop(self, export_id: str) -> None:
         self._check_directory()
-        self._exports.pop(export_id, None)
-        self._scopes.pop(export_id, None)
-        path = self._paths.pop(export_id, None)
+        if self._borrowed.get(export_id):
+            self._withdrawn.add(export_id)
+            return
+        path = self._paths.get(export_id)
         if path is not None:
             path.unlink(missing_ok=True)
+        self._exports.pop(export_id, None)
+        self._scopes.pop(export_id, None)
+        self._paths.pop(export_id, None)
+        self._withdrawn.discard(export_id)
 
     def resolve_resource(self, export_id: str, scope: str) -> tuple[Path, str]:
         """Resolve the exact immutable preview while its owner still retains it."""
         self._check_scope(export_id, scope)
         self._check_directory()
-        if export_id not in self._exports:
+        if export_id not in self._exports or export_id in self._withdrawn:
             raise FileNotFoundError("导出预览已失效")
         preview = self._exports[export_id]
         return self._paths[export_id], preview["name"] + "." + preview["format"]
+
+    def borrow_resource(self, export_id: str, scope: str):
+        """Hold immutable export bytes through an actual native or HTTP copy."""
+        self.resolve_resource(export_id, scope)
+        self._borrowed[export_id] = self._borrowed.get(export_id, 0) + 1
+        decremented = False
+
+        def release():
+            nonlocal decremented
+            if not decremented:
+                count = self._borrowed[export_id] - 1
+                if count:
+                    self._borrowed[export_id] = count
+                else:
+                    self._borrowed.pop(export_id)
+                decremented = True
+            if export_id in self._withdrawn:
+                self._drop(export_id)
+
+        return release

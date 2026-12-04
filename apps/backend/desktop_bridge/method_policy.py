@@ -34,6 +34,7 @@ class Handler(Enum):
     PLUGIN_CONFIG = "plugin_config"
     PLUGIN_MANAGEMENT = "plugin_management"
     DESKTOP_PRESENCE = "desktop_presence"
+    PROCESS_CONTROL = "process_control"
 
 
 class OwnerRouting(Enum):
@@ -54,6 +55,53 @@ class MethodPolicy:
 _DEFAULT_POLICY = MethodPolicy()
 
 METHOD_POLICIES: dict[str, MethodPolicy] = {
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.READ_ONLY,
+            admission_exempt=True,
+            handler=Handler.PROCESS_CONTROL,
+        )
+        for method in (
+            "instance.info",
+            "instance.host.status",
+            "instance.host.operation",
+            "instance.host.prepare",
+            "diagnostics.operation",
+            "diagnostics.release",
+        )
+    },
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.PLUGIN_TRANSPORT,
+            admission_exempt=True,
+            handler=Handler.PROCESS_CONTROL,
+        )
+        for method in (
+            "instance.host.update.check",
+            "instance.host.backend.restart",
+            "instance.host.application.relaunch",
+            "instance.host.update.install",
+            "diagnostics.export",
+            "resources.borrowLocal",
+            "resources.releaseLocal",
+        )
+    },
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.READ_ONLY,
+            admission_exempt=True,
+            handler=Handler.PLUGIN_CONFIG,
+        )
+        for method in ("plugin.config.read", "plugin.config.operation")
+    },
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.SETTINGS_APPLY,
+            admission_exempt=True,
+            handler=Handler.PLUGIN_CONFIG,
+        )
+        for method in ("plugin.config.patch", "plugin.config.patchLocal")
+    },
     **{
         method: MethodPolicy(
             concurrency=Concurrency.READ_ONLY,
@@ -82,6 +130,7 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
             "remote.pairing.create",
             "remote.devices.revoke",
             "remote.check",
+            "remote.operation",
         )
     },
     **{
@@ -124,6 +173,33 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
         admission_exempt=True,
         handler=Handler.PLUGIN_MANAGEMENT,
     ),
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.READ_ONLY,
+            admission_exempt=True,
+            handler=Handler.PLUGIN_MANAGEMENT,
+        )
+        for method in (
+            "plugins.catalog",
+            "plugins.operation",
+            "plugins.packages.describe",
+        )
+    },
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.SETTINGS_APPLY,
+            admission_exempt=True,
+            handler=Handler.PLUGIN_MANAGEMENT,
+        )
+        for method in (
+            "plugins.enable",
+            "plugins.trust.confirm",
+            "plugins.packages.preview",
+            "plugins.packages.confirm",
+            "plugins.packages.cancel",
+            "plugins.packages.uninstall",
+        )
+    },
     "plugins.setEnabled": MethodPolicy(
         # 同样复用设置事务自己的串行锁：启停一律走一次完整的生成代切换
         concurrency=Concurrency.SETTINGS_APPLY,

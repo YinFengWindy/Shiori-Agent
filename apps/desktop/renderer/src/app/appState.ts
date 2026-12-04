@@ -1,6 +1,7 @@
 import type { SettingsSectionId } from "../settings/SettingsSidebar";
 import type { SessionPayload } from "@yinfengwindy/shiori-sdk";
 import type { AppMainView } from "../shared/types";
+import type { PluginConfigTarget } from "../../../../client/src/plugins/pluginConfigController";
 
 export const sidebarMinWidth = 220;
 export const sidebarMaxWidth = 400;
@@ -35,6 +36,10 @@ export type NavigationEntry = {
    * section was open, not which of its subtabs.
    */
   settingsSubsection: string;
+  /** Exact public destination; configuration values and editor identities never enter history. */
+  pluginConfig?: PluginConfigTarget;
+  /** Exact catalog details destination, including explicitly unavailable old entries. */
+  pluginEntryRef?: string;
 };
 
 export type WorkspaceFeedback = {
@@ -88,6 +93,10 @@ export function navigationEntriesEqual(left: NavigationEntry, right: NavigationE
     && left.activeRoleId === right.activeRoleId
     && left.settingsSection === right.settingsSection
     && left.settingsSubsection === right.settingsSubsection
+    && left.pluginConfig?.epoch === right.pluginConfig?.epoch
+    && left.pluginConfig?.candidateRef === right.pluginConfig?.candidateRef
+    && left.pluginConfig?.schemaRevision === right.pluginConfig?.schemaRevision
+    && left.pluginEntryRef === right.pluginEntryRef
   );
 }
 

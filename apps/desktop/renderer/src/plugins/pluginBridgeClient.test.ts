@@ -7,12 +7,15 @@ it("preserves candidate identity and structured admission diagnostics from the b
   const client = createPluginBridgeClient(async ({ method }) => ({
     id: "1", type: "response", method, error: null, payload: { plugins: [{
       id: "demo", candidate_id: "workspace/demo", source: "workspace", directory: "C:/workspace/plugins/demo",
+      candidate_ref: "opaque-candidate", trust_ref: "opaque-trust",
       name: "demo", version: "1.0.0", description: "", enabled: true, can_toggle: false,
       state: "CONFLICT", error: "conflict", diagnostic, has_config_schema: false, supports_hot_unload: true, channels: [],
     }] },
   }));
   const [plugin] = await client.listPlugins();
   assert.equal(plugin.candidateId, "workspace/demo");
+  assert.equal(plugin.candidateRef, "opaque-candidate");
+  assert.equal(plugin.trustRef, "opaque-trust");
   assert.equal(plugin.source, "workspace");
   assert.equal(plugin.directory, "C:/workspace/plugins/demo");
   assert.equal(plugin.canToggle, false);
@@ -21,6 +24,26 @@ it("preserves candidate identity and structured admission diagnostics from the b
   // one the backend has not yet started tracking) must default to empty,
   // never undefined — callers compare its length directly.
   assert.deepEqual(plugin.pendingRendererKinds, []);
+});
+
+it("atomic private config saves retain full stored references and reject a malformed receipt", async () => {
+  let stored: Record<string, unknown> = { reference: "${SYNTHETIC_KEY}", untouched: 7 };
+  let malformed = false;
+  const client = createPluginBridgeClient(async ({ method, payload }) => {
+    assert.equal(method, "plugin.config.patchLocal");
+    assert.equal(payload.plugin_id, "demo");
+    assert.equal(typeof payload.operation_id, "string");
+    assert.ok(payload.patch && typeof payload.patch === "object");
+    stored = { ...stored, ...payload.patch };
+    return { id: "reply", type: "response", method, error: null, payload: malformed ? { changed: true } : {
+      plugin_id: "demo", values: stored, env_status: { reference: "set" }, generation: 3, changed: true, reloaded_plugins: ["demo"],
+    } };
+  });
+  const saved = await client.patchConfig("demo", { enabled_option: true }, { operationId: "original-op" });
+  assert.deepEqual(saved.values, { reference: "${SYNTHETIC_KEY}", untouched: 7, enabled_option: true });
+  assert.deepEqual(saved.reloaded_plugins, ["demo"]);
+  malformed = true;
+  await assert.rejects(client.patchConfig("demo", { enabled_option: false }, { operationId: "next-op" }), /响应格式无效/);
 });
 
 it("surfaces pendingRendererKinds verbatim when the backend reports them (#262 AC1)", async () => {

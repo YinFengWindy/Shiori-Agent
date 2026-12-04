@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from uuid import uuid4
 from typing import TYPE_CHECKING
 
 from bootstrap.runtime.generations import RuntimeLease
@@ -24,6 +25,13 @@ class RuntimeDispatcher:
 
     def __init__(self, app: AppRuntime) -> None:
         self._app = app
+        self._accepted_activity: dict[asyncio.Task, tuple[str, str | None, str]] = {}
+
+    def activity_snapshot(self) -> tuple:
+        """Accepted intake waiting for earlier work, owned by the actual task group."""
+        return tuple(
+            value for task, value in self._accepted_activity.items() if not task.done()
+        )
 
     async def run(self) -> None:
         """Preserve each chat's order without serializing unrelated pacing waits.
@@ -120,6 +128,18 @@ class RuntimeDispatcher:
                         )
                     )
                     tails[key] = task
+                    self._accepted_activity[task] = (
+                        uuid4().hex,
+                        (
+                            str(origin.metadata.get("role_id") or "") or None
+                            if origin is not None
+                            else None
+                        ),
+                        "queued",
+                    )
+                    task.add_done_callback(
+                        lambda done: self._accepted_activity.pop(done, None)
+                    )
                     task.add_done_callback(
                         lambda done, key=key: self._forget_tail(tails, key, done)
                     )
@@ -177,6 +197,10 @@ class RuntimeDispatcher:
                     asyncio.gather(*background, return_exceptions=True)
                 )
             bus = self._app.bus
+            task = asyncio.current_task()
+            if task in self._accepted_activity:
+                identity, role_id, _state = self._accepted_activity[task]
+                self._accepted_activity[task] = identity, role_id, "running"
             assert bus is not None
             try:
                 with (

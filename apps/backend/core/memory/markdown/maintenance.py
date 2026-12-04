@@ -191,6 +191,14 @@ class MarkdownMemoryMaintenance:
             )
             await asyncio.sleep(0)
 
+    def activity_snapshot(self) -> tuple:
+        """Actual maintenance runners and queued continuation counts only."""
+        return tuple(
+            (id(task), key, len(self._maintenance_queues.get(key, ())))
+            for key, task in self._maintenance_tasks.items()
+            if not task.done()
+        )
+
     def on_turn_committed(self, event: TurnCommitted) -> None:
         extra = event.extra or {}
         # 群友回合只是不给引擎抽取，整理照常触发，由整理按发送者拆段。

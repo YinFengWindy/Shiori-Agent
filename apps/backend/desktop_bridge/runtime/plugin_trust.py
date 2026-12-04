@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -120,24 +121,44 @@ class RuntimePluginTrust:
         return original.manifest.id
 
     async def confirm(
-        self, payload: dict[str, Any], *, prepare_service, publish_service
+        self,
+        payload: dict[str, Any],
+        *,
+        prepare_service,
+        publish_service,
+        resolve_target: Callable[[], PluginRecord] | None = None,
+        fingerprint_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Approve exact bytes and optionally enable; trust-only preserves disabled state."""
-        candidate_id, fingerprint = payload.get("candidate_id"), payload.get(
+        raw_candidate, raw_fingerprint = payload.get("candidate_id"), payload.get(
             "fingerprint"
         )
         enable = payload.get("enable", False)
         if (
-            not isinstance(candidate_id, str)
-            or not isinstance(fingerprint, str)
-            or type(enable) is not bool
-        ):
+            resolve_target is None
+            and (
+                not isinstance(raw_candidate, str)
+                or not isinstance(raw_fingerprint, str)
+            )
+        ) or type(enable) is not bool:
             raise RuntimeApplyError(
                 "runtime_invalid_request", "缺少插件候选目录或内容指纹"
             )
+        candidate_id: str = raw_candidate if isinstance(raw_candidate, str) else ""
+        fingerprint: str = raw_fingerprint if isinstance(raw_fingerprint, str) else ""
+
+        def candidate() -> PluginRecord:
+            nonlocal candidate_id, fingerprint
+            if resolve_target is not None:
+                record = resolve_target()
+                candidate_id, fingerprint = (
+                    record.candidate_id,
+                    record.fingerprint or "",
+                )
+            return self._candidate(candidate_id, fingerprint)
 
         def derive(text: str) -> str:
-            original = self._candidate(candidate_id, fingerprint)
+            original = candidate()
             if not enable:
                 return text
             plugin_id = original.manifest.id
@@ -153,7 +174,7 @@ class RuntimePluginTrust:
 
         async def prepare_admission() -> str | None:
             nonlocal admitted_plugin, activation_requested
-            original = self._candidate(candidate_id, fingerprint)
+            original = candidate()
             activation_requested = enable or plugin_enabled(
                 original.manifest,
                 self._app.config.plugins.get(original.manifest.id, {}),
@@ -164,19 +185,25 @@ class RuntimePluginTrust:
         try:
             result = await finish_started(
                 self._settings.apply(
-                    {"operation_id": operation_id},
+                    {
+                        "operation_id": operation_id,
+                        **{
+                            key: payload[key]
+                            for key in ("expected_epoch", "expected_generation")
+                            if key in payload
+                        },
+                    },
                     prepare_service=prepare_service,
                     publish_service=publish_service,
                     derive=DerivedWrite(
                         build_config_toml=derive,
-                        fingerprint_payload={
+                        fingerprint_payload=fingerprint_payload
+                        or {
                             "trust": candidate_id,
                             "fingerprint": fingerprint,
                             "enable": enable,
                         },
-                        reload_plugin=self._candidate(
-                            candidate_id, fingerprint
-                        ).manifest.id,
+                        reload_plugin=lambda: candidate().manifest.id,
                         toggle=True,
                         prepare_plugin_admission=prepare_admission,
                     ),

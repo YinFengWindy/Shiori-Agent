@@ -1,89 +1,33 @@
-import { useRef, useState } from "react";
-import { useClientOverlay } from "../../../../client/src/navigation/ClientNavigation";
-import { Dialog } from "@base-ui/react/dialog";
-import {
-  type StandaloneSettingsSectionProps,
-  compactButtonSizeClass,
-  cx,
-  ghostButtonSurfaceClass,
-  settingsGroupStackClass,
-} from "@yinfengwindy/shiori-sdk";
-import { InlineError } from "../shared/feedback/InlineError";
-import { usePluginManagementController } from "./usePluginManagementController";
-import { PluginRow } from "./PluginRow";
-import { PluginGroupSection } from "./PluginGroupSection";
-import { PluginPackageDialogs } from "./PluginPackageDialogs";
-import { usePluginPackageController } from "./usePluginPackageController";
-import { PluginPackageToolbar } from "./PluginPackageToolbar";
-import { PluginRestartBanner } from "./PluginRestartBanner";
-import { PluginDetailsDialog } from "./PluginDetailsDialog";
-import { pluginDetailsCandidate } from "./pluginPackageState";
-import { groupPlugins, pluginProblem } from "./pluginPresentation";
+import { useSyncExternalStore } from "react";
+import { compactGhostButtonClass, type StandaloneSettingsSectionProps } from "@yinfengwindy/shiori-sdk";
+import { PluginManagementPage } from "../../../../client/src/plugins/PluginManagementPage";
+import { PluginSchemaSettingsSection } from "../../../../client/src/plugins/PluginSchemaSettingsSection";
+import { usePluginConfigState } from "../../../../client/src/plugins/usePluginConfig";
+import { ClientNotice } from "../../../../client/src/feedback/ClientNotice";
+import { useDesktopInstanceOwner } from "../settings/DesktopInstanceContext";
+import { useDesktopPluginOwners } from "./DesktopPluginManagementContext";
+import { getPluginRosterSnapshot, isPluginEnabled, subscribePluginEnabledState } from "./pluginEnabledStateStore";
 import { pluginUiRegistry } from "./pluginUiRegistry";
+import { requestPluginTrust } from "./requestPluginTrust";
 
-/** The parent settings section every plugin's own settings page nests under. */
-const PLUGINS_SECTION_ID = "plugins";
-
-/**
- * Settings.section entry: lists every discovered plugin, grouped into
- * 功能 / 渠道 / 系统组件, and lets each be hot enabled/disabled. A plugin
- * with its own settings (a nested 「插件」 subsection) gets a 「设置」
- * action that opens that page through `onSelectSubsection`.
- */
+/** Native custom settings stay live beside the same complete portable management page. */
 export function PluginManagementSection({ onSelectSubsection }: Partial<StandaloneSettingsSectionProps> = {}) {
-  const { plugins, error, errorDetail, pendingIds, setEnabled, reload, runMutation, requestTrust } = usePluginManagementController();
-  const packages = usePluginPackageController(runMutation);
-  const [detailsCandidateId, setDetailsCandidateId] = useState<string | null>(null);
-  const detailsPopupRef = useRef<HTMLDivElement>(null);
-  const details = pluginDetailsCandidate(plugins, detailsCandidateId);
-  const dialogError = error ? [error, errorDetail].filter(Boolean).join("\n") : "";
-  const busy = packages.busy || pendingIds.size > 0;
-  useClientOverlay(details !== null, { dismiss: () => setDetailsCandidateId(null), canDismiss: () => !busy });
-
-  if (error && !plugins) {
-    return (
-      <InlineError
-        persona="pluginsLoadFailed"
-        message={error} detail={errorDetail}
-        actions={<button type="button" className={cx(ghostButtonSurfaceClass, compactButtonSizeClass)} onClick={() => void reload()}>重新加载</button>}
-      />
-    );
-  }
-  if (!plugins) {
-    return <div className="text-sm text-ink-muted">正在加载插件列表…</div>;
-  }
-  // Only an enabled plugin's settings page is reachable (SettingsPage filters nested pages the same way).
-  const settingsOpener = (pluginId: string, enabled: boolean) => (
-    onSelectSubsection && enabled && pluginUiRegistry.getSettingsSubsection(PLUGINS_SECTION_ID, pluginId)
-      ? () => onSelectSubsection(pluginId)
-      : undefined
-  );
-  return (
-    <Dialog.Root open={details !== null} onOpenChange={(open) => { if (!open && !busy) setDetailsCandidateId(null); }}>
-    <PluginRestartBanner plugins={plugins} />
-    <PluginPackageToolbar busy={busy} onInstall={() => void packages.pickPackage()} />
-    {error ? <InlineError className="mb-4" message={error} detail={errorDetail} /> : null}
-    <div className={settingsGroupStackClass}>
-      {groupPlugins(plugins).map((group) => (
-        <PluginGroupSection key={group.category} group={group} problemCount={group.plugins.filter((plugin) => pluginProblem(plugin)).length}>
-          {group.plugins.map((plugin) => (
-            <PluginRow
-              key={plugin.candidateId}
-              plugin={plugin}
-              pending={packages.busy || pendingIds.has(plugin.id)}
-              onToggle={(enabled) => void setEnabled(plugin.id, enabled)}
-              onTrust={() => requestTrust(plugin)}
-              onOpenDetails={() => setDetailsCandidateId(plugin.candidateId)}
-              onOpenSettings={settingsOpener(plugin.id, plugin.enabled)}
-            />
-          ))}
-        </PluginGroupSection>
-      ))}
-    </div>
-    <PluginDetailsDialog plugin={details} busy={busy} error={dialogError} popupRef={detailsPopupRef}
-      onUpdate={() => { if (details) void packages.pickPackage(details); }}
-      onUninstall={() => { if (details) packages.requestUninstall(details); }} />
-    <PluginPackageDialogs controller={packages} error={dialogError} detailsPopupRef={detailsPopupRef} />
-    </Dialog.Root>
-  );
+  const { catalog, packages, config, configTarget, selectedEntryRef, selectEntry, openConfig } = useDesktopPluginOwners();
+  const instance = useDesktopInstanceOwner(), state = usePluginConfigState(config);
+  const roster = useSyncExternalStore(subscribePluginEnabledState, getPluginRosterSnapshot);
+  if (configTarget) return <div className="grid gap-4">
+    <button type="button" className={compactGhostButtonClass} onClick={() => onSelectSubsection?.("list")}>返回插件列表</button>
+    <PluginSchemaSettingsSection owner={config} target={configTarget} />
+  </div>;
+  return <>
+    <ClientNotice tone="error" message={state.error} />
+    <PluginManagementPage catalog={catalog} packages={packages} instance={instance} selectedEntryRef={selectedEntryRef}
+      onSelectEntry={entryRef => { void selectEntry(entryRef); }} onOpenConfig={entry => { void openConfig(entry); }}
+      onRequestTrust={(entry, enable) => { void requestPluginTrust(entry, enable); }}
+      nativeSettings={entry => {
+        const candidate = roster?.find(plugin => plugin.candidateRef === entry.candidate_ref && plugin.trustRef === entry.trust_ref && plugin.id === entry.plugin_id);
+        const native = candidate && isPluginEnabled(candidate.id) ? pluginUiRegistry.getSettingsSubsection("plugins", candidate.id) : undefined;
+        return native && onSelectSubsection ? { onOpen: () => onSelectSubsection(native.id), label: "设置" } : null;
+      }} />
+  </>;
 }

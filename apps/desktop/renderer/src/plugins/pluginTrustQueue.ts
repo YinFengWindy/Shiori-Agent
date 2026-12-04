@@ -1,7 +1,7 @@
 import type { PluginSummary } from "./pluginBridgeClient";
 
 const storageKey = "shiori.pluginTrustDismissals.v1";
-type TrustRequest = { plugin: PluginSummary; enable: boolean; operationId: string };
+type TrustRequest = { plugin: PluginSummary; enable: boolean; operationId: string; submitted: boolean };
 type TrustSnapshot = { request: TrustRequest | null; busy: boolean; error: string; stale: boolean };
 const empty: TrustSnapshot = { request: null, busy: false, error: "", stale: false };
 
@@ -46,7 +46,7 @@ export class PluginTrustQueue {
     const request = this.snapshot.request;
     if (request && !this.snapshot.busy) {
       const current = plugins.find((plugin) => plugin.candidateId === request.plugin.candidateId);
-      if (current?.trusted && !current.canTrust && current.contentFingerprint === request.plugin.trustFingerprint) {
+      if (!request.submitted && current?.trusted && !current.canTrust && current.contentFingerprint === request.plugin.trustFingerprint) {
         this.update(empty);
       } else if (!current || pluginTrustKey(current) !== pluginTrustKey(request.plugin) || !current.canTrust) {
         if (!this.snapshot.stale) this.update({ ...this.snapshot, stale: true, error: "插件内容或状态已变化，请取消后重新确认。" });
@@ -58,7 +58,7 @@ export class PluginTrustQueue {
   /** Manual retry ignores a previous dismissal; enabling is a separate explicit intent. */
   request(plugin: PluginSummary, enable = false) {
     if (this.snapshot.busy || !plugin.canTrust || !plugin.trustFingerprint) return;
-    this.update({ request: { plugin, enable, operationId: crypto.randomUUID() }, busy: false, error: "", stale: false });
+    this.update({ request: { plugin, enable, operationId: crypto.randomUUID(), submitted: false }, busy: false, error: "", stale: false });
   }
 
   /** Cancel only this candidate, retaining it for a later manual retry or app launch. */
@@ -72,11 +72,18 @@ export class PluginTrustQueue {
   /** Claim one confirmation so double clicks cannot issue concurrent writes. */
   begin() {
     if (!this.snapshot.request || this.snapshot.busy || this.snapshot.stale) return null;
-    this.update({ ...this.snapshot, busy: true, error: "" });
+    this.update({ ...this.snapshot, request: { ...this.snapshot.request, submitted: true }, busy: true, error: "" });
     return this.snapshot.request;
   }
 
-  /** A failed/unknown result stays visible; retry uses the same operation identity. */
+  /** Read the original receipt or saved grant even when the candidate has since changed. */
+  beginRecovery() {
+    if (!this.snapshot.request || this.snapshot.busy) return null;
+    this.update({ ...this.snapshot, request: { ...this.snapshot.request, submitted: true }, busy: true, error: "" });
+    return this.snapshot.request;
+  }
+
+  /** A failed/unknown result stays visible; only its original receipt can acknowledge it. */
   fail(error: string) {
     this.update({ ...this.snapshot, busy: false, error });
     this.synchronize(this.plugins);

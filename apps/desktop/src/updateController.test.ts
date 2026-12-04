@@ -38,7 +38,7 @@ test("development builds expose version without creating an update engine", asyn
   assert.equal(controller.getState().currentVersion, "0.2.0");
   assert.equal(controller.getState().phase, "unsupported");
   await assert.rejects(controller.check(), /开发模式/);
-  assert.throws(() => controller.install(), /尚未下载完成/);
+  assert.throws(() => controller.install(info.version), /尚未下载完成/);
 });
 
 test("startup and manual checks share one request and expose current status", async () => {
@@ -61,12 +61,12 @@ test("download progress survives manual checks and installation requires a ready
   assert.equal(controller.getState().latestVersion, "0.3.0");
   await controller.check();
   assert.equal(engine.checks, 0);
-  assert.throws(() => controller.install(), /尚未下载完成/);
+  assert.throws(() => controller.install(info.version), /尚未下载完成/);
   engine.emit("update-downloaded", info);
-  controller.install();
+  controller.install(info.version);
   assert.deepEqual(engine.installs, [[false, true]]);
   assert.equal(controller.getState().phase, "installing");
-  assert.throws(() => controller.install(), /尚未下载完成/);
+  assert.throws(() => controller.install(info.version), /尚未下载完成/);
   controller.dispose();
   assert.equal(engine.listenerCount("download-progress"), 0);
 });
@@ -139,12 +139,31 @@ test("retrying installation retains the ready installer", () => {
   const { controller } = fixture(engine);
   engine.emit("update-downloaded", info);
   engine.quitAndInstall = () => { throw new Error("installer failed"); };
-  assert.throws(() => controller.install(), /installer failed/);
+  assert.throws(() => controller.install(info.version), /installer failed/);
   assert.equal(controller.getState().errorPhase, "installing");
+  const failedInstallation = controller.getState();
+  assert.throws(() => controller.install("0.4.0"), /版本已改变/);
+  assert.equal(controller.getState(), failedInstallation);
   engine.quitAndInstall = () => { engine.installs.push([false, true]); };
-  controller.install();
+  controller.install(info.version);
   assert.equal(engine.installs.length, 1);
   assert.equal(engine.checks, 0);
+});
+
+test("installation rejects a downloaded version different from the confirmed version without changing state", () => {
+  const engine = new FakeUpdater();
+  const { controller } = fixture(engine);
+  engine.emit("update-downloaded", info);
+  const confirmedVersion = info.version;
+  engine.emit("update-downloaded", { ...info, version: "0.4.0" });
+  const newerDownload = controller.getState();
+  assert.throws(() => controller.install(""), /版本已改变/);
+  assert.throws(() => controller.install(confirmedVersion), /版本已改变/);
+  assert.equal(controller.getState(), newerDownload);
+  assert.deepEqual(engine.installs, []);
+  controller.install("0.4.0");
+  assert.equal(controller.getState().phase, "installing");
+  assert.deepEqual(engine.installs, [[false, true]]);
 });
 
 for (const code of [undefined, "ECONNRESET", "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND", "ERR_UPDATER_INVALID_UPDATE_INFO", "ERR_UPDATER_NO_FILES_PROVIDED"]) {
@@ -171,7 +190,7 @@ for (const phase of ["downloading", "installing"] as const) {
     engine.emit("update-available", info);
     if (phase === "installing") {
       engine.emit("update-downloaded", info);
-      controller.install();
+      controller.install(info.version);
     }
     const error = noPublishedVersionsError();
     engine.emit("error", error);
@@ -186,7 +205,7 @@ test("the empty-channel code remains a failure when installation throws", () => 
   const error = noPublishedVersionsError();
   engine.emit("update-downloaded", info);
   engine.quitAndInstall = () => { throw error; };
-  assert.throws(() => controller.install(), (actual) => actual === error);
+  assert.throws(() => controller.install(info.version), (actual) => actual === error);
   assert.equal(controller.getState().phase, "error");
   assert.deepEqual(errors, [error]);
 });

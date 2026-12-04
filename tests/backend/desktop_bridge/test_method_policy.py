@@ -65,7 +65,14 @@ def test_dedicated_handlers_cover_exactly_the_settings_and_role_task_methods():
         "models.test",
     }
     assert role_tasks == {"roles.tasks.list", "roles.tasks.cancel"}
-    assert plugin_config == {"plugin.config.get", "plugin.config.set"}
+    assert plugin_config == {
+        "plugin.config.get",
+        "plugin.config.set",
+        "plugin.config.read",
+        "plugin.config.patch",
+        "plugin.config.patchLocal",
+        "plugin.config.operation",
+    }
     assert method_policy("runtime.apply").concurrency is Concurrency.SETTINGS_APPLY
     assert method_policy("plugin.config.set").concurrency is Concurrency.SETTINGS_APPLY
 

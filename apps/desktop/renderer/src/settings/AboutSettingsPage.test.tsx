@@ -2,192 +2,105 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
 import type { DesktopUpdateApi, DesktopUpdateState } from "../../../src/updateContract.js";
+import { createInstanceController } from "../../../../client/src/instance/instanceController";
+import { createDiagnosticsController } from "../../../../client/src/diagnostics/diagnosticsController";
+import { roleHarness, testHost } from "../../../../client/src/roles/roleTestHarness";
+import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
+import { HostActionConfirmation } from "../../../../client/src/instance/HostActionConfirmation";
+import { mountWithClientNavigation as mountTestComponent } from "../shared/testing/clientNavigation";
 import { appearancePrefsStorageKey } from "../shared/appearancePrefs";
-import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { resetAppearancePrefsCache } from "../shared/useAppearancePrefs";
+import { DesktopInstanceProvider } from "./DesktopInstanceContext";
 import { AboutSettingsPage } from "./AboutSettingsPage";
 
-test("the visible update action checks, reports progress and installs only a ready update", async () => {
-  const view = await mountTestComponent(null);
-  let notify!: (state: DesktopUpdateState) => void;
-  let checks = 0;
-  let installs = 0;
-  const opened: string[] = [];
-  const snapshot: DesktopUpdateState = { revision: 0, currentVersion: "0.2.0", phase: "idle", latestVersion: null, progress: 0, error: null };
-  const api: DesktopUpdateApi = {
-    getState: async () => snapshot,
-    check: async () => { checks += 1; return { ...snapshot, revision: 1, phase: "current" }; },
-    install: async () => { installs += 1; },
-    onState: (listener) => { notify = listener; return () => undefined; },
-  };
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: {
-    updates: api,
-    openExternal: async (url: string) => { opened.push(url); return { ok: true, error: null }; },
-  } });
-  try {
-    await view.render(<AboutSettingsPage />);
-    assert.match(view.container.textContent ?? "", /当前版本 v0.2.0/);
-    const button = view.container.querySelector("button");
-    assert.ok(button);
-    await act(async () => button.click());
-    assert.equal(checks, 1);
-    assert.match(view.container.textContent ?? "", /已是最新版本/);
-    await act(async () => notify({ ...snapshot, revision: 2, phase: "downloading", latestVersion: "0.3.0", progress: 45 }));
-    assert.equal(button.disabled, true);
-    assert.equal(view.container.querySelector("progress")?.value, 45);
-    await act(async () => notify({ ...snapshot, revision: 3, phase: "downloaded", latestVersion: "0.3.0", progress: 100 }));
-    assert.equal(button.textContent?.trim(), "重启并安装");
-    assert.equal(button.disabled, false);
-    await act(async () => button.click());
-    assert.equal(installs, 1);
-    for (const link of Array.from(view.container.querySelectorAll("a"))) await act(async () => link.click());
-    assert.deepEqual(opened, [
-      "https://github.com/YinFengWindy/Shiori-Agent/releases/latest",
-      "https://github.com/YinFengWindy/Shiori-Agent",
-      "mailto:3174898512@qq.com",
-    ]);
-  } finally { await view.cleanup(); }
-});
-
-test("renders no heading of its own, and its first content block carries no top margin", async () => {
-  // The "关于" heading and its spacing are the shared SettingsSubsectionNav
-  // header's job when this component is mounted through SettingsPage (issue
-  // #230) — this component must neither render a competing heading nor
-  // stack its own top margin on top of the header's, which briefly
-  // regressed 「关于」 to more space under its title than every other
-  // section (issue #230 review).
-  const view = await mountTestComponent(null);
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: {
-    updates: {
-      getState: async () => ({ revision: 0, currentVersion: "0.2.0", phase: "unsupported", latestVersion: null, progress: 0, error: null }),
-      onState: () => () => undefined,
-    },
-  } });
-  try {
-    await view.render(<AboutSettingsPage />);
-    assert.equal(view.container.querySelector("h2"), null);
-    const root = view.container.querySelector('[data-testid="about-settings"]')!;
-    const content = root.firstElementChild as HTMLElement;
-    assert.ok(content, "expected AboutSettingsPage to render content");
-    assert.equal(content.className.includes("mt-8"), false, "must not add its own top margin above the shared header's");
-  } finally { await view.cleanup(); }
-});
-
-test("failed status loading remains retryable", async () => {
-  const view = await mountTestComponent(null);
-  const api: DesktopUpdateApi = {
-    getState: async () => { throw new Error("connection lost"); },
-    check: async () => ({ revision: 1, currentVersion: "0.2.0", phase: "current", latestVersion: null, progress: 0, error: null }),
-    install: async () => undefined,
-    onState: () => () => undefined,
-  };
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: { updates: api } });
-  try {
-    await view.render(<AboutSettingsPage />);
-    assert.match(view.container.querySelector('[role="alert"]')?.textContent ?? "", /更新状态读取失败/);
-    const button = view.container.querySelector("button");
-    assert.ok(button);
-    assert.equal(button.disabled, false);
-    await act(async () => button.click());
-    assert.equal(view.container.querySelector('[role="alert"]'), null);
-    assert.match(view.container.textContent ?? "", /已是最新版本/);
-  } finally { await view.cleanup(); }
-});
-
-test("puts 吟风 beside the version card with the 看板娘 on, and leaves the page plain with it off", async () => {
+function button(text: string) {
+  const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent?.trim() === text);
+  assert.ok(found, `missing button ${text}`); return found;
+}
+async function fixture(connected = true, mascot = true) {
   resetAppearancePrefsCache();
-  const view = await mountTestComponent(null);
-  const api: DesktopUpdateApi = {
-    getState: async () => ({ revision: 0, currentVersion: "0.2.0", phase: "idle", latestVersion: null, progress: 0, error: null }),
-    check: async () => ({ revision: 1, currentVersion: "0.2.0", phase: "current", latestVersion: null, progress: 0, error: null }),
-    install: async () => undefined,
-    onState: () => () => undefined,
-  };
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: { updates: api } });
-  try {
-    await view.render(<AboutSettingsPage />);
-    const mascot = view.container.querySelector('[data-testid="about-mascot"]');
-    assert.ok(mascot?.querySelector('[aria-label="应用更新"]'), "the version card sits inside her layout");
-    // A check she sees finish gets her 「已是最新」 line.
-    await act(async () => view.container.querySelector<HTMLButtonElement>("button")?.click());
-    assert.match(mascot?.textContent ?? "", /已经是最新的啦/);
-  } finally { await view.cleanup(); }
-
-  resetAppearancePrefsCache();
-  const plain = await mountTestComponent(null);
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: { updates: api } });
-  window.localStorage.setItem(appearancePrefsStorageKey, JSON.stringify({ version: 1, backdropMotion: true, mascot: false }));
-  try {
-    await plain.render(<AboutSettingsPage />);
-    assert.equal(plain.container.querySelector('[data-testid="about-mascot"]'), null);
-    assert.ok(plain.container.querySelector('[aria-label="应用更新"]'));
-  } finally {
-    await plain.cleanup();
-    resetAppearancePrefsCache();
+  const harness = roleHarness();
+  harness.services.sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
+  const instance = createInstanceController(harness.services);
+  const opened: string[] = [], installs: string[] = [];
+  let checks = 0, notify!: (state: DesktopUpdateState) => void;
+  const localState: DesktopUpdateState = { revision: 0, currentVersion: "0.2.0", phase: "idle", latestVersion: null, progress: 0, error: null };
+  const updates: DesktopUpdateApi = { getState: async () => localState, onState: listener => { notify = listener; return () => undefined; },
+    check: async () => { checks++; return { ...localState, revision: 1, phase: "current" }; }, install: async version => { installs.push(version); } };
+  const host = testHost({ openExternal: async url => { opened.push(url); } });
+  const diagnostics = createDiagnosticsController(harness.services, host, instance);
+  const status = { available: true, host_ref: "host", host_epoch: "main", update: { host_epoch: "main", revision: 1,
+    current_version: "0.2.0", latest_version: "0.3.0", phase: "downloaded", progress: 100, error_code: null, error_phase: null } };
+  if (connected) {
+    instance.connect(true);
+    (await harness.next("instance.info")).ok({ instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: 7,
+      backend: { version: "backend-version", build_id: null }, connection: { authority: "local_owner", device_id: null },
+      host: { host_ref: "host", host_epoch: "main", platform: "win32", version: "0.2.0", available: true,
+        capabilities: ["backend.restart", "application.relaunch", "update.check", "update.install"] } });
+    (await harness.next("instance.host.status")).ok(status);
+    await new Promise<void>(resolve => setImmediate(resolve));
   }
-});
-
-for (const [errorPhase, label, expectedCommand] of [
-  ["checking", "重新检查", "check"], ["downloading", "重新下载", "check"], ["installing", "重试安装", "install"],
-] as const) {
-  test(`update recovery for ${errorPhase} labels and invokes the matching action`, async () => {
-    const view = await mountTestComponent(null);
-    const calls: string[] = [];
-    const state: DesktopUpdateState = { revision: 1, currentVersion: "0.2.0", phase: "error", errorPhase, error: "更新操作失败", errorDetail: "technical cause", latestVersion: "0.3.0", progress: 0 };
-    Object.defineProperty(window, "miraDesktop", { configurable: true, value: { updates: {
-      getState: async () => state, onState: () => () => undefined,
-      check: async () => { calls.push("check"); return state; }, install: async () => { calls.push("install"); },
-    } } });
-    try {
-      await view.render(<AboutSettingsPage />);
-      const action = Array.from(view.container.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
-      assert.ok(action);
-      await act(async () => action.click());
-      assert.deepEqual(calls, [expectedCommand]);
-      assert.doesNotMatch(view.container.textContent ?? "", /technical cause/);
-    } finally { await view.cleanup(); }
-  });
+  const view = await mountTestComponent(null, { windowGlobals: { miraDesktop: { updates } } });
+  if (!mascot) window.localStorage.setItem(appearancePrefsStorageKey, JSON.stringify({ version: 1, backdropMotion: true, mascot: false }));
+  const render = () => view.render(<ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}>
+    <AboutSettingsPage /><HostActionConfirmation owner={instance.actions} />
+  </DesktopInstanceProvider></ClientHostProvider>);
+  return { ...harness, instance, view, render, status, updates, opened, installs, checks: () => checks, notify: (state: DesktopUpdateState) => notify(state), localState,
+    cleanup: async () => { await view.cleanup(); diagnostics.dispose(); instance.dispose(); resetAppearancePrefsCache(); } };
 }
 
-test("copies the official QQ group number and reveals its QR code", async () => {
-  const view = await mountTestComponent(null);
-  const written: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText: async (text: string) => { written.push(text); } },
-  });
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: { updates: {
-    getState: async () => ({ revision: 0, currentVersion: "0.2.0", phase: "unsupported", latestVersion: null, progress: 0, error: null }),
-    onState: () => () => undefined,
-  } } });
+test("connected native About uses the common exact-version confirmation and the root's single dialog", async () => {
+  const f = await fixture();
   try {
-    await view.render(<AboutSettingsPage />);
-    assert.match(view.container.textContent ?? "", /QQ 群/);
-    assert.match(view.container.textContent ?? "", /1129810364/);
-    const copy = Array.from(view.container.querySelectorAll("button")).find((button) => button.textContent?.includes("复制"));
-    assert.ok(copy);
-    await act(async () => { copy.click(); });
-    assert.deepEqual(written, ["1129810364"]);
-    const qrAlt = "Shiori-Agent交流群二维码，群号 1129810364";
-    assert.equal(view.container.querySelector(`img[alt="${qrAlt}"]`), null);
-    const qr = Array.from(view.container.querySelectorAll("button")).find((button) => button.textContent?.includes("二维码"));
-    assert.ok(qr);
-    await act(async () => { qr.click(); });
-    const image = view.container.querySelector<HTMLImageElement>(`img[alt="${qrAlt}"]`);
-    assert.ok(image?.getAttribute("src")?.includes("shiori-qq-group-qr.png"));
-  } finally { await view.cleanup(); }
+    await f.render();
+    assert.ok(f.view.container.querySelector('[data-testid="about-mascot"] [aria-label="Windows 应用更新"]'));
+    assert.match(f.view.container.textContent ?? "", /backend-version/);
+    assert.equal(f.view.container.querySelector('[aria-label="本机更新救援"]'), null);
+    await act(async () => button("重启并安装").click());
+    const preparation = await f.next("instance.host.prepare");
+    assert.equal(preparation.payload.expected_version, "0.3.0");
+    await act(async () => preparation.ok({ confirmation_ref: "approval", activity_revision: "activity", activity: { revision: "activity", items: [] }, graceful_stop_ms: 5000, forced_stop_ms: 2000 }));
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+    assert.equal(button("重启并安装更新").disabled, true);
+    await act(async () => document.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!.click());
+    await act(async () => button("重启并安装更新").click());
+    const install = await f.next("instance.host.update.install");
+    assert.equal(install.payload.expected_version, "0.3.0");
+    assert.equal(install.payload.confirmation_ref, "approval");
+    assert.equal(install.payload.approval, "current_and_handoff");
+    await act(async () => install.ok({ operation_id: install.payload.operation_id, outcome: "handed_off" }));
+    assert.equal(f.checks(), 0); assert.deepEqual(f.installs, [], "connected actions never bypass the shared host owner");
+    for (const link of Array.from(f.view.container.querySelectorAll<HTMLAnchorElement>("a"))) await act(async () => link.click());
+    assert.deepEqual(f.opened, ["https://github.com/YinFengWindy/Shiori-Agent/releases/latest", "https://github.com/YinFengWindy/Shiori-Agent", "mailto:3174898512@qq.com"]);
+  } finally { await f.cleanup(); }
 });
 
-test("an empty update feed is a normal unavailable status instead of claiming latest", async () => {
-  const view = await mountTestComponent(null);
-  Object.defineProperty(window, "miraDesktop", { configurable: true, value: { updates: {
-    getState: async () => ({ revision: 1, currentVersion: "0.2.0", phase: "unavailable", latestVersion: null, progress: 0, error: null }),
-    onState: () => () => undefined,
-  } } });
+test("offline About retains actual local update progress and confirms the displayed install version", async () => {
+  const f = await fixture(false);
   try {
-    await view.render(<AboutSettingsPage />);
-    assert.match(view.container.textContent ?? "", /暂无可用更新/);
-    assert.doesNotMatch(view.container.textContent ?? "", /已是最新|已经是最新/);
-    assert.equal(view.container.querySelector('[role="alert"]'), null);
-  } finally { await view.cleanup(); }
+    await f.render();
+    const rescue = f.view.container.querySelector('[aria-label="本机更新救援"]'); assert.ok(rescue);
+    await act(async () => rescue.querySelector<HTMLButtonElement>("button")!.click());
+    assert.equal(f.checks(), 1);
+    await act(async () => f.notify({ ...f.localState, revision: 2, phase: "downloading", latestVersion: "0.3.0", progress: 45 }));
+    assert.equal(rescue.querySelector("progress")?.value, 45);
+    assert.equal(rescue.querySelector<HTMLButtonElement>("button")?.disabled, true);
+    await act(async () => f.notify({ ...f.localState, revision: 3, phase: "error", errorPhase: "installing", error: "更新安装失败", latestVersion: "0.3.0" }));
+    await act(async () => button("重试安装").click());
+    assert.deepEqual(f.installs, ["0.3.0"]);
+    assert.equal(f.pending.length, 0, "local rescue does not depend on backend RPC");
+  } finally { await f.cleanup(); }
+});
+
+test("native mascot preference and the common contact copy/QR controls remain available offline", async () => {
+  const f = await fixture(false, false), written: string[] = [];
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { written.push(text); } } });
+  try {
+    await f.render();
+    assert.equal(f.view.container.querySelector('[data-testid="about-mascot"]'), null);
+    await act(async () => button("复制").click());
+    assert.deepEqual(written, ["1129810364"]);
+    await act(async () => button("二维码").click());
+    assert.ok(f.view.container.querySelector('img[alt="Shiori-Agent交流群二维码，群号 1129810364"]'));
+  } finally { await f.cleanup(); }
 });

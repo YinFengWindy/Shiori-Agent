@@ -55,6 +55,18 @@ class PackageOperation:
     source_name: str = ""
     delete_data: bool = False
     error: str = ""
+    # Public preparation extends this same journal; old native journals remain readable.
+    caller_scope: str = ""
+    attachment_id: str = ""
+    preview_operation_id: str = ""
+    preview_fingerprint: str = ""
+    created_at: float = 0
+    expires_at: float = 0
+    expanded_bytes: int = 0
+    target_candidate_ref: str | None = None
+    public_trust_ref: str = ""
+    accepted_operation_id: str = ""
+    accepted_fingerprint: str = ""
 
 
 class PluginPackageStore:

@@ -79,12 +79,12 @@ function setup(overrides: {
 
   registerDesktopIpcHandlers(host, {
     pluginUiResources: overrides.pluginUiResources,
-    bridge: {
+    bridge: Object.assign(new EventEmitter(), {
       invoke: overrides.invoke ?? (async () => ({ payload: {} })),
       isRunning: () => true,
       getLastError: () => null,
       restart: async () => undefined,
-    },
+    }),
     localAssets: overrides.localAssets ?? {
       grantTrustedPayload: () => [],
       grantPath: () => null,
@@ -127,6 +127,8 @@ describe("desktop ipc window boundaries", () => {
     assert.equal(ipc.channels.handled.includes("desktop:settings-save"), false);
     await assert.rejects(ipc.invokeHandler("desktop:invoke", sender, { method: "runtime.status", payload: {} }), /结构化设置/);
     await assert.rejects(ipc.invokeHandler("desktop:invoke", sender, { method: "runtime.apply", payload: { config_toml: "private" } }), /结构化设置/);
+    await assert.rejects(ipc.invokeHandler("desktop:invoke", sender, { method: " runtime.status", payload: {} }), /请求方法无效/);
+    await assert.rejects(ipc.invokeHandler("desktop:invoke", sender, { method: "runtime.apply\t", payload: { config_toml: "private" } }), /请求方法无效/);
     assert.equal(forwarded.length, 0);
     const response = await ipc.invokeHandler("desktop:invoke", sender, {
       method: "sensevoice_asr.runtime.status", payload: { __plugin_context: { plugin_id: "sensevoice_asr", generation: "generation", owner: "owner" } },
@@ -238,6 +240,22 @@ describe("desktop ipc window boundaries", () => {
       assert.deepEqual(await ipc.invokeHandler("desktop:client-resource-save", ipc.windows.main.webContents, "export-resource"), { status: "cancelled" });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it("rejects noncanonical methods before main-only file guards while ordinary business remains available", async () => {
+    const ipc = setup({ invoke: async ({ method }) => {
+      assert.equal(method, "roles.list", "private file methods must never reach the bridge");
+      return { id: "roles", type: "response", method, error: null, payload: { roles: [] } };
+    } });
+    for (const method of ["files.importLocal", "resources.resolveLocal", "resources.borrowLocal", "resources.releaseLocal"]) {
+      await assert.rejects(ipc.invokeHandler("desktop:invoke", ipc.windows.main.webContents, { method, payload: { ref: "resource", lease_id: "lease", expected_epoch: "epoch" } }), /仅限原生文件适配器/);
+      await assert.rejects(ipc.invokeHandler("desktop:invoke", ipc.windows.main.webContents, { method: ` ${method}\n`, payload: {} }), /请求方法无效/);
+    }
+    for (const method of [null, "", " ", 1]) {
+      await assert.rejects(ipc.invokeHandler("desktop:invoke", ipc.windows.main.webContents, { method, payload: {} }), /请求方法无效/);
+    }
+    assert.deepEqual(await ipc.invokeHandler("desktop:invoke", ipc.windows.main.webContents, { method: "roles.list", payload: {} }), {
+      value: { id: "roles", type: "response", method: "roles.list", error: null, payload: { roles: [] } }, assets: [],
+    });
+  });
   it("relaunches the app for the main window but refuses the pet surface", async () => {
     const ipc = setup();
 
@@ -340,10 +358,10 @@ it("notifies onPluginDeactivated for exactly the plugin ids a fresh roster dropp
     dragFileIcon: "drag-icon.png",
   } as unknown as DesktopIpcHost;
   registerDesktopIpcHandlers(host, {
-    bridge: {
+    bridge: Object.assign(new EventEmitter(), {
       invoke: async ({ method }: { method: string }) => ({ id: "request", type: "response", method, error: null, payload: { plugins: roster } }),
       isRunning: () => true, getLastError: () => null, restart: async () => undefined,
-    },
+    }),
     localAssets: { grantTrustedPayload: () => [], grantPath: () => null, resolveReference: () => null },
     localAssetImportsRoot: "imports",
     openLocalAttachment: async () => ({ ok: true }),

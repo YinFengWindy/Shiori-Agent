@@ -64,6 +64,35 @@ async function mountHarness(roles: RoleRecord[] = []) {
 }
 
 describe("useNavigationHistory settings subtab memory (issue #230 AC 4)", () => {
+  it("restores the captured plugin candidate and schema instead of selecting a later same-ID configuration", async () => {
+    const { view, api } = await mountHarness(), openRole = async () => true;
+    const original = { epoch: "epoch", candidateRef: "candidate", schemaRevision: "original" };
+    const changed = { ...original, schemaRevision: "replacement" };
+    try {
+      await act(async () => api().openSettingsWorkspace("plugins", { subsectionId: "schema-plugin", pluginConfig: original }));
+      await act(async () => api().openChatView());
+      assert.equal(api().pluginConfigTarget, null);
+      assert.deepEqual(api().peekHistory("back")?.pluginConfig, original);
+      await act(async () => api().openSettingsWorkspace("plugins", { subsectionId: "schema-plugin", pluginConfig: changed }));
+      await act(async () => api().navigateHistory("back", openRole));
+      await act(async () => api().navigateHistory("back", openRole));
+      assert.deepEqual(api().pluginConfigTarget, original);
+      await act(async () => api().navigateHistory("forward", openRole));
+      await act(async () => api().navigateHistory("forward", openRole));
+      assert.deepEqual(api().pluginConfigTarget, changed);
+      await act(async () => api().updateSettingsSubsection("plugins", "list"));
+      assert.equal(api().pluginConfigTarget, null);
+      await act(async () => api().openSettingsWorkspace("models"));
+      assert.equal(api().peekHistory("back")?.pluginConfig, undefined);
+      await act(async () => api().openSettingsWorkspace("plugins", { subsectionId: "list", pluginEntryRef: "original-entry" }));
+      await act(async () => api().openChatView());
+      assert.equal(api().pluginEntryRef, null);
+      await act(async () => api().navigateHistory("back", openRole));
+      assert.equal(api().pluginEntryRef, "original-entry");
+      await act(async () => api().updateSettingsSubsection("plugins", "list"));
+      assert.equal(api().pluginEntryRef, null);
+    } finally { await view.cleanup(); }
+  });
   it("preserves same-role edits through history and leaves destination/index untouched when a different route is cancelled", async () => {
     const role = clientRoleFixture();
     const { view, api } = await mountHarness([role]);

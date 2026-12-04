@@ -1,16 +1,19 @@
 import type { ClientFilePolicy, ClientPreparedAttachment, ClientLocalResource, ClientFileContext, LocalFileImportRequest, FilePurpose } from "./clientResources.generated.js";
+import { join } from "node:path";
+import { unlink } from "node:fs/promises";
 import { matchesClientSchema } from "./clientResources.generated.js";
 import type { DesktopBridgeClient } from "./bridgeClient.js";
 import type { DesktopIpcHost, RegisterDesktopIpcOptions } from "./ipcRegistrations.js";
 import { ClientFileSelections } from "../assets/clientFileSelections.js";
-import { saveClientResource, readClientResource } from "../assets/clientResourceIO.js";
+import { saveClientResource, readClientResource, copyClientResourceForOpen } from "../assets/clientResourceIO.js";
+import { DesktopClientResourceBorrows } from "./clientResourceBorrows.js";
 
 function isPolicy(value: unknown): value is ClientFilePolicy { return matchesClientSchema("ClientFilePolicy", value); }
 function isPrepared(value: unknown): value is ClientPreparedAttachment { return matchesClientSchema("ClientPreparedAttachment", value); }
 function isResource(value: unknown): value is ClientLocalResource { return matchesClientSchema("ClientLocalResource", value); }
 function isContext(value: unknown): value is ClientFileContext { return matchesClientSchema("ClientFileContext", value); }
 function purpose(value: unknown): FilePurpose {
-  if (value === "chat" || value === "role_asset" || value === "role_card") return value;
+  if (value === "chat" || value === "role_asset" || value === "role_card" || value === "plugin_package") return value;
   throw new Error("文件用途无效");
 }
 
@@ -27,6 +30,10 @@ export function registerClientFiles(host: DesktopIpcHost, options: Pick<Register
   const { bridge, isSurfaceWindow, localAssetImportsRoot } = options;
   const selections = new ClientFileSelections(localAssetImportsRoot), watched = new Set<number>(), saving = new Set<number>();
   const resolve = (ref: string) => resolveDesktopClientResource(bridge, ref);
+  const borrows = new DesktopClientResourceBorrows(bridge, () => {
+    host.logDiagnostic({ scope: "main", event: "client-resource.cleanup.failed", payload: { code: "cleanup_pending" } });
+  });
+  const borrow = (ref: string) => borrows.borrow(ref);
   async function policy(kind: FilePurpose) {
     const response = await bridge.invoke({ method: "files.policy", payload: { purpose: kind } });
     if (response.error) throw new Error(response.error.message);
@@ -78,7 +85,7 @@ export function registerClientFiles(host: DesktopIpcHost, options: Pick<Register
     if (typeof ref !== "string" || !ref) throw new Error("资源引用无效");
     if (saving.has(id)) throw new Error("资源正在保存");
     saving.add(id);
-    try { return await saveClientResource(ref, resolve, dialog => host.showSaveDialog(window, dialog)); }
+    try { return await saveClientResource(ref, resolve, dialog => host.showSaveDialog(window, dialog), borrow); }
     finally { saving.delete(id); }
   });
   // The legacy image-action SDK receives a real path only at its native compatibility boundary.
@@ -92,9 +99,12 @@ export function registerClientFiles(host: DesktopIpcHost, options: Pick<Register
   host.handle("desktop:client-resource-open", async (event, ref: unknown) => {
     owner(event);
     if (typeof ref !== "string" || !ref) throw new Error("资源引用无效");
-    const resource = await resolve(ref), granted = options.localAssets.grantPath(resource.path);
-    if (!granted) throw new Error("资源不可用");
-    const opened = await options.openLocalAttachment(granted.url);
-    if (!opened.ok) throw new Error(opened.error ?? "无法打开文件");
+    const path = await copyClientResourceForOpen(ref, borrow, join(localAssetImportsRoot, "opened-resources"));
+    try {
+      const granted = options.localAssets.grantPath(path);
+      if (!granted) throw new Error("资源不可用");
+      const opened = await options.openLocalAttachment(granted.url);
+      if (!opened.ok) throw new Error(opened.error ?? "无法打开文件");
+    } catch (error) { await unlink(path); throw error; }
   });
 }

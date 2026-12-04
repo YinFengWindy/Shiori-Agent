@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -23,8 +24,10 @@ from client_api.admission import AdmissionDenied, PreparePayload, admit_request
 from client_api.caller import ClientCaller
 from client_api.observation import ClientObservation
 from client_api.files import ClientFiles
+from client_api.native_channel import NativeParentChannel
 from client_api.contracts.protocol import response_payload
 from desktop_bridge.memory_reads import MemoryReadAdapter
+from desktop_bridge.runtime.apply import RuntimeApplyError
 from desktop_bridge.method_policy import MethodPolicy
 from shiori_sdk.rpc import Concurrency, PluginRpcError
 
@@ -32,7 +35,6 @@ logger = logging.getLogger("desktop.bridge")
 
 ReadLine = Callable[[], Awaitable[str | None]]
 WritePayload = Callable[[dict[str, Any]], Awaitable[None]]
-LocalControl = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any] | None]]
 # Public connection slots do not own work that survives their disconnection.
 _MAX_PENDING_INVOCATIONS = 64
 
@@ -68,6 +70,7 @@ class DesktopBridgeServer:
             self.role_store,
             self.service.client_session_store,
             card_resource=self.service.resolve_client_card_resource,
+            card_borrow=self.service.borrow_client_card_resource,
             conversations=self.service.client_conversations,
         )
         self._memory = MemoryReadAdapter(
@@ -82,12 +85,36 @@ class DesktopBridgeServer:
         self._closing = asyncio.Event()
         self._connections: set[asyncio.Task[Any]] = set()
         self._close_task: asyncio.Task[None] | None = None
-        self._local_control: LocalControl | None = None
+        self.remote_access = None
         self._invocations: set[asyncio.Future[BridgeResponse]] = set()
+        self.native_parent = NativeParentChannel(
+            os.environ.get("SHIORI_DESKTOP_APPLICATION_SESSION_ID"),
+            self.service.publish_event,
+        )
+        from client_api.native_host import InstanceHostControl
 
-    def set_local_control(self, handler: LocalControl) -> None:
-        """Install process controls reachable only from the trusted local transport."""
-        self._local_control = handler
+        self.instance_control = InstanceHostControl(self)
+        from client_api.diagnostics import ClientDiagnostics
+        from client_api.resource_leases import MainResourceLeases
+
+        self.diagnostics = ClientDiagnostics(self)
+        self.files.resources.diagnostics = self.diagnostics
+        self.resource_leases = MainResourceLeases(
+            self.files.resources, self.native_parent
+        )
+
+    def set_remote_access(self, controller) -> None:
+        """Both authenticated clients share this one process-owned access registry."""
+        self.remote_access = controller
+        controller.management.bind_events(self.service.publish_event)
+        controller.bind_scope_cleanup(self._invalidate_scope)
+
+    def _invalidate_scope(self, scope: str) -> None:
+        """Withdraw only unconfirmed caller resources; accepted journals keep ownership."""
+        self.diagnostics.invalidate_scope(scope)
+        management = getattr(self.service, "plugin_management", None)
+        if management is not None:
+            management.packages.public.invalidate_scope(scope)
 
     async def invoke(
         self,
@@ -104,7 +131,7 @@ class DesktopBridgeServer:
         Server-side integrations omit ``caller`` and retain the internal contract.
         Authenticated adapters supply their server-derived identity and share the
         strict owner request models. Cancellation never owns accepted work.
-        This entry deliberately never invokes private process controls.
+        Shared process controls retain this server-derived caller identity.
         """
         if caller is not None:
             try:
@@ -144,6 +171,7 @@ class DesktopBridgeServer:
                 caller.recheck()
                 response = await self._execute(
                     request,
+                    caller=caller,
                     prepare_payload=prepare_payload,
                     memory_target=memory_target,
                 )
@@ -233,7 +261,7 @@ class DesktopBridgeServer:
         self,
         request: dict[str, Any],
         *,
-        local: bool = False,
+        caller: ClientCaller | None = None,
         prepare_payload: PreparePayload | None = None,
         memory_target=None,
     ) -> BridgeResponse:
@@ -286,18 +314,36 @@ class DesktopBridgeServer:
                             existing.error,
                         )
                     rejection_known = True
-            if (
-                local
-                and self._local_control is not None
-                and method.startswith("remote.")
-            ):
-                payload = request.get("payload", {})
-                if not isinstance(payload, dict):
-                    raise ValueError("payload 必须是对象")
+            if self.remote_access is not None and method.startswith("remote."):
                 rejection_known = False
-                controlled = await self._local_control(method, payload)
+                controlled = await self.remote_access.management.handle(
+                    method,
+                    payload,
+                    caller or ClientCaller.internal(),
+                )
                 if controlled is not None:
                     return BridgeResponse(request_id, "response", method, controlled)
+            if method == "instance.info" or method.startswith("instance.host."):
+                rejection_known = False
+                controlled = await self.instance_control.handle(
+                    method,
+                    payload,
+                    caller or ClientCaller.internal(),
+                )
+                if controlled is not None:
+                    return BridgeResponse(request_id, "response", method, controlled)
+            if method.startswith("diagnostics."):
+                controlled = await self.diagnostics.handle(
+                    method, payload, caller or ClientCaller.internal()
+                )
+                if controlled is not None:
+                    return BridgeResponse(request_id, "response", method, controlled)
+            if method in {"resources.borrowLocal", "resources.releaseLocal"}:
+                controlled = self.resource_leases.handle(
+                    method, payload, caller or ClientCaller.internal()
+                )
+                assert controlled is not None
+                return BridgeResponse(request_id, "response", method, controlled)
             # Public attachment IDs are resolved only after a durable receipt
             # has had a chance to answer a retry whose upload already expired.
             file_result = await self.files.handle(method, payload)
@@ -312,6 +358,7 @@ class DesktopBridgeServer:
                 operation.fingerprint if operation is not None else None
             )
             files_token = operation_context.prepared_files.set(self.files)
+            caller_token = operation_context.request_caller.set(caller)
             try:
                 execution_payload = dict(prepared.payload if prepared else payload)
                 if method == "chat.cancel" and "role_id" in execution_payload:
@@ -329,10 +376,18 @@ class DesktopBridgeServer:
                     prepared.accepted()
                 return response
             finally:
+                operation_context.request_caller.reset(caller_token)
                 operation_context.prepared_files.reset(files_token)
                 operation_context.operation_fingerprint.reset(fingerprint_token)
                 if prepared is not None:
                     prepared.release()
+        except RuntimeApplyError as exc:
+            return BridgeResponse(
+                request_id,
+                "response",
+                method,
+                error=BridgeError(exc.code, str(exc), exc.details),
+            )
         except (ValueError, FileNotFoundError) as exc:
             return BridgeResponse(
                 request_id,
@@ -345,6 +400,15 @@ class DesktopBridgeServer:
                 ),
             )
         except Exception as exc:
+            if method.startswith(("instance.", "diagnostics.")):
+                return BridgeResponse(
+                    request_id,
+                    "response",
+                    method,
+                    error=BridgeError(
+                        "instance_action_failed", "实例操作未能完成，请重新读取状态"
+                    ),
+                )
             logger.exception("desktop bridge request failed: %s", method)
             return BridgeResponse(
                 id=request_id,
@@ -406,7 +470,7 @@ class DesktopBridgeServer:
                 try:
                     client_caller.recheck()
                     response = await self._execute(
-                        admitted, local=True, memory_target=memory_target
+                        admitted, caller=client_caller, memory_target=memory_target
                     )
                     client_caller.recheck()
                 finally:
@@ -521,6 +585,9 @@ class DesktopBridgeServer:
         if self._connections:
             _ = await asyncio.gather(*tuple(self._connections), return_exceptions=True)
         await run_cleanup_steps(
+            ("bridge.resource-leases.close", self.resource_leases.aclose),
+            ("bridge.diagnostics.close", self.diagnostics.aclose),
+            ("bridge.native.close", self.native_parent.aclose),
             ("bridge.requests.close", self._close_requests),
             ("bridge.service.close", self.service.aclose),
         )

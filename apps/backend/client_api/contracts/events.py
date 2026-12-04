@@ -2,6 +2,7 @@
 
 from .domains import DOMAIN_EVENT_MODELS
 from .phone import PHONE_EVENT_MODELS
+from .management import INSTANCE_EVENT_MODELS
 from typing import Any
 from pydantic import Field
 
@@ -95,6 +96,7 @@ SESSION_EVENT_MODELS = {
 }
 
 EVENT_MODELS = {
+    **INSTANCE_EVENT_MODELS,
     "memory.provider.updated": ClientDTO,
     **DOMAIN_EVENT_MODELS,
     **PHONE_EVENT_MODELS,

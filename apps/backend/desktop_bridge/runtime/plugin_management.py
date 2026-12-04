@@ -30,6 +30,8 @@ from bootstrap.app import AppRuntime
 from desktop_bridge.runtime.channel_listing import RuntimeChannelListing
 from desktop_bridge.runtime.plugin_trust import RuntimePluginTrust
 from desktop_bridge.runtime.plugin_packages import RuntimePluginPackages
+from desktop_bridge.runtime.plugin_catalog import PluginCatalog
+from desktop_bridge.runtime.plugin_public import PublicPluginManagement
 from desktop_bridge.runtime.plugin_package_listing import (
     external_source_row,
     with_package_operations,
@@ -68,9 +70,12 @@ class RuntimePluginManagement:
     def __init__(self, app: AppRuntime, settings: RuntimeSettingsApplication) -> None:
         self._app = app
         self._settings = settings
+        self.catalog = PluginCatalog()
         self.trust = RuntimePluginTrust(app, settings)
         self.packages = RuntimePluginPackages(self, app.workspace)
+        self.public = PublicPluginManagement(self)
         self.channels = RuntimeChannelListing(app, self._enabled)
+        self.packages.public.schedule_expiry()
 
     def memory_provider(self, _payload: dict[str, Any]) -> dict[str, Any]:
         """``memory.provider``: the plugin id filling ``MEMORY_ENGINE``, or null."""
@@ -160,7 +165,16 @@ class RuntimePluginManagement:
             for source in kernel.uninstalled_external_sources()
             if source.manifest.id not in listed
         )
-        return {"plugins": rows}
+        return {"plugins": self.catalog.add_private_refs(rows, kernel.discover())}
+
+    def public_catalog(self) -> dict[str, Any]:
+        """Project the actual roster while keeping native bootstrap consumers intact."""
+        kernel = self._plugin_kernel()
+        return self.catalog.project(
+            self.list({})["plugins"],
+            kernel.discover() if kernel else [],
+            self._app.generation,
+        )
 
     async def set_enabled(
         self,
@@ -168,6 +182,8 @@ class RuntimePluginManagement:
         *,
         prepare_service: Callable,
         publish_service: Callable,
+        resolve_target: Callable[[], str] | None = None,
+        fingerprint_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persists a plugin's enabled flag and loads or unloads it in the generation.
 
@@ -179,24 +195,29 @@ class RuntimePluginManagement:
         plugin_id = str(payload.get("plugin_id") or "").strip()
         enabled = payload.get("enabled")
         operation_id = payload.get("operation_id")
-        if not plugin_id:
+        if not plugin_id and resolve_target is None:
             raise RuntimeApplyError("runtime_invalid_request", "plugin_id 不能为空")
         if not isinstance(enabled, bool):
             raise RuntimeApplyError("runtime_invalid_request", "enabled 必须是布尔值")
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise RuntimeApplyError("runtime_invalid_request", "操作 ID 不能为空")
-        candidates = [row for row in self.list({})["plugins"] if row["id"] == plugin_id]
-        if not candidates:
-            raise RuntimeApplyError("plugin_not_found", f"插件 {plugin_id} 不存在")
-        if len(candidates) != 1 or not candidates[0]["can_toggle"]:
-            raise RuntimeApplyError(
-                "plugin_not_admitted",
-                candidates[0]["error"] or f"插件 {plugin_id} 未通过准入检查",
-            )
 
         # 只翻一个开关、其余字段沿用当前已提交的配置，所以基准表必须在事务锁内
         # 读取：在锁外读会把并发落地的 runtime.apply 或 plugin.config.set 整份覆盖。
         def _merge(current_text: str) -> str:
+            nonlocal plugin_id
+            if resolve_target is not None:
+                plugin_id = resolve_target()
+            candidates = [
+                row for row in self.list({})["plugins"] if row["id"] == plugin_id
+            ]
+            if not candidates:
+                raise RuntimeApplyError("plugin_not_found", f"插件 {plugin_id} 不存在")
+            if len(candidates) != 1 or not candidates[0]["can_toggle"]:
+                raise RuntimeApplyError(
+                    "plugin_not_admitted",
+                    candidates[0]["error"] or f"插件 {plugin_id} 未通过准入检查",
+                )
             stored = read_plugin_table(current_text, plugin_id)
             stored[PLUGIN_ENABLED_CONFIG_KEY] = enabled
             merged = merge_plugin_table(current_text, plugin_id, stored)
@@ -207,6 +228,8 @@ class RuntimePluginManagement:
         expected_generation = payload.get("expected_generation")
         if expected_generation is not None:
             apply_payload["expected_generation"] = expected_generation
+        if "expected_epoch" in payload:
+            apply_payload["expected_epoch"] = payload["expected_epoch"]
         result = await self._settings.apply(
             apply_payload,
             prepare_service=prepare_service,
@@ -216,9 +239,11 @@ class RuntimePluginManagement:
             # 误判为 runtime_operation_conflict。
             derive=DerivedWrite(
                 build_config_toml=_merge,
-                fingerprint_payload={"plugin_id": plugin_id, "enabled": enabled},
-                reload_plugin=plugin_id,
+                fingerprint_payload=fingerprint_payload
+                or {"plugin_id": plugin_id, "enabled": enabled},
+                reload_plugin=lambda: plugin_id,
                 toggle=True,
+                result_payload=lambda: {"plugin_id": plugin_id, "enabled": enabled},
             ),
         )
         return {"plugin_id": plugin_id, "enabled": enabled, **result}
