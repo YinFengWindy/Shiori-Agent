@@ -78,6 +78,7 @@ class SessionLike(Protocol):
         *,
         start_index: int | None = None,
         include: "HistoryFilter | None" = None,
+        exclude_message_id: str = "",
     ) -> list[dict]: ...
     def history_window(
         self,

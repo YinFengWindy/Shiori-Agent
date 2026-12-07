@@ -297,6 +297,13 @@ class DefaultReasoner(
             self._llm_config.summary_token_limit,
         )
         message_limit = len(session.messages)
+        # Background reports inherit the original trigger, but their current input
+        # is an internal result; the user's original request remains history.
+        current_user_message_id = (
+            ""
+            if msg.metadata.get("source") == "background_result"
+            else str(msg.metadata.get("trigger_user_message_id") or "")
+        )
         snapshot, progress = self._window_snapshot(session, context_view, message_limit)
         window_id = window_key(context_view)
         protected_current: dict | None = None
@@ -314,7 +321,9 @@ class DefaultReasoner(
         source_history = (
             base_history
             if base_history is not None
-            else get_window_history(snapshot, context_view)
+            else get_window_history(
+                snapshot, context_view, exclude_message_id=current_user_message_id
+            )
         )
         total_history = len(source_history)
         stream_sink = (
@@ -384,7 +393,11 @@ class DefaultReasoner(
                 if base_history is None or refreshed.window_versions.get(
                     window_id, 0
                 ) != progress.window_versions.get(window_id, 0):
-                    source_history = get_window_history(snapshot, context_view)
+                    source_history = get_window_history(
+                        snapshot,
+                        context_view,
+                        exclude_message_id=current_user_message_id,
+                    )
             history_window = min(plan["history_window"], len(source_history))
             # 与历史同一窗口里非用户本人消息的来源，加上本群旁听块里的（#539），
             # 外部回合据此注入成员档案（#498）。
@@ -477,6 +490,7 @@ class DefaultReasoner(
                 disabled_tools=disabled_tools,
                 external_restricted=external_restricted,
                 results=compaction_results,
+                exclude_message_id=current_user_message_id,
             )
             llm_user_content, llm_context_frame = extract_model_facing_turn(
                 initial_messages
@@ -723,6 +737,7 @@ class DefaultReasoner(
         disabled_tools: set[str],
         external_restricted: bool,
         results: list[dict],
+        exclude_message_id: str = "",
     ) -> RequestCompaction | None:
         """Build one request's compaction scope over the persisted window prefix.
 
@@ -743,6 +758,7 @@ class DefaultReasoner(
             disabled_tools,
             external_restricted,
             lambda: self._heard_for_turn(context_view),
+            exclude_message_id=exclude_message_id,
         )
         return RequestCompaction(
             self._compaction,
