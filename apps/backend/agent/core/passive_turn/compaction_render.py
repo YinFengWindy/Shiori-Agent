@@ -8,12 +8,12 @@ from typing import Awaitable, Callable, TYPE_CHECKING
 from agent.prompting.attachment_hints import without_attachment_tool_hints
 from agent.lifecycle.types import PromptRenderInput, PromptRenderResult
 from agent.prompting.listening_block import HeardLine
-from conversation.context_scope import history_filter
 from session.maintenance_progress import MaintenanceProgress, window_key
 from .compaction import with_working_summary
 from .helpers import (
     build_turn_injection_prompt,
     get_session_metadata,
+    get_window_history,
     get_window_preloaded_tools,
     get_window_sources,
     turn_tool_names,
@@ -43,6 +43,7 @@ class CompactionRenderer:
     disabled_tools: set[str]
     external_restricted: bool
     heard: Callable[[], list[HeardLine]]
+    exclude_message_id: str = ""
 
     def _snapshot(self, prepared: WindowPreparation):
         stored = self.sessions.window_snapshot(
@@ -98,8 +99,11 @@ class CompactionRenderer:
         self, snapshot: Session, start: int, summary: str, visible_tools: list[str]
     ) -> list[dict]:
         """Render both the current and candidate windows through the prompt owner."""
-        history = snapshot.get_history(
-            start_index=start, include=history_filter(self.view)
+        history = get_window_history(
+            snapshot,
+            self.view,
+            start_index=start,
+            exclude_message_id=self.exclude_message_id,
         )
         sources = get_window_sources(snapshot, self.view, self.heard())
         injection = build_turn_injection_prompt(

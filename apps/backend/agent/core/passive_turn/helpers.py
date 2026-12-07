@@ -30,6 +30,9 @@ _WINDOW_MESSAGES = 500
 def get_window_history(
     session: "SessionLike",
     context_view: "ContextView | None" = None,
+    *,
+    exclude_message_id: str = "",
+    start_index: int | None = None,
 ) -> list[dict]:
     """读取回合所在实际上下文的窗口水位之后的可见原文。
 
@@ -39,8 +42,11 @@ def get_window_history(
 
     return session.get_history(
         max_messages=_WINDOW_MESSAGES,
-        start_index=history_start(session, context_view),
+        start_index=(
+            history_start(session, context_view) if start_index is None else start_index
+        ),
         include=history_filter(context_view),
+        exclude_message_id=exclude_message_id,
     )
 
 

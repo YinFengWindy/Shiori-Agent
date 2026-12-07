@@ -1926,3 +1926,106 @@ async def test_context_budget_reaches_watchers_read_only_and_the_bus_as_a_dict()
     assert watched[0].status["final_budget"]["schema_tokens"] == 0
     assert seen_bus[0].status is status
     assert "summary" in json.dumps(seen_bus[0].status)
+
+
+@pytest.mark.parametrize("background_report", [False, True])
+async def test_accepted_input_occurs_once_across_retry_and_window_rebuild(
+    tmp_path, background_report
+):
+    from agent.context import MessageEnvelopeBuilder
+    from agent.core.passive_turn.compaction import current_request_compaction
+    from agent.prompting.assembler import build_context_frame_content
+    from shiori_sdk.prompting import PromptSectionRender
+
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("desktop:accepted-input")
+    session.add_message("user", "ok")
+    session.add_message("assistant", "earlier answer")
+    session.add_message("user", "ok")
+    # A predecessor can finish cleanup after the next input is accepted.
+    # Excluding the current row must not cut off this persisted reply.
+    session.add_message("assistant", "previous turn's late reply")
+    await manager.save_async(session)
+    original = deepcopy(session.messages)
+    msg = InboundMessage(
+        channel="desktop",
+        sender="user",
+        chat_id="accepted-input",
+        content=(
+            "background task result"
+            if background_report
+            else "quoted earlier answer\nok"
+        ),
+        metadata={
+            "source": "background_result" if background_report else "desktop",
+            "omit_user_turn": True,
+            "trigger_user_message_id": session.messages[2]["id"],
+        },
+    )
+    frame = build_context_frame_content(
+        [
+            PromptSectionRender(
+                name="recent_context", content="current context", is_static=False
+            )
+        ]
+    )
+    envelope = MessageEnvelopeBuilder()
+
+    async def render(request):
+        messages = envelope.build(
+            history=request.history,
+            current_message=request.content,
+            system_prompt="role instructions",
+            context_frame=frame,
+            channel=request.channel,
+            chat_id=request.chat_id,
+            message_timestamp=request.timestamp,
+            media=request.media,
+            message_source=request.message_source,
+        )
+        return PromptRenderResult(messages=messages, current_message=messages[-1])
+
+    reasoner = DefaultReasoner(
+        llm=LLMServices(provider=AsyncMock(), light_provider=AsyncMock()),
+        llm_config=LLMConfig(),
+        tools=ToolRegistry(),
+        discovery=ToolDiscoveryState(),
+        tool_search_enabled=False,
+        context=AsyncMock(),
+        session_manager=manager,
+        compaction_memory=AsyncMock(),
+    )
+    run_in_turn(reasoner, method="run_turn")
+    reasoner.render_prompt = render
+    attempts = []
+
+    def assert_input(messages, *, earlier_input_retained):
+        user_texts = [m["content"] for m in messages if m["role"] == "user"]
+        assert sum(text.endswith("\nok") for text in user_texts[:-2]) == (
+            int(earlier_input_retained) + int(background_report)
+        )
+        assert messages[-2] == {"role": "user", "content": frame}
+        assert messages[-1]["content"].endswith(msg.content)
+        assert any(m["content"] == "previous turn's late reply" for m in messages)
+
+    async def run(messages, **kwargs):
+        attempts.append(deepcopy(messages))
+        assert_input(messages, earlier_input_retained=True)
+        if len(attempts) == 1:
+            request = current_request_compaction()
+            assert request is not None
+            prepared = await manager.prepare_window(
+                session.key, None, keep_turns=0, message_limit=2, request_only=True
+            )
+            assert prepared is not None
+            rebuilt = await request.render(prepared, "previous task state", [])
+            assert_input(rebuilt, earlier_input_retained=False)
+            raise ContentSafetyError("retry the same accepted input")
+        return ReasonerResult(reply="done")
+
+    reasoner.run = run
+    result = await reasoner.run_turn(msg=msg, session=session)
+    assert result.reply == "done"
+    assert len(attempts) == 2
+    assert session.messages == original
+    assert SessionManager(tmp_path).get_or_create(session.key).messages == original

@@ -137,6 +137,7 @@ class Session:
         *,
         start_index: int | None = None,
         include: HistoryFilter | None = None,
+        exclude_message_id: str = "",
     ) -> list[dict[str, Any]]:
         """将 session 消息展开为 LLM 可直接使用的 OpenAI 格式消息列表。
 
@@ -147,6 +148,10 @@ class Session:
         for m in self.history_window(
             max_messages, start_index=start_index, include=include
         ):
+            # Accepted input is appended by the envelope owner, not replayed as
+            # history. Preserve identical older rows and persisted window indices.
+            if exclude_message_id and m.get("id") == exclude_message_id:
+                continue
             role = m.get("role")
 
             if role == "user":
