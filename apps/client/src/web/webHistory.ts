@@ -7,8 +7,14 @@ import type { PluginConfigTarget } from "../plugins/pluginConfigController";
 
 /** The browser shell's currently implemented destinations. */
 export type WebSettingsSection = "models" | "advanced" | "appearance" | "identities" | "access" | "about" | "plugins";
+/** Mobile presentation destinations share the same business route and editors. */
+export type MobilePage = "chats" | "settings-home" | "role-overview" | "role-model";
 /** Route identity contains only the selected settings section, never its editor data. */
-export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone"; account?: AccountTarget; roleTab?: RoleDetailTabId; settingsSection?: WebSettingsSection; pluginConfig?: PluginConfigTarget; pluginEntryRef?: string };
+export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone" | "menu"; mobilePage?: MobilePage; account?: AccountTarget; roleTab?: RoleDetailTabId; settingsSection?: WebSettingsSection; pluginConfig?: PluginConfigTarget; pluginEntryRef?: string };
+function mobilePageFor(kind: WebViewState["kind"], value: unknown): value is MobilePage {
+  return kind === "roles-list" && value === "chats" || kind === "settings" && value === "settings-home"
+    || kind === "role-detail" && (value === "role-overview" || value === "role-model");
+}
 function isSettingsSection(value: unknown): value is WebSettingsSection {
   return value === "models" || value === "advanced" || value === "appearance" || value === "identities" || value === "access" || value === "about" || value === "plugins";
 }
@@ -26,6 +32,7 @@ type Transaction = { phase: "restoring" | "checking" | "replaying" | "closing"; 
 function destination(view: WebViewState): WebViewState {
   return { kind: view.kind, roleId: view.roleId, imageKey: view.imageKey, draftId: view.draftId,
     ...(view.tool ? { tool: view.tool } : {}),
+    ...(mobilePageFor(view.kind, view.mobilePage) ? { mobilePage: view.mobilePage } : {}),
     ...(view.kind === "settings" && view.settingsSection ? { settingsSection: view.settingsSection } : {}),
     ...(view.kind === "settings" && view.settingsSection === "plugins" ? view.pluginConfig
       ? { pluginConfig: { epoch: view.pluginConfig.epoch, candidateRef: view.pluginConfig.candidateRef, schemaRevision: view.pluginConfig.schemaRevision } }
@@ -44,7 +51,9 @@ function entry(value: unknown, lifetime: string): Entry | null {
   if (!isRecord(value) || value.owner !== "shiori-client" || value.lifetime !== lifetime
     || typeof value.index !== "number" || !Number.isSafeInteger(value.index) || value.index < 0
     || (value.kind !== "roles-list" && value.kind !== "chat" && value.kind !== "role-create" && value.kind !== "role-detail" && value.kind !== "role-assets" && value.kind !== "settings")
-    || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status" && value.tool !== "tasks" && value.tool !== "phone")
+    || (value.tool !== undefined && value.tool !== "search" && value.tool !== "status" && value.tool !== "tasks" && value.tool !== "phone" && value.tool !== "menu")
+    || (value.tool === "menu" && value.kind !== "chat")
+    || (value.mobilePage !== undefined && !mobilePageFor(value.kind, value.mobilePage))
     || (value.settingsSection !== undefined && (value.kind !== "settings" || !isSettingsSection(value.settingsSection)))
     || (value.pluginConfig !== undefined && (value.kind !== "settings" || value.settingsSection !== "plugins" || !pluginTarget(value.pluginConfig)))
     || (value.pluginEntryRef !== undefined && (value.kind !== "settings" || value.settingsSection !== "plugins" || value.pluginConfig !== undefined || typeof value.pluginEntryRef !== "string" || !value.pluginEntryRef.trim()))
@@ -56,6 +65,7 @@ function entry(value: unknown, lifetime: string): Entry | null {
   const account = isRecord(value.account) && typeof value.account.accountId === "string" && typeof value.account.version === "string" ? { accountId: value.account.accountId, version: value.account.version } : undefined;
   return { owner: "shiori-client", lifetime, index: value.index, ...destination({ kind: value.kind, draftId: value.draftId, roleId: value.roleId, imageKey: value.imageKey,
     ...(value.tool ? { tool: value.tool } : {}), ...(roleTab ? { roleTab } : {}), ...(account ? { account } : {}),
+    ...(mobilePageFor(value.kind, value.mobilePage) ? { mobilePage: value.mobilePage } : {}),
     ...(isSettingsSection(value.settingsSection) ? { settingsSection: value.settingsSection } : {}),
     ...(pluginTarget(value.pluginConfig) ? { pluginConfig: value.pluginConfig } : {}),
     ...(typeof value.pluginEntryRef === "string" ? { pluginEntryRef: value.pluginEntryRef } : {}),
@@ -78,7 +88,9 @@ export function createWebHistory(options: {
   const { history, lifetime } = options;
   let current: Entry = { owner: "shiori-client", lifetime, index: 0, ...destination(options.view()), overlayToken: "" };
   const entries = new Map<number, Entry>([[0, current]]);
+  const rootView: WebViewState = current.mobilePage === "chats" ? { ...webRoleListView(), mobilePage: "chats" } : webRoleListView();
   let transaction: Transaction | null = null;
+  let nextOverlay: WebViewState | null = null;
   let disposed = false, restoringOverlay = false, interruptConfirmation = false, resettingOverlays = false;
   const live = () => !disposed && options.isCurrent();
   history.replaceState(current, "", options.url());
@@ -98,7 +110,7 @@ export function createWebHistory(options: {
     history.replaceState(current, "", options.url());
     options.commit(destination(target));
   }
-  function fail(error: unknown) { transaction = null; if (live()) options.report(error); }
+  function fail(error: unknown) { transaction = null; nextOverlay = null; if (live()) options.report(error); }
   async function permitPop(work: Transaction) {
     if (!live() || transaction !== work) return;
     work.phase = "checking";
@@ -125,7 +137,8 @@ export function createWebHistory(options: {
       if (current.index > 0) {
         transaction = null;
         resettingOverlays = options.navigation().overlays.getSnapshot().length > 0;
-        const reset = { ...withDestination(current, webRoleListView()), index: 0, overlayToken: "" };
+        nextOverlay = null;
+        const reset = { ...withDestination(current, rootView), index: 0, overlayToken: "" };
         apply(reset);
       }
       return;
@@ -147,6 +160,9 @@ export function createWebHistory(options: {
       if (target.index !== work.target.index) { history.go(work.target.index - target.index); return; }
       transaction = null;
       apply(work.target);
+      // A menu selection closes its old overlay first. Mount the destination
+      // only after that traversal, so it receives its own Back entry.
+      if (nextOverlay) { const next = nextOverlay; nextOverlay = null; options.commit(next); }
       return;
     }
     if (target.index === current.index) return;
@@ -200,6 +216,12 @@ export function createWebHistory(options: {
   const openRole = (roleId: string, isCurrent?: () => boolean) => openView(roleId ? { kind: "chat", roleId, imageKey: "", draftId: "" } : webRoleListView(), isCurrent);
   function updateImage(imageKey: string) {
     if (!live() || transaction) return;
+    if (imageKey && options.view().tool === "menu" && current.overlayToken) {
+      const { tool, ...underlying } = options.view(); void tool;
+      nextOverlay = { ...underlying, imageKey };
+      options.commit(underlying);
+      return;
+    }
     options.commit({ ...options.view(), imageKey });
     // The overlay registration owns adding/removing its history entry. Changing
     // the selected image inside that same overlay only replaces its snapshot.
@@ -227,7 +249,7 @@ export function createWebHistory(options: {
     },
     openAccount(account: AccountTarget) {
       if (!live() || transaction || options.view().kind !== "role-detail") return;
-      const next: WebViewState = { ...options.view(), account, roleTab: "accounts" };
+      const next: WebViewState = { ...options.view(), mobilePage: undefined, account, roleTab: "accounts" };
       void options.navigation().request({ retainedEditors: options.retainedEditors(next), commit() {
         if (live() && !transaction) options.commit(destination(next));
       } }).catch(fail);
@@ -240,7 +262,7 @@ export function createWebHistory(options: {
     },
     setRoleTab(roleTab: RoleDetailTabId) {
       if (!live() || transaction || options.view().kind !== "role-detail") return;
-      const { account, ...view } = options.view();
+      const { account, mobilePage, ...view } = options.view(); void mobilePage;
       const next = { ...view, roleTab, ...(roleTab === "accounts" && account ? { account } : {}) };
       options.commit(next);
       replace(withDestination(current, next));
@@ -249,7 +271,12 @@ export function createWebHistory(options: {
       if (!live() || transaction) return;
       const next = { ...options.view(), tool };
       void options.navigation().request({ retainedEditors: options.retainedEditors(next), commit: () => {
-        if (live() && !transaction) options.commit(next);
+        if (!live() || transaction) return;
+        if (current.tool && current.tool !== tool && current.overlayToken) {
+          nextOverlay = next;
+          const { tool: previousTool, ...underlying } = options.view(); void previousTool;
+          options.commit(underlying);
+        } else options.commit(next);
       } }).catch(fail);
     },
     closeTool() {
@@ -262,6 +289,6 @@ export function createWebHistory(options: {
     closeImage: () => updateImage(""),
     goBack() { if (!transaction && live()) history.back(); },
     backToRoles() { void openView(webRoleListView()).catch(fail); },
-    dispose() { disposed = true; transaction = null; unsubscribe(); },
+    dispose() { disposed = true; transaction = null; nextOverlay = null; unsubscribe(); },
   };
 }

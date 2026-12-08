@@ -22,6 +22,11 @@ import type { AccountsController } from "../accounts/accountsController";
 import type { ClientEditorIdentity } from "../navigation/ClientNavigation";
 import { WebAccountsPanel } from "./WebAccountsPanel";
 import { RoleMemoryPage } from "../memory/RoleMemoryPage";
+import { isMobileClient } from "../mobile/MobileUI";
+import { MobileRoleList } from "../mobile/MobileRoleList";
+import { MobileRoleWorkspace } from "../mobile/MobileRoleWorkspace";
+import { MobileRoleCreatePage } from "../mobile/MobileRoleCreatePage";
+import { MobileRoleAssetsPage } from "../mobile/MobileRoleAssetsPage";
 
 /** Browser routes compose the same role features without Windows extension slots. */
 export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets, exporting, accounts, retainedEditors }: {
@@ -36,8 +41,13 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
   const [pendingDelete, setPendingDelete] = useState("");
   const [deleting, setDeleting] = useState(false), [error, setError] = useState("");
   const role = editor.role, form = editor.draft;
+  const mobile = isMobileClient();
+  const ManagementPage = mobile ? MobileRoleList : RoleManagementPage;
+  const DetailPage = mobile ? MobileRoleWorkspace : RoleDetailPage;
+  const CreatePage = mobile ? MobileRoleCreatePage : RoleCreatePage;
+  const AssetsPage = mobile ? MobileRoleAssetsPage : RoleAssetsPage;
   const session = snapshot.sessions[view.roleId] ?? null;
-  const open = (kind: "chat" | "role-detail" | "role-assets", roleId: string) => routes.openView({ kind, roleId, imageKey: "", draftId: "" });
+  const open = (kind: "chat" | "role-detail" | "role-assets", roleId: string) => routes.openView({ kind, roleId, imageKey: "", draftId: "", ...(mobile && kind === "role-detail" ? { mobilePage: "role-overview" as const } : {}) });
   const create = async (importCard = false) => {
     if (await routes.openView({ kind: "role-create", roleId: "", imageKey: "", draftId: creation.targetId }) && importCard) await creation.previewRoleCard();
   };
@@ -69,18 +79,21 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
     {view.kind !== "chat" ? <>
       <ClientNotice tone={error || editor.error || assets.error || creation.error ? "error" : "info"} message={error || editor.error || assets.error || creation.error || (view.kind === "role-create" && creation.status === "created" ? "角色已创建" : "")}
         action={view.kind === "role-create" && creation.status !== "editing" ? { label: creation.status === "unknown" ? "确认创建结果" : "打开角色", busy: creation.creating, run: () => submit(true) } : undefined} />
-      {view.kind === "roles-list" ? <RoleManagementPage activeRoleId={view.roleId} bridgeReady={ready}
+      {view.kind === "roles-list" ? <ManagementPage activeRoleId={view.roleId} bridgeReady={ready}
         canImportRoleCard={ready && !creating && creation.imported.status === "idle"}
         pendingCardAction={deleting ? { roleId: pendingDelete, action: "delete" } : null} roles={snapshot.roles}
         onOpenRoleDetail={id => void open("role-detail", id)} onGoToChat={id => void open("chat", id)}
         onDeleteRole={setPendingDelete} onCreateRole={() => void create()} onImportRoleCard={() => void create(true)}
         onExportRole={id => void exporting.open(id)} /> : null}
-      {view.kind === "role-create" ? <RoleCreatePage bridgeReady={ready} creating={creating} form={creation.form}
+      {view.kind === "role-create" ? <CreatePage bridgeReady={ready} creating={creating} form={creation.form}
         onBackToList={routes.backToRoles} onCreateRole={() => void submit()} onResetForm={() => void creation.reset().catch(failure => setError(errorMessage(failure)))}
         onUpdateForm={creation.updateForm} onPickAvatar={() => void creation.pickAvatar()} onClearAvatar={() => void creation.clearAvatar().catch(failure => setError(errorMessage(failure)))}
         roleCardImport={creation.imported} onPreviewRoleCard={() => void creation.previewRoleCard()}
         onCancelRoleCardImport={() => void creation.cancelRoleCardImport().catch(failure => setError(errorMessage(failure)))} /> : null}
-      {view.kind === "role-detail" ? <RoleDetailPage activeRole={role} activeRoleId={view.roleId} bridgeReady={ready}
+      {view.kind === "role-detail" ? <DetailPage activeRole={role} activeRoleId={view.roleId} bridgeReady={ready}
+        mobilePage={view.mobilePage}
+        onOpenPage={page => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", mobilePage: page }); }}
+        onExport={() => void exporting.open(view.roleId)} onDelete={() => setPendingDelete(view.roleId)}
         activeTab={view.account ? "accounts" : view.roleTab ?? "profile"}
         slots={{ accounts: <WebAccountsPanel owner={accounts} target={view.account} retainedEditors={retainedEditors} onOpen={routes.openAccount} onClosed={routes.closeAccount} />, memory: <RoleMemoryPage roleId={view.roleId} /> }}
         previewAvatar={form.avatarSource || role?.avatar_resource?.id || null}
@@ -91,7 +104,7 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
         onRoleModelChanged={() => void services.sessions.refreshRoles()} onUpdateRoleForm={editor.updateForm}
         onRequestTabChange={(tab, commit) => routes.requestRetained(() => { routes.setRoleTab(tab); commit(); })}
         onResetRoleForm={editor.reset} onSaveRole={() => void editor.save()} /> : null}
-      {view.kind === "role-assets" ? <RoleAssetsPage activeRole={role} bridgeReady={ready} savingSelection={assets.saving}
+      {view.kind === "role-assets" ? <AssetsPage activeRole={role} bridgeReady={ready} savingSelection={assets.saving}
         roleForm={form} selectedAvatarAsset={role?.avatar ?? ""} selectedChatBackground={role?.chat_background ?? ""}
         onBackToDetail={() => void open("role-detail", view.roleId)} onPickAssets={category => void assets.pick(category)}
         onRemoveAsset={key => void assets.remove(key)} onUpdateAssetOrganization={assets.organize}

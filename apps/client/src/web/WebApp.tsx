@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass, useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { ChatSurface } from "../chat/ChatSurface";
@@ -54,12 +55,20 @@ import { useRoleTasks, useRoleTasksController } from "../tasks/useRoleTasks";
 import { RoleTasksPanel } from "../tasks/RoleTasksPanel";
 import { usePhoneWorkspace } from "../phone/usePhoneWorkspace";
 import { WebPhoneDialog } from "./WebPhoneDialog";
+import { isMobileClient } from "../mobile/MobileUI";
+import { MobileWorkspace } from "../mobile/MobileWorkspace";
+import { MobileChatLayout } from "../mobile/MobileChatLayout";
+import { MobileChatMenu } from "../mobile/MobileChatMenu";
+
+function initialView(): WebViewState {
+  return isMobileClient() ? { ...webRoleListView(), mobilePage: "chats" } : webRoleListView();
+}
 
 /** The shell owns routes; shared services remain outside navigable content. */
 export function WebApp() {
-  const [view, setView] = useState<WebViewState>(webRoleListView);
+  const [view, setView] = useState<WebViewState>(initialView);
   const [lastSettingsSection, setLastSettingsSection] = useState<WebSettingsSection>("models");
-  const client = useWebClient({ roleId: view.roleId, onAuthorizationChanged: () => setView(webRoleListView()) });
+  const client = useWebClient({ roleId: view.roleId, onAuthorizationChanged: () => setView(initialView()) });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const host = useWebClientHost(client, snapshot.scope, view.roleId);
   const editor = useRoleEditor({ services: client.services, lifetime: client.lifetime });
@@ -102,7 +111,7 @@ export function WebApp() {
       const keepRole = next.kind === "role-detail" || next.kind === "role-assets" ? next.roleId : "";
       for (const roleId of new Set(accounts.getSnapshot().editors.map(item => item.account.role_id))) if (roleId !== keepRole) accounts.closeRole(roleId);
       if (next.kind === "role-detail" || next.kind === "role-assets") {
-        if (!client.services.sessions.getSnapshot().roles.some(role => role.id === next.roleId)) { setView(webRoleListView()); return; }
+        if (!client.services.sessions.getSnapshot().roles.some(role => role.id === next.roleId)) { setView(initialView()); return; }
         editor.open(next.roleId);
         accounts.openRole(next.roleId);
         if (next.kind === "role-detail" && next.account) accounts.openAccountTarget(next.account);
@@ -160,6 +169,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   retainedPhonePeers: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
   retainedEditors: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
 }) {
+  const mobile = isMobileClient();
   const host = useClientHost();
   const latestView = useLatestRef(view);
   const activity = useWindowActivity();
@@ -171,6 +181,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const endRef = useRef<HTMLDivElement | null>(null);
   const [name, setName] = useState("我的手机");
   const [pairing, setPairing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const role = conversation.role;
   const media = useChatMedia(view.roleId, client.status === "ready" && view.kind === "chat");
   const images = media.entries, image = media.selectedEntry;
@@ -194,6 +205,9 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const showImage = (key: string) => { media.select(key); openImage(key); };
   const stepImage = (offset: number) => { const next = images[media.selectedIndex + offset]; if (next) showImage(next.historyKey); };
   const openSettings = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "", settingsSection: rememberedSettingsSection }); };
+  const openSettingsHome = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "", mobilePage: "settings-home" }); };
+  const openRoleDetail = () => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", ...(mobile ? { mobilePage: "role-overview" } : {}) }); };
+  const backToChats = () => { void routes.openView({ ...webRoleListView(), mobilePage: "chats" }); };
   async function pair() {
     if (pairing) return;
     setPairing(true);
@@ -201,7 +215,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   }
 
   return (
-      <main className="client-app bg-gradient-app text-ink">
+      <main className={cx("client-app bg-gradient-app text-ink", mobile && "mobile-client-app")}>
         {client.authError || client.status === "offline" ? (
           <ClientNotice tone="error" message={client.authError || "连接已断开"}
             action={{ label: "重新连接", busy: client.status === "connecting", run: client.connect }} />
@@ -229,6 +243,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
         ) : onboarding.visible && view.kind !== "settings" && client.status === "ready" ? (
           <OnboardingFlow controller={onboarding} creation={creation} onOpenSettings={openSettings} />
         ) : (
+          <MobileWorkspace enabled={mobile} view={view} routes={routes} roles={chat.roles} unreadCounts={chat.unreadCounts}
+            ready={client.status === "ready"} connecting={client.status === "connecting"}>
           <div className="client-workspace client-chat-open">
             <aside className="client-roles border-line-soft">
               <header className="flex items-center justify-between p-4">
@@ -249,7 +265,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
               </div>
             </aside>
             <section className={cx("client-chat min-h-0 min-w-0", view.kind !== "chat" && "client-role-workspace")}>
-              {view.kind === "roles-list" ? <nav className="client-toolbar flex items-center justify-end gap-2 border-b border-line-soft px-3 py-2">
+              {view.kind === "roles-list" && !mobile ? <nav className="client-toolbar flex items-center justify-end gap-2 border-b border-line-soft px-3 py-2">
                 <button type="button" className={iconButtonClass} aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></button>
                 <button type="button" className={iconButtonClass} aria-label="打开设置" onClick={openSettings}><Gear /></button>
                 <button type="button" className={iconButtonClass} aria-label="重新连接后端" onClick={() => void chat.connect()}><ArrowClockwise /></button>
@@ -262,11 +278,13 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                   const target = await config.prepareCandidate(entry);
                   if (target) await routes.openView({ ...origin, settingsSection: "plugins", pluginConfig: target, pluginEntryRef: undefined }, () => latestView.current === origin);
                 }}
-                section={view.settingsSection ?? "models"} onSection={settingsSection => { void routes.openView({ ...view, settingsSection, pluginConfig: undefined, pluginEntryRef: undefined }); }}
-                onBack={backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
+                section={view.settingsSection ?? "models"} onSection={settingsSection => { void routes.openView({ ...view, mobilePage: undefined, settingsSection, pluginConfig: undefined, pluginEntryRef: undefined }); }}
+                mobileHome={view.mobilePage === "settings-home"} onHome={openSettingsHome}
+                onBack={mobile ? backToChats : backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
               {view.kind === "chat" ? role ? (
-                <>
-                  <nav className="client-toolbar flex items-center gap-2 border-b border-line-soft px-3 py-2">
+                <MobileChatLayout enabled={mobile} role={role} sending={chat.sending} mood={currentMood}
+                  onBack={backToChats} onDetails={openRoleDetail} onMenu={() => routes.openTool("menu")}
+                  webToolbar={<nav className="client-toolbar flex items-center gap-2 border-b border-line-soft px-3 py-2">
                     <button type="button" className={iconButtonClass} aria-label="打开设置" onClick={openSettings}><Gear /></button>
                     <button type="button" className={iconButtonClass} aria-label="返回角色列表" onClick={backToRoles}><ArrowLeft /></button>
                     <button type="button" className={iconButtonClass} aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></button>
@@ -276,9 +294,9 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                     <span className="flex-1 text-ink-muted" role="status">{chat.status === "offline" ? "连接已断开" : chat.status === "connecting" ? "正在连接…" : media.loading ? "正在读取图片…" : ""}</span>
                     <button type="button" className={iconButtonClass} aria-label="查看聊天图片" disabled={!images.length}
                       onClick={() => showImage(image?.historyKey ?? images.at(-1)!.historyKey)}><Images /></button>
-                  </nav>
+                  </nav>}>
                   <ChatSurface
-                    onOpenRoleDetail={() => void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "" })}
+                    onOpenRoleDetail={openRoleDetail}
                     activeRole={role} activeRoleId={chat.roleId} activeSession={chat.session}
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}
                     highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
@@ -293,11 +311,15 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                     onSendMessage={chat.send} onCancelChat={() => void chat.cancel()} onLoadOlderMessages={chat.loadOlder}
                     onRetryFailedTurn={errorKey => void chat.retry(errorKey)}
                   />
-                </>
+                </MobileChatLayout>
               ) : <div className="grid h-full place-items-center text-ink-muted">选择一个角色</div> : null}
             </section>
           </div>
+          </MobileWorkspace>
         )}
+        {mobile ? <MobileChatMenu open={view.kind === "chat" && view.tool === "menu"} onClose={routes.closeTool} onTool={routes.openTool}
+          onDetails={openRoleDetail} onModels={() => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", mobilePage: "role-model" }); }}
+          imageCount={images.length} onImages={() => { const selected = image?.historyKey ?? images.at(-1)?.historyKey; if (selected) showImage(selected); }} /> : null}
         <WebSearchDialog open={view.tool === "search"} onClose={routes.closeTool}
           onSelect={result => { void navigator.locate({ roleId: result.roleId, ...(result.matchedMessageId ? { messageId: result.matchedMessageId } : {}) }); }} />
         <WebStatusDialog open={view.tool === "status"} onClose={routes.closeTool}>
@@ -317,6 +339,11 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
           onGoToNext={() => stepImage(1)} onGoToPrevious={() => stepImage(-1)}
           notice={mediaNotice}
           save={{ enabled: Boolean(image), busy: media.action === "saving", run: () => void media.save() }}
+          share={hasAndroidHost() ? { enabled: Boolean(image), busy: sharing, run: () => {
+            if (!image || sharing) return;
+            setSharing(true);
+            void client.files.openResource(image.resourceId).catch(error => setError(String(error))).finally(() => setSharing(false));
+          }} : undefined}
           addToLibrary={{ enabled: Boolean(image) && media.action !== "unknown", busy: media.action === "saving", run: () => void media.add() }}
           onLocateMessage={() => { if (image) void navigator.locate({ roleId: view.roleId, messageId: image.messageId }); }}
         />

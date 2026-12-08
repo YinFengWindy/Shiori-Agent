@@ -1,0 +1,105 @@
+{
+  "repository": "https://github.com/codewithwan/sasuga-ui",
+  "commit": "ab59c801c0db7dbaa0b5d7267fa6231cd9cb47ed",
+  "adaptations": [
+    "Resolve @/ imports as relative paths",
+    "Resolve Tailwind 4 via isolated npm alias",
+    "Explicit React binding for the existing Node JSX test loader",
+    "Destructure Button refs without a RefObject cast for the host React compiler lint",
+    "Explicitly consume retained theme-origin compatibility parameters"
+  ],
+  "files": [
+    {
+      "path": "packages/core/src/fx/effects.ts",
+      "sha": "317d35fcbe856fd83eeba6f6d67f14e19bbdc900"
+    },
+    {
+      "path": "packages/core/src/fx/engine.ts",
+      "sha": "faef58e951bf9e40e37a52a9bec867ae5eb9f62f"
+    },
+    {
+      "path": "packages/core/src/fx/impact.ts",
+      "sha": "2d11f84e730da68f5a78b688a39d77e794c54307"
+    },
+    {
+      "path": "packages/core/src/fx/index.ts",
+      "sha": "73390f13ee1eab31f73974419122cb182cfff207"
+    },
+    {
+      "path": "packages/core/src/fx/palette.ts",
+      "sha": "ca2ccbf95042808beff2fad3672bcd897f1d3fe7"
+    },
+    {
+      "path": "packages/core/src/fx/spring.ts",
+      "sha": "17b845bc97eb3f6429b83e57a2ce86f19c5d6c34"
+    },
+    {
+      "path": "packages/core/src/fx/style.ts",
+      "sha": "931e7726a7afdb5045e3b21e9928f1438c2e46d6"
+    },
+    {
+      "path": "packages/core/src/lib/theme-core.ts",
+      "sha": "08fa7dffe62878b35bbe6da04ae499b555a57b4c"
+    },
+    {
+      "path": "packages/core/src/lib/theme.ts",
+      "sha": "3af9d15a14628e0b5b511248dd50bd971c571719"
+    },
+    {
+      "path": "packages/core/src/lib/utils.ts",
+      "sha": "d771ac5a21c72ccf4afea1b2d28d8805870a26b1"
+    },
+    {
+      "path": "packages/core/src/styles/index.css",
+      "sha": "03c778ef48a3bc713ab3e4ab9d3996d5f79148a7"
+    },
+    {
+      "path": "packages/react/src/components/ui/avatar.tsx",
+      "sha": "57a3f1f67fe72583f347079660c023cdaa2851f8"
+    },
+    {
+      "path": "packages/react/src/components/ui/button.tsx",
+      "sha": "437b772732f943abf12bf723e22fc7ccc4fe4105"
+    },
+    {
+      "path": "packages/react/src/components/ui/card.tsx",
+      "sha": "b16aa810ba4a727a0e9f15f63c74694687ebbc2d"
+    },
+    {
+      "path": "packages/react/src/components/ui/field.tsx",
+      "sha": "91c19997463eddb1f3dd517b547a51aaa64477fd"
+    },
+    {
+      "path": "packages/react/src/components/ui/sheet.tsx",
+      "sha": "92b26b627b6e22f1716f6da901a5bb5d9db13926"
+    },
+    {
+      "path": "packages/react/src/components/ui/switch.tsx",
+      "sha": "67ec770fd468b3fc7c9dcffc2d8ba0c84177a3c1"
+    },
+    {
+      "path": "packages/react/src/components/ui/tabs.tsx",
+      "sha": "cb7ca3154dc70f3a822d3961c18b17d6aed688f7"
+    },
+    {
+      "path": "packages/react/src/fx/index.ts",
+      "sha": "428793cb16a209497ebc1f3abccf0777b69120d7"
+    },
+    {
+      "path": "packages/react/src/fx/use-springs.ts",
+      "sha": "47449ebc3db5c3281a64becd6a402cc513954138"
+    },
+    {
+      "path": "packages/react/src/lib/theme.ts",
+      "sha": "08c248cf9ec3002fc7f1cef82e27e48bf2446f38"
+    },
+    {
+      "path": "packages/react/src/lib/use-theme.ts",
+      "sha": "fa205a0bd450a8f374a67b07fd533d4263f6597f"
+    },
+    {
+      "path": "packages/react/src/components/ui/icon.tsx",
+      "sha": "987816a77062c5e759e4ac06d8dc97639b1567ce"
+    }
+  ]
+}

@@ -1,0 +1,416 @@
+@import 'tailwindcss-v4';
+
+/* ═══════════════════════════ Tokens ═══════════════════════════
+   Two independent axes, both attributes on <html>:
+     data-style  (cel | manga | flat)  — STRUCTURE: radius, line weight, shadow,
+                                         type, texture, how loud the FX are
+     data-theme  (lilac | mint | peach | sky) — COLOUR: accent / soft / pop
+   Components never hard-code a shape: they use the ui-* utilities below,
+   which read the --ui-* variables the active style sets. */
+
+@theme {
+  --color-ink: #1d1a4a;
+  --color-paper: #ffffff;
+  --color-canvas: #f6f5ff;
+  --color-line: #dcdaf0;
+  --color-mute: #6e6a9c;
+  --color-accent: #7a6cff;
+  --color-accent-soft: #b8b3ff;
+  --color-pop: #ff5c9a;
+
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Mochiy Pop One', 'Nunito', system-ui, sans-serif;
+  --font-jp: 'Dela Gothic One', 'Hiragino Sans', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --ease-snap: cubic-bezier(0.2, 1.4, 0.4, 1);
+  --ease-whip: cubic-bezier(0.7, 0, 0.2, 1);
+
+  --animate-bob: bob 0.9s ease-in-out infinite alternate;
+  --animate-marquee: marquee 28s linear infinite;
+  --animate-marquee-rev: marquee 28s linear infinite reverse;
+  --animate-panel-in: panel-in 0.45s var(--ease-snap);
+  --animate-rise: rise 0.55s var(--ease-snap) backwards;
+  --animate-drift: drift 1.2s linear infinite;
+  --animate-wobble: wobble 2.4s ease-in-out infinite;
+  --animate-pop: pop-in 0.5s var(--ease-snap) backwards;
+  --animate-shake: shake 0.35s linear;
+  --animate-blink: blink 0.6s steps(2) infinite;
+
+  @keyframes bob {
+    to {
+      transform: translateY(6px);
+    }
+  }
+  @keyframes marquee {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      translate: 0 18px;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(0.45em) scale(0.9);
+    }
+  }
+  @keyframes drift {
+    to {
+      background-position: 40px 0;
+    }
+  }
+  @keyframes pop-in {
+    0% {
+      opacity: 0;
+      transform: scale(0.2);
+    }
+    60% {
+      opacity: 1;
+      transform: scale(1.18);
+    }
+  }
+  @keyframes shake {
+    20% {
+      translate: -4px 1px;
+    }
+    40% {
+      translate: 4px -2px;
+    }
+    60% {
+      translate: -3px 2px;
+    }
+    80% {
+      translate: 2px -1px;
+    }
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @keyframes wobble {
+    0%,
+    100% {
+      rotate: -2deg;
+    }
+    50% {
+      rotate: 2deg;
+    }
+  }
+}
+
+/* ── Styles: the structure tokens ── */
+
+/* Cel (default): sticker cel-shading. Thick ink outline, rounded, solid soft shadow, italic heavy type. */
+:root,
+[data-style='cel'] {
+  --ui-r: 15px;
+  --ui-r-sm: 10px;
+  --ui-r-lg: 20px;
+  --ui-pill: 999px;
+  --ui-bw: 3px;
+  --ui-bw-thin: 2px;
+  --ui-line: var(--color-ink);
+  --ui-shadow: 6px 7px 0 var(--color-accent-soft);
+  --ui-shadow-sm: 3px 4px 0 var(--color-accent-soft);
+  --ui-shadow-lg: 10px 12px 0 var(--color-accent-soft);
+  --ui-shadow-hover: 8px 10px 0 var(--color-accent-soft);
+  --ui-shadow-press: 1px 1px 0 var(--color-accent-soft);
+  --ui-font-style: normal;
+  --ui-font-weight: 400;
+  --ui-case: none;
+  --ui-track: 0;
+  --ui-tex: none;
+  --ui-title-shadow: none;
+  --font-sans: 'M PLUS Rounded 1c', 'Inter', system-ui, sans-serif;
+}
+
+/* Manga: a printed comic page. Hard black lines, square panels, black drop, screentone. */
+[data-style='manga'] {
+  --color-ink: #111111;
+  --color-paper: #fdfcf7;
+  --color-canvas: #f1eee4;
+  --color-line: #111111;
+  --color-mute: #55534d;
+  --font-display: 'Anton', 'Impact', sans-serif;
+  --ease-snap: cubic-bezier(0.2, 1.7, 0.35, 1);
+
+  --ui-r: 3px;
+  --ui-r-sm: 2px;
+  --ui-r-lg: 4px;
+  --ui-pill: 4px;
+  --ui-bw: 3px;
+  --ui-bw-thin: 2px;
+  --ui-line: var(--color-ink);
+  --ui-shadow: 5px 5px 0 var(--color-ink);
+  --ui-shadow-sm: 3px 3px 0 var(--color-ink);
+  --ui-shadow-lg: 9px 9px 0 var(--color-ink);
+  --ui-shadow-hover: 7px 7px 0 var(--color-ink);
+  --ui-shadow-press: 1px 1px 0 var(--color-ink);
+  --ui-font-style: normal;
+  --ui-font-weight: 400;
+  --ui-case: uppercase;
+  --ui-track: 0.04em;
+  --ui-title-shadow: none;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --ui-tex: radial-gradient(circle, rgb(17 17 17 / 0.2) 1.3px, transparent 1.6px);
+}
+
+/* Flat: calm product UI with life — no outlines, layered depth tinted by the accent,
+   glossy fills, big soft radii, tight bold type. Motion stays; lettering goes. */
+[data-style='flat'] {
+  --color-ink: #1c1b29;
+  --color-canvas: #f6f5fb;
+  --color-line: color-mix(in srgb, var(--color-ink) 12%, transparent);
+  --color-mute: #6b6a7b;
+  --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --ease-snap: cubic-bezier(0.3, 1.25, 0.5, 1);
+
+  --ui-r: 14px;
+  --ui-r-sm: 10px;
+  --ui-r-lg: 22px;
+  --ui-pill: 999px;
+  --ui-bw: 1.5px;
+  --ui-bw-thin: 1px;
+  --ui-line: var(--color-line);
+  --ui-shadow:
+    0 1px 2px rgb(28 27 41 / 0.06), 0 10px 24px -12px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  --ui-shadow-sm: 0 1px 2px rgb(28 27 41 / 0.08), 0 4px 10px -6px color-mix(in srgb, var(--color-accent) 40%, transparent);
+  --ui-shadow-lg:
+    0 2px 4px rgb(28 27 41 / 0.05), 0 30px 60px -24px color-mix(in srgb, var(--color-accent) 55%, transparent);
+  --ui-shadow-hover:
+    0 2px 4px rgb(28 27 41 / 0.06), 0 18px 36px -14px color-mix(in srgb, var(--color-accent) 60%, transparent);
+  --ui-shadow-press: 0 1px 2px rgb(28 27 41 / 0.1);
+  --ui-font-style: normal;
+  --ui-font-weight: 800;
+  --ui-case: none;
+  --ui-track: -0.025em;
+  --ui-tex: none;
+  --ui-title-shadow: none;
+}
+
+/* ── Colours: accent (fills), soft (cel shadows, tints), pop (the hit colour) ── */
+[data-theme='mint'] {
+  --color-accent: #12b39b;
+  --color-accent-soft: #a3e9db;
+  --color-pop: #ff7a59;
+}
+[data-theme='peach'] {
+  --color-accent: #ff7447;
+  --color-accent-soft: #ffc9b3;
+  --color-pop: #4d6bff;
+}
+[data-theme='sky'] {
+  --color-accent: #3b7dff;
+  --color-accent-soft: #aecbff;
+  --color-pop: #ffbf2e;
+}
+
+/* ═══════════════════════════ Utilities ═══════════════════════════ */
+@utility frame {
+  position: relative;
+  z-index: 1;
+  width: min(1180px, 100% - 32px);
+  margin-inline: auto;
+}
+
+/* shape */
+@utility ui-r {
+  border-radius: var(--ui-r);
+}
+@utility ui-r-sm {
+  border-radius: var(--ui-r-sm);
+}
+@utility ui-r-lg {
+  border-radius: var(--ui-r-lg);
+}
+@utility ui-pill {
+  border-radius: var(--ui-pill);
+}
+
+/* line */
+@utility ui-border {
+  border: var(--ui-bw) solid var(--ui-line);
+}
+@utility ui-border-thin {
+  border: var(--ui-bw-thin) solid var(--ui-line);
+}
+
+/* depth */
+@utility ui-shadow {
+  box-shadow: var(--ui-shadow);
+}
+@utility ui-shadow-sm {
+  box-shadow: var(--ui-shadow-sm);
+}
+@utility ui-shadow-lg {
+  box-shadow: var(--ui-shadow-lg);
+}
+@utility ui-shadow-hover {
+  box-shadow: var(--ui-shadow-hover);
+}
+@utility ui-shadow-press {
+  box-shadow: var(--ui-shadow-press);
+}
+
+/* type: headings, buttons, labels */
+@utility ui-head {
+  font-family: var(--font-display);
+  font-style: var(--ui-font-style);
+  font-weight: var(--ui-font-weight);
+  text-transform: var(--ui-case);
+  letter-spacing: var(--ui-track);
+}
+
+/* texture: screentone in manga, nothing elsewhere */
+@utility ui-tex {
+  background-image: var(--ui-tex);
+  background-size: 9px 9px;
+}
+
+/* one-sided lines in the style's weight/colour */
+@utility ui-border-t {
+  border-top: var(--ui-bw) solid var(--ui-line);
+}
+@utility ui-border-b {
+  border-bottom: var(--ui-bw) solid var(--ui-line);
+}
+@utility ui-border-y {
+  border-block: var(--ui-bw) solid var(--ui-line);
+}
+@utility ui-divider {
+  border-top: var(--ui-bw-thin) solid var(--color-line);
+}
+/* a bar/rule drawn in the line colour */
+@utility ui-rule {
+  height: var(--ui-bw);
+  background-color: var(--ui-line);
+  border-radius: 999px;
+}
+
+/* focus ring (use with focus-visible:, peer-focus-visible:, group-focus-visible:) */
+@utility ui-focus {
+  outline: 2.5px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+/* DOM sound-effect lettering: fill + thick ink outline + drop */
+@utility ui-lettering {
+  font-family: var(--font-jp);
+  color: var(--color-accent);
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.16em var(--color-ink);
+  text-shadow: 0.07em 0.07em 0 var(--color-ink);
+  line-height: 1;
+}
+
+/* the one composed surface everything sits on */
+@utility ui-card {
+  border: var(--ui-bw) solid var(--ui-line);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--color-paper);
+  box-shadow: var(--ui-shadow);
+}
+
+/* drifting diagonal lines (toggle trails, loading bars) */
+@utility motion-lines {
+  background-image: repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.35) 0 6px, transparent 6px 14px);
+  background-size: 40px 40px;
+}
+
+/* ═══════════════════════════ Base ═══════════════════════════ */
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+  body {
+    @apply overflow-x-clip bg-paper text-base leading-relaxed font-medium text-ink antialiased;
+    font-family: var(--font-sans);
+  }
+  ::selection {
+    @apply bg-accent-soft text-ink;
+  }
+  :focus-visible {
+    outline: 2.5px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+}
+
+/* Only a few things are style-specific beyond tokens */
+[data-style='manga'] .ui-tone {
+  background-image: var(--ui-tex);
+  background-size: 9px 9px;
+}
+[data-style='flat'] .fx-only {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Filled controls: in flat the hairline is the fill colour, not grey */
+[data-style='flat'] .ui-fill {
+  border-color: transparent;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0) 60%);
+}
+
+/* Headings get a sticker drop on their letters (cel: soft, manga: accent, flat: none) */
+:is(h1, h2).ui-head,
+:is(h1, h2) .ui-head {
+  text-shadow: var(--ui-title-shadow);
+}
+
+/* ═══════════════════════════ Dark mode ═══════════════════════════
+   data-mode="dark" flips the surface tokens; ink stays the "line + text" colour,
+   so it becomes light. Selectors carry two attributes so they win over the
+   style and colour blocks above. */
+:root[data-mode='dark'] {
+  --color-ink: #eeecff;
+  --color-paper: #1b1935;
+  --color-canvas: #12102a;
+  --color-line: #3b3870;
+  --color-mute: #a7a3d6;
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 46%, #12102a);
+  color-scheme: dark;
+}
+:root[data-mode='dark'][data-style='manga'] {
+  --color-ink: #f4f1e8;
+  --color-paper: #151514;
+  --color-canvas: #0d0d0c;
+  --color-line: #f4f1e8;
+  --color-mute: #b4b0a4;
+  --ui-tex: radial-gradient(circle, rgb(244 241 232 / 0.16) 1.3px, transparent 1.6px);
+}
+:root[data-mode='dark'][data-style='flat'] {
+  --color-ink: #edecf6;
+  --color-paper: #18171f;
+  --color-canvas: #0f0e15;
+  --color-line: color-mix(in srgb, #edecf6 12%, transparent);
+  --color-mute: #9d9cb0;
+  --ui-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 28px -12px color-mix(in srgb, var(--color-accent) 50%, transparent);
+  --ui-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.45), 0 4px 12px -6px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  --ui-shadow-lg: 0 2px 6px rgb(0 0 0 / 0.4), 0 32px 64px -24px color-mix(in srgb, var(--color-accent) 60%, transparent);
+  --ui-shadow-hover: 0 2px 6px rgb(0 0 0 / 0.45), 0 20px 40px -14px color-mix(in srgb, var(--color-accent) 65%, transparent);
+}
+/* text-white on fills keeps contrast; a white glint reads as light on dark too */
+:root[data-mode='dark'] .ui-fill {
+  --icon-fill: color-mix(in srgb, #fff 30%, transparent);
+}
