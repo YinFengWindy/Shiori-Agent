@@ -23,6 +23,9 @@
 .mobile-bottom-navigation { display: flex; flex: none; min-height: 64px; padding: 6px 10px max(5px, env(safe-area-inset-bottom)); border-top: 1px solid var(--color-line); background: var(--color-paper); }
 .mobile-bottom-navigation button { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 48px; border: 0; background: none; color: var(--color-mute); font-size: 10px; }
 .mobile-bottom-navigation button[aria-current="page"] { color: var(--color-accent); font-weight: 700; }
+.mobile-bottom-navigation-icon { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; }
+/* Keep labels stationary while the selected mascot slightly exceeds the icon slot. */
+.mobile-bottom-navigation-icon .mobile-chibi { position: absolute; inset: -4px; max-width: none; }
 .mobile-bottom-navigation svg { width: 22px; height: 22px; }
 .mobile-chat-layout { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; background: var(--color-paper); }
 .mobile-chat-header { display: flex; flex: none; align-items: center; gap: 12px; min-height: 74px; padding: 12px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-paper); }
