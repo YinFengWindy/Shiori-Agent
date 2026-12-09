@@ -5,7 +5,8 @@ type NativeReply = {data:string};
 type NativePort = {postMessage(message:string):void;onmessage:((event:NativeReply)=>void)|null};
 declare global {interface Window {ShioriAndroid?:NativePort;}}
 type NativeMethods={
- info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;ota?:AndroidUpdateSnapshot}};
+ info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;capabilities?:{connectionReady?:boolean};ota?:AndroidUpdateSnapshot}};
+ connectionReady:{input:Record<string,never>;output:{accepted:boolean}};
  otaCheck:{input:Record<string,never>;output:AndroidUpdateSnapshot};
  bundleReady:{input:{bootToken:string;runtime:number;clientApi:number;storageEpoch:number};output:{accepted:boolean}};
  bundleFailed:{input:{bootToken:string};output:{accepted:boolean}};

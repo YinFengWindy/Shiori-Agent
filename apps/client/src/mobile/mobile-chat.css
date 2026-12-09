@@ -1,5 +1,8 @@
+@import "./mobile-conversation.css";
+
 /* Android alone opts into these layouts; chat controllers and message markup stay shared. */
-.mobile-client-app { background: var(--color-canvas); }
+/* MainActivity already fits the WebView to bars, cutouts and the IME. */
+.mobile-client-app { padding: 0; background: var(--color-canvas); }
 .mobile-workspace { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .mobile-workspace-content { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .mobile-workspace .client-workspace { display: flex; width: 100%; min-width: 0; }
@@ -12,18 +15,33 @@
 .mobile-chat-home-header h1 { margin: 0; font-family: var(--font-sans); font-size: 24px; font-weight: 700; }
 .mobile-chat-home-header button > span > span { width: 38px; height: 38px; }
 .mobile-chat-list-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 4px 19px 24px; overscroll-behavior: contain; }
-.mobile-chat-search-entry { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 14px; border: 1px solid var(--color-line); border-radius: var(--ui-r-sm); background: var(--color-canvas); color: var(--color-mute); font-size: 12px; text-align: left; }
-.mobile-chat-connection { display: flex; align-items: center; gap: 6px; padding: 17px 1px 4px; color: var(--color-mute); font-size: 10px; }
+.mobile-chat-connection { display: flex; align-items: center; gap: 6px; padding: 3px 1px 4px; color: var(--color-mute); font-size: 10px; }
 .mobile-chat-connection > span { width: 5px; height: 5px; border-radius: 50%; background: var(--color-mute); }
 .mobile-chat-connection > span[data-ready="true"] { background: var(--color-accent); }
 .mobile-chat-list > button { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; width: 100%; min-height: 97px; padding: 20px 1px; border: 0; border-bottom: 1px solid var(--color-line); border-radius: 0; background: transparent; box-shadow: none; }
 .mobile-chat-list .role-name { color: var(--color-ink); font-size: 15px; font-weight: 700; }
 .mobile-chat-list .role-preview { padding-top: 5px; color: var(--color-mute); font-size: 12px; line-height: 1.6; }
 .mobile-chat-empty { display: grid; justify-items: center; gap: 14px; padding: 60px 20px; color: var(--color-mute); font-size: 13px; }
-.mobile-bottom-navigation { display: flex; flex: none; min-height: 64px; padding: 6px 10px max(5px, env(safe-area-inset-bottom)); border-top: 1px solid var(--color-line); background: var(--color-paper); }
+.mobile-bottom-navigation { position: relative; display: flex; flex: none; min-height: 64px; padding: 6px 10px 5px; border-top: 1px solid var(--color-line); background: var(--color-paper); }
 .mobile-bottom-navigation button { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 48px; border: 0; background: none; color: var(--color-mute); font-size: 10px; }
 .mobile-bottom-navigation button[aria-current="page"] { color: var(--color-accent); font-weight: 700; }
 .mobile-bottom-navigation-icon { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; }
+.mobile-bottom-navigation::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 10px;
+  width: calc((100% - 20px) / 3);
+  height: 3px;
+  background: linear-gradient(var(--color-accent), var(--color-accent)) center / 28px 100% no-repeat;
+  pointer-events: none;
+  transition: transform var(--duration-base) var(--ease-snap);
+}
+.mobile-bottom-navigation[data-tab="roles"]::before { transform: translateX(100%); }
+.mobile-bottom-navigation[data-tab="settings"]::before { transform: translateX(200%); }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-bottom-navigation .mobile-chibi { animation: mobile-tab-arrive var(--duration-base) var(--ease-snap); }
+  @keyframes mobile-tab-arrive { from { transform: translateY(3px) scale(.85); } to { transform: none; } }
+}
 /* Keep labels stationary while the selected mascot slightly exceeds the icon slot. */
 .mobile-bottom-navigation-icon .mobile-chibi { position: absolute; inset: -4px; max-width: none; }
 .mobile-bottom-navigation svg { width: 22px; height: 22px; }
@@ -34,37 +52,9 @@
 .mobile-chat-role-link > span:last-child { min-width: 0; }
 .mobile-chat-role-link strong { display: block; overflow: hidden; font-family: var(--font-sans); font-size: 18px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-chat-role-link small { display: block; margin-top: 3px; color: var(--color-mute); font-size: 10px; }
-.mobile-chat-content { flex: 1; min-height: 0; }
-.mobile-chat-content .chat-surface { background: var(--color-canvas); }
-.mobile-chat-content .chat-surface > .grid-rows-chat { grid-template-rows: minmax(0, 1fr); }
-.mobile-chat-content .chat-header { display: none; }
-.mobile-chat-content .conversation-panel { isolation: isolate; }
-.mobile-chat-content .message-row { gap: 8px; }
-/* Both user text and assistant Markdown inherit from the shared message-body. */
-.mobile-chat-content .message-body { max-width: 91%; font-size: 15px; line-height: 1.85; }
-.mobile-chat-content .message-bubble { border: 1px solid var(--color-line); border-radius: 18px; padding: 12px 14px; background: var(--color-paper); box-shadow: none; }
-.mobile-chat-content .text-right .message-bubble { border-color: var(--color-accent-soft); border-bottom-right-radius: 6px; background: color-mix(in srgb, var(--color-accent) 12%, var(--color-paper)); }
-.mobile-chat-content .message-author { margin-bottom: 7px; color: var(--color-mute); font-size: 10px; }
-.mobile-chat-content .message-time { opacity: 1; font-size: 9px; }
-.mobile-chat-content .message-more { width: 44px; height: 44px; min-width: 44px; min-height: 44px; opacity: 1; }
-.mobile-chat-content .chat-thinking-block > button { min-height: 34px; font-size: 11px; }
-.mobile-chat-content .chat-thinking-block > button::before { content: ""; width: 23px; height: 23px; flex: none; background: url("./assets/thinking.png") center / contain no-repeat; }
-.mobile-chat-content .chat-thinking-block > button > svg:first-child { display: none; }
-.mobile-chat-content .chat-thinking-content { font-size: 12px; }
-.mobile-chat-content .composer-wrap { bottom: 0; }
-.mobile-chat-content .composer-wrap > div { max-width: none; padding: 9px 12px 5px; border-top: 1px solid var(--color-line); background: var(--color-paper); }
-.mobile-chat-content .composer { gap: 7px; border: 1px solid var(--color-line); border-radius: var(--ui-r); padding: 10px 11px 5px; background: var(--color-paper); box-shadow: var(--ui-shadow-sm); }
-.mobile-chat-content .composer textarea { color: var(--color-ink); font-size: 13px; font-weight: 500; line-height: 24px; }
-.mobile-chat-content .composer-actions { gap: 7px; }
-.mobile-chat-content .composer-actions > button { min-width: 38px; min-height: 38px; }
-.mobile-chat-content .composer-actions > button[aria-label="发送消息"] { border: var(--ui-bw-thin) solid var(--ui-line); border-radius: var(--ui-r-sm); background: var(--color-accent); color: var(--color-paper); box-shadow: var(--ui-shadow-sm); }
-.mobile-chat-content .composer-actions > button[aria-label="发送消息"]::before { content: ""; width: 30px; height: 30px; background: url("./assets/send.png") center / contain no-repeat; }
-.mobile-chat-content .composer-actions > button[aria-label="发送消息"] > span { display: none; }
-.mobile-chat-content .composer-actions > button[aria-label="中止回复"] { border: var(--ui-bw-thin) solid var(--ui-line); border-radius: var(--ui-r-sm); }
 .mobile-chat-menu .mobile-row { min-height: 57px; }
 html[data-client="android"] [data-testid="message-context-menu"] { min-width: 172px; max-width: calc(100vw - 24px); border-radius: var(--ui-r-sm); }
 html[data-client="android"] [data-testid="message-context-menu"] [role="menuitem"] { min-height: 44px; padding: 10px 15px; font-size: 13px; }
-html[data-client="android"] .motion-dialog:has(button[aria-label="关闭搜索"]),
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭当前状态"]),
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色任务"]),
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色手机"]) { inset: 0; width: 100%; max-width: none; height: var(--client-height, 100dvh); max-height: var(--client-height, 100dvh); transform: none; border: 0; border-radius: 0; padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); background: var(--color-paper); }

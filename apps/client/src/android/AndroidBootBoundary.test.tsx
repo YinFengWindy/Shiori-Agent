@@ -10,7 +10,7 @@ function bootHarness() {
   let nextFrame = 0;
   let health: "trial" | "healthy" | "failed" = "trial";
   const ota: AndroidUpdateSnapshot = {
-    enabled: true, channel: "preview", runtime: 1, clientApi: 7, storageEpoch: 1,
+    enabled: true, channel: "preview", runtime: 2, clientApi: 7, storageEpoch: 1,
     current: { id: "candidate", sourceRevision: "a".repeat(40), sequence: 1, embedded: false },
     staged: null, phase: "idle", error: null, bootToken: "document-one", trial: true,
   };
@@ -19,7 +19,7 @@ function bootHarness() {
     postMessage(text: string) {
       const request = JSON.parse(text);
       if (request.method === "info") {
-        queueMicrotask(() => port.onmessage?.({ data: JSON.stringify({ id: request.id, result: { version: "0.1.1", platform: "android", protocol: 1, ota } }) }));
+        queueMicrotask(() => port.onmessage?.({ data: JSON.stringify({ id: request.id, result: { version: "0.1.2", platform: "android", protocol: 1, ota } }) }));
         return;
       }
       assert.equal(request.payload.bootToken, "document-one");

@@ -1,3 +1,4 @@
+import { androidRequest, hasAndroidHost } from "../android/nativeBridge";
 import { createChatContextOwner } from "../chat/chatContextOwner";
 import { createWebFiles } from "./webFiles";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -77,6 +78,15 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
       if (generation !== authorization.generation) return;
       if (roles === null) { setStatus("offline"); return; }
       if (!changed && roleRef.current) await store.sync(roleRef.current);
+      if (generation !== authorization.generation) return;
+      if (hasAndroidHost()) {
+        const info = await androidRequest("info", {});
+        if (generation !== authorization.generation) return;
+        if (info.capabilities?.connectionReady) {
+          const receipt = await androidRequest("connectionReady", {});
+          if (!receipt.accepted) throw new Error("登录已取消，请重新选择实例");
+        }
+      }
       if (generation === authorization.generation) setStatus("ready");
     } catch (error) {
       if (generation !== authorization.generation) return;

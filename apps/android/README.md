@@ -23,11 +23,11 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 ## 连接与实例隔离
 
-入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。每次外部链接都会显示目标实例并要求用户确认。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
+入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。登录页也可以直接扫描电脑端的配对二维码。扫码、粘贴和系统分享都使用同一套地址校验，在用户确认目标实例后进入共享客户端配对。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
 
 应用加载 `https://选定实例/__shiori_android__/index.html`。只有精确选定 origin 下的 `/__shiori_android__/` 由本次会话固定的内置资源或已验证 OTA ZIP 返回；缺少的文件返回本地 404，不会混入其他版本或请求后端。`/api` 与 WebSocket 仍走该实例的 HTTPS/WSS 和原有配对 Cookie。客户端构建 base 必须是 `/__shiori_android__/`。
 
-每个 origin 使用独立 WebView profile，以 SHA-256 派生名字，隔离 Cookie 和本地网页存储，包括同一 host 不同端口。切换实例销毁旧 WebView 与未交接的本机操作。无法提供 profile 隔离的旧 WebView 会明确要求更新，不回退到共用 Cookie。
+每个 origin 使用独立 WebView profile，以 SHA-256 派生名字，隔离 Cookie 和本地网页存储，包括同一 host 不同端口。登录其他实例时保留原 WebView，并取消未交接的本机文件操作。取消登录或配对出错时可返回原页面。新页面确认启动并成功完成设备身份验证后才保存新 origin 并关闭旧页面。无法提供 profile 隔离的旧 WebView 会明确要求更新，不回退到共用 Cookie。
 
 原生消息对象 `ShioriAndroid` 只允许选定 origin，回调另校验主框架和当前 APK 入口。其他主页面导航转到系统浏览器；HTTPS 证书错误取消，不提供忽略入口。未开启任意 JavaScript interface、file URL 访问或明文传输。
 
@@ -37,24 +37,25 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 | 方法 | 结果/行为 |
 |---|---|
-| `info` | `{version, platform: "android", protocol: 1, ota}`；版本始终是 APK 版本，`ota` 单独标识客户端资源 |
+| `info` | `{version, platform: "android", protocol: 1, ota, capabilities: {connectionReady: true}}`；版本始终是 APK 版本，`ota` 单独标识客户端资源 |
 | `otaCheck` | 检查并下载兼容更新，返回 `ota` 状态；不会重启或替换正在编辑的页面 |
 | `bundleReady` | 当前文档以原生 `bootToken` 和精确 runtime/API/storage epoch 确认实际 React 提交；结果 `{accepted}` |
+| `connectionReady` | `{}`。共享客户端进入已认证的 `ready` 状态后调用。`{accepted: true}` 表示原生端已记录当前文档的登录确认，与 `bundleReady` 都到达后才切换实例 |
 | `bundleFailed` | 当前文档报告根界面启动失败；启动试运行回退，已经确认的会话只安排下次启动恢复 |
 | `saveFile` | `{name,mime,base64}`，最多 64 MiB；系统创建文档，完成写入后返回 `saved`，取消返回 `cancelled` |
 | `shareFile` | 同上；FileProvider 临时只读授权；用户选择分享目标后返回 `shared`，退出选择返回 `cancelled`。选中目标不代表对方已经上传或发送完成 |
 | `cancelFileOperations` | 取消当前授权下未完成的保存、分享和上传选择；旧系统回调不能认领新请求 |
 | `copyText` | `{text}` 写入系统剪贴板 |
 | `openExternal` | `{url}`，只允许 HTTP、HTTPS、mailto，通过系统应用打开 |
-| `openConnection` | 打开本机实例设置，调用方先完成共享客户端草稿离开确认 |
+| `openConnection` | 打开本机实例登录页，调用方先完成共享客户端草稿离开确认 |
 
-保存和分享通过私有缓存文件流式解码，不接受原生文件路径。分享文件在满一天后的下一次应用启动清理，避免分享目标仍在读取时删除文件。文件选择使用系统 SAF，支持多选、取消和 content URI，不请求存储或相机权限。普通 WebView 下载不能绕过上述入口。
+保存和分享通过私有缓存文件流式解码，不接受原生文件路径。分享文件在满一天后的下一次应用启动清理，避免分享目标仍在读取时删除文件。文件选择使用系统 SAF，支持多选、取消和 content URI，无需存储权限。仅用户主动扫码时由应用内的 ZXing 扫描器请求相机权限，拒绝或取消后仍可粘贴配对链接。普通 WebView 下载不能绕过上述入口。
 
 系统文件请求使用不会在 Activity 生命周期内重复的 requestCode；恢复时只保存计数器。授权失效会使旧请求失效，写入每个数据块前检查原授权代，尽力删除本次未完成的新文档，并撤销尚未交接的分享 URI 授权。
 
 ## 客户端资源更新
 
-`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。API 7 的客户端只接受 API 7 更新，破坏性 API、原生接口或存储变更需要新 APK。现有协议版本仍为 1。
+`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。API 7 的客户端只接受 API 7 更新，破坏性 API、原生接口或存储变更需要新 APK。APK 0.1.2（code 3）使用 runtime 2，要求客户端提供登录成功确认。runtime 1 的已暂存资源和更新清单不能进入此兼容线。桥接协议版本仍为 1。
 
 原生端访问独立静态更新源的签名 `latest.json`，使用固定 RSA PKCS#1 v1.5 / SHA-256 验证原始 payload 字节。验证完整 ZIP 的长度、SHA-256、全部路径、文件数、实际解压字节数与 CRC 后，才把资源写为待应用状态。ZIP 直接按条目读取，绝不解压到文件系统。发布序号的最高记录不会因本地回退下降；相同序号只允许完全相同的签名 payload。网络请求不接受来自页面的 URL、不跟随重定向，也不使用业务配对凭据。
 
@@ -70,4 +71,4 @@ APK 版本从 code 2 / 0.1.1 起支持 OTA。构建写入 `OTA_BUILD_SEQUENCE` �
 
 JVM 定向测试覆盖生产配对链接格式、票据不进入持久 origin、同 host 不同端口 profile 隔离、主框架与来源准入、资源路径穿越、文件参数，以及读取或写入期间撤权后的字节流中止。
 
-真机仍需验收：现有后端真实配对、退出重进恢复、跨实例 Cookie 隔离、网络切换重连、系统返回与草稿拦截、键盘遮挡、文件多选/取消、保存取消/成功、分享取消/选择目标、应用进入后台后恢复。不以 JVM 测试或成功打包代替这些设备结果。
+真机仍需验收：相机权限拒绝、扫码取消与成功、配对错误后返回原实例、横屏与刘海安全区、现有后端真实配对、退出重进恢复、跨实例 Cookie 隔离、网络切换重连、系统返回与草稿拦截、键盘遮挡、文件多选/取消、保存取消/成功、分享取消/选择目标、应用进入后台后恢复。不以 JVM 测试或成功打包代替这些设备结果。

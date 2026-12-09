@@ -1,4 +1,5 @@
 import React, { Component, useEffect, useState, type ReactNode } from "react";
+import { runtime, storageEpoch } from "../../../android/ota.json";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
 import { androidRequest, hasAndroidHost } from "./nativeBridge";
 
@@ -16,7 +17,7 @@ function CommittedBoot({ children }: { children: ReactNode }) {
     void androidRequest("info", {}).then(info => {
       const update = info.ota;
       if (!active || !update?.bootToken) return;
-      if (update.runtime !== 1 || update.clientApi !== CLIENT_API_VERSION || update.storageEpoch !== 1) {
+      if (update.runtime !== runtime || update.clientApi !== CLIENT_API_VERSION || update.storageEpoch !== storageEpoch) {
         throw new Error("当前安装包不支持这版界面，请更新 Android 安装包");
       }
       const bootToken = update.bootToken;
@@ -25,7 +26,7 @@ function CommittedBoot({ children }: { children: ReactNode }) {
       firstFrame = window.requestAnimationFrame(() => {
         secondFrame = window.requestAnimationFrame(() => {
           if (!active) return;
-          void androidRequest("bundleReady", { bootToken, runtime: 1, clientApi: CLIENT_API_VERSION, storageEpoch: 1 })
+          void androidRequest("bundleReady", { bootToken, runtime, clientApi: CLIENT_API_VERSION, storageEpoch })
             .then(result => { if (!result.accepted) throw new Error("界面启动确认已失效，请重新打开应用"); })
             .catch(fail);
         });

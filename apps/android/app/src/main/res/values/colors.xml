@@ -1,4 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="shiori_canvas">#f9f7ff</color>
+    <color name="shiori_canvas">#F7F6FC</color>
+    <color name="shiori_paper">#FFFFFF</color>
+    <color name="shiori_ink">#211E48</color>
+    <color name="shiori_muted">#686381</color>
+    <color name="shiori_line">#DAD7E9</color>
+    <color name="shiori_accent">#5D4CCC</color>
+    <color name="shiori_accent_soft">#EEEBFF</color>
+    <color name="shiori_error">#9C2852</color>
 </resources>

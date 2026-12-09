@@ -27,5 +27,22 @@ html[data-client='android'] input:not([type='checkbox']):not([type='range']),htm
 html[data-client='android'] input:not([type='checkbox']):not([type='range']),html[data-client='android'] select{min-height:44px}
 html[data-client='android'] [role='dialog']{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
 html[data-client='android'] button:focus-visible,html[data-client='android'] a:focus-visible{outline:2px solid var(--color-accent);outline-offset:3px}
+/* Size the crop, including its grid tracks, independently of the source image ratio. */
+.mobile-avatar, .mobile-avatar > span:first-child {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.mobile-avatar > span:first-child > span { min-width: 0; min-height: 0; }
+/* Native dialogs live in the top layer, outside the app's keyboard-sized frame. */
+html[data-client='android'] dialog:has(.mobile-sheet) { height: var(--client-height, 100dvh); }
+html[data-client='android'] .mobile-search-sheet { inset: 0; width: 100%; max-height: 100%; border: 0; border-radius: 0; }
+.mobile-search-sheet > div:last-child { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.mobile-search-sheet > div:last-child > div { grid-template-rows: auto minmax(0, 1fr); }
+.mobile-search-sheet input + div { align-content: start; overflow-wrap: anywhere; }
 html[data-client='android'] .font-display{font-family:var(--font-sans);font-weight:700}
 @media(prefers-reduced-motion:reduce){html[data-client='android'] *,html[data-client='android'] *::before,html[data-client='android'] *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+.mobile-pairing-page { display: grid; flex: 1; min-height: 0; overflow: auto; padding: 24px; background: var(--color-canvas); }
+.mobile-pairing-page form { display: grid; width: min(100%, 24rem); gap: 16px; align-self: safe center; justify-self: center; }
+.mobile-pairing-page h1 { margin: 0; font-size: 24px; }
+.mobile-pairing-host { color: var(--color-mute); overflow-wrap: anywhere; }
+.mobile-pairing-page label { display: grid; gap: 8px; }
