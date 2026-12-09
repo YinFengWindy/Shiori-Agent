@@ -1,4 +1,4 @@
-import { CaretLeft, CaretRight, Plus, Minus, ArrowsOut, FolderPlus, DownloadSimple } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, Plus, Minus, ArrowsOut, FolderPlus, DownloadSimple, ShareNetwork } from "@phosphor-icons/react";
 import { useChatImageGestures } from "./useChatImageGestures";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import React from "react";
@@ -17,6 +17,7 @@ import { useClientOverlay } from "../navigation/ClientNavigation";
 export type ChatImageLightboxProps = {
   addToLibrary?: { run(): void; busy: boolean; enabled: boolean };
   save?: { run(): void; busy: boolean; enabled: boolean };
+  share?: { run(): void; busy: boolean; enabled: boolean };
   notice?: string;
   canGoToNext: boolean;
   canGoToPrevious: boolean;
@@ -34,6 +35,7 @@ export type ChatImageLightboxProps = {
 export function ChatImageLightbox({
   addToLibrary,
   save,
+  share,
   notice,
   canGoToNext,
   canGoToPrevious,
@@ -246,6 +248,7 @@ export function ChatImageLightbox({
             {save ? <button className={`pointer-events-auto ${iconButtonClass}`} type="button" aria-label="保存图片" disabled={!save.enabled || save.busy} onClick={save.run}>
               <DownloadSimple className="h-4 w-4" aria-hidden="true" />
             </button> : null}
+            {share ? <button className={`pointer-events-auto ${iconButtonClass}`} type="button" aria-label="分享图片" disabled={!share.enabled || share.busy} onClick={share.run}><ShareNetwork className="h-4 w-4" aria-hidden="true" /></button> : null}
             <button
               className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full border border-line-soft bg-white/94 text-ink shadow-soft transition hover:border-black hover:bg-white disabled:cursor-default disabled:opacity-40"
               type="button"

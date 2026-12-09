@@ -1,9 +1,11 @@
+import { androidRequest, hasAndroidHost } from "../android/nativeBridge";
 /**
  * Writes text to the system clipboard. Uses the async Clipboard API when the
  * renderer has it and falls back to a hidden textarea + `execCommand` for
  * contexts where it is unavailable. Rejects when the copy fails.
  */
 export async function copyTextToClipboard(text: string): Promise<void> {
+  if (hasAndroidHost()) { await androidRequest("copyText", { text }); return; }
   if (navigator.clipboard) {
     await navigator.clipboard.writeText(text);
     return;

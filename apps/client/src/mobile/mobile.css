@@ -1,0 +1,31 @@
+/* The Android entry alone imports these semantic tokens and layout overrides. */
+html[data-client='android'] {
+ /* Sasuga Lilac token; the shared desktop palette defines this same name as pink. */
+ --color-accent-soft:#b8b3ff;
+ --font-sans:'M PLUS Rounded 1c',system-ui,sans-serif;
+ --font-display:var(--font-sans);
+ --color-bg-app:var(--color-canvas);--color-bg-surface:var(--color-paper);--color-bg-soft:var(--color-canvas);
+ --color-bg-hover:color-mix(in srgb,var(--color-accent) 6%,var(--color-paper));--color-bg-active:color-mix(in srgb,var(--color-accent) 12%,var(--color-paper));
+ --color-text-primary:var(--color-ink);--color-text-secondary:var(--color-ink);--color-text-muted:var(--color-mute);--color-text-faint:var(--color-mute);--color-text-accent:var(--color-accent);
+ --color-border:var(--color-line);--color-border-soft:var(--color-line);--color-border-strong:var(--color-ink);--color-border-accent:var(--color-accent);
+ --color-accent-solid:var(--color-accent);--color-accent-hover:color-mix(in srgb,var(--color-accent) 85%,var(--color-ink));--color-accent-softer:color-mix(in srgb,var(--color-accent) 8%,var(--color-paper));
+ --gradient-app:none;--gradient-panel:none;--color-bg-glass-soft:var(--color-paper);--radius-sm:10px;--radius-md:15px;--radius-lg:20px;
+ --color-ring:var(--color-accent);--color-ring-soft:var(--color-accent-soft);
+ --bg:var(--color-canvas);--panel:var(--color-paper);--text:var(--color-ink);--app-bg:var(--color-canvas);
+ font-synthesis:none;font-optical-sizing:auto;
+}
+html[data-client='android'] body{font-family:var(--font-sans);font-size:13px;background:var(--color-paper);color:var(--color-ink)}
+html[data-client='android'] .ui-head,html[data-client='android'] h1,html[data-client='android'] h2,html[data-client='android'] h3 {font-family:var(--font-sans);font-weight:700;font-synthesis:none}
+html[data-client='android'] button,html[data-client='android'] input,html[data-client='android'] textarea,html[data-client='android'] select{font-family:inherit;touch-action:manipulation}
+html[data-client='android'] .ui-head{font-size:13px;line-height:1.5}
+html[data-client='android'] .mobile-chibi{object-fit:contain;flex:none;pointer-events:none}
+.mobile-row{display:flex;align-items:center;gap:11px;min-height:61px;width:100%;padding:12px 1px;border:0;border-bottom:1px solid var(--color-line);background:none;text-align:left;color:var(--color-ink)}
+.mobile-row-icon{width:32px;height:32px;background:var(--color-canvas);border-radius:var(--ui-r-sm);display:flex;align-items:center;justify-content:center;color:var(--color-accent);flex:none}.mobile-row-icon svg{width:20px;height:20px}
+.mobile-row-text{flex:1;min-width:0;display:block;font-size:13px;line-height:1.5;font-weight:500}.mobile-row-text small{display:block;font-size:11px;line-height:1.6;color:var(--color-mute);margin-top:4px;overflow-wrap:anywhere}.mobile-row-value{font-size:10px;color:var(--color-mute);text-align:right;max-width:100px;line-height:1.6}.mobile-row>svg{color:var(--color-mute)}
+html[data-client='android'] .mobile-sheet{width:min(360px,calc(100vw - 20px));max-height:100dvh}.mobile-sheet>div:first-child{padding:20px 18px}.mobile-sheet>div:first-child h2{font-size:18px!important}.mobile-sheet>div:last-child{padding:20px 18px}
+html[data-client='android'] input:not([type='checkbox']):not([type='range']),html[data-client='android'] select,html[data-client='android'] textarea:not(.composer textarea){font-size:13px;line-height:1.7}
+html[data-client='android'] input:not([type='checkbox']):not([type='range']),html[data-client='android'] select{min-height:44px}
+html[data-client='android'] [role='dialog']{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
+html[data-client='android'] button:focus-visible,html[data-client='android'] a:focus-visible{outline:2px solid var(--color-accent);outline-offset:3px}
+html[data-client='android'] .font-display{font-family:var(--font-sans);font-weight:700}
+@media(prefers-reduced-motion:reduce){html[data-client='android'] *,html[data-client='android'] *::before,html[data-client='android'] *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}

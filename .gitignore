@@ -103,3 +103,6 @@ build/
 .vercel
 # Shared browser output is built for development and packaged releases.
 apps/client/dist/
+apps/client/dist-android/
+apps/client/src/mobile/sasuga.generated.css
+apps/client/src/mobile/shared.generated.css

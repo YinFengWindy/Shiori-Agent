@@ -1,0 +1,91 @@
+/* Role presentation is opt-in at the Android entry; all operations use shared owners. */
+html[data-client="android"] .mobile-role-scroll {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+html[data-client="android"] .mobile-role-header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 72px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-paper);
+}
+html[data-client="android"] .mobile-role-header h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 500;
+}
+html[data-client="android"] .mobile-role-header > button > span > span { width: 38px; height: 38px; }
+html[data-client="android"] .mobile-role-header svg { width: 20px; height: 20px; }
+html[data-client="android"] .mobile-role-content { display: grid; gap: 22px; min-width: 0; padding: 22px 20px 32px; }
+html[data-client="android"] .mobile-role-top-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+html[data-client="android"] .mobile-role-top-actions > button { flex: 1; min-width: 0; }
+html[data-client="android"] .mobile-role-person { display: flex; align-items: center; gap: 12px; padding: 17px 0; border-bottom: 1px solid var(--color-line); }
+html[data-client="android"] .mobile-role-person:last-child { border-bottom: 0; }
+html[data-client="android"] .mobile-role-person-main { display: flex; flex: 1; min-width: 0; align-items: center; gap: 13px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+html[data-client="android"] .mobile-role-person-main > span:last-child { display: grid; min-width: 0; gap: 5px; }
+html[data-client="android"] .mobile-role-person-main strong { font-size: 15px; font-weight: 500; line-height: 1.5; }
+html[data-client="android"] .mobile-role-person-main small { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 1.65; color: var(--color-mute); }
+html[data-client="android"] .mobile-role-empty { display: grid; justify-items: center; gap: 18px; padding: 36px 12px; }
+html[data-client="android"] .mobile-role-empty h2 { font-size: 16px; font-weight: 500; }
+html[data-client="android"] .mobile-role-overview-identity { display: flex; align-items: center; gap: 18px; padding: 6px 0 2px; }
+html[data-client="android"] .mobile-role-overview-identity > div { display: grid; gap: 7px; min-width: 0; }
+html[data-client="android"] .mobile-role-overview-identity h2 { margin: 0; font-size: 20px; line-height: 1.4; font-weight: 500; }
+html[data-client="android"] .mobile-role-overview-identity p { margin: 0; color: var(--color-mute); font-size: 13px; line-height: 1.7; }
+html[data-client="android"] .mobile-role-overview-identity small { color: var(--color-accent); font-size: 11px; }
+html[data-client="android"] .mobile-role-avatar-action { padding: 0; border: 0; background: transparent; flex: none; border-radius: var(--ui-pill); }
+html[data-client="android"] .mobile-role-chat-button { width: 100%; }
+html[data-client="android"] .mobile-role-section { display: grid; min-width: 0; }
+html[data-client="android"] .mobile-role-section h2 { margin: 5px 0 8px; font-size: 11px; font-weight: 500; color: var(--color-mute); letter-spacing: .05em; }
+html[data-client="android"] .mobile-role-section .mobile-row:first-of-type { border-top: 1px solid var(--color-line); }
+html[data-client="android"] .mobile-role-form { display: grid; gap: 22px; min-width: 0; }
+html[data-client="android"] .mobile-role-form textarea { min-height: 144px; }
+html[data-client="android"] .mobile-role-save { display: flex; justify-content: flex-end; gap: 13px; padding-top: 6px; }
+html[data-client="android"] .mobile-role-save > button { flex: 1; }
+html[data-client="android"] .mobile-role-loading { padding: 24px 20px; color: var(--color-mute); font-size: 13px; }
+html[data-client="android"] .mobile-role-content h2,
+html[data-client="android"] .mobile-role-content h3 { font-weight: 500; }
+html[data-client="android"] .mobile-role-content [data-testid="role-model-section"] > div { grid-template-columns: minmax(0, 1fr); }
+html[data-client="android"] .mobile-role-content [data-testid="role-model-section"] h2 { font-size: 12px; }
+html[data-client="android"] .mobile-role-content [role="tab"] { min-height: 40px; flex: none; font-size: 12px; }
+html[data-client="android"] .mobile-role-content [data-testid="role-memory-panel"] { min-width: 0; }
+html[data-client="android"] .mobile-role-content [aria-label="记忆视图"] { flex-wrap: wrap; overflow: visible; }
+html[data-client="android"] .mobile-role-content [data-testid="role-memory-panel"] input { min-width: 0; }
+html[data-client="android"] .mobile-role-create .mobile-role-content > fieldset:first-child { grid-template-columns: 80px minmax(0, 1fr); gap: 16px; align-items: center; }
+html[data-client="android"] .mobile-role-create button[aria-label="上传头像"],
+html[data-client="android"] .mobile-role-create button[aria-label="更换头像"] { width: 80px; height: 80px; }
+html[data-client="android"] .mobile-role-create input[aria-label="角色名称"] { font-size: 18px; font-weight: 500; }
+html[data-client="android"] .mobile-role-create input[aria-label="角色简介"] { font-size: 13px; }
+html[data-client="android"] .mobile-role-capabilities > div > section > div:last-child { grid-template-columns: minmax(0, 1fr); gap: 0; }
+html[data-client="android"] .mobile-role-capabilities > div > section > div:last-child > div { padding: 18px 0; border: 0; border-bottom: 1px solid var(--color-line); border-radius: 0; box-shadow: none; background: transparent; }
+html[data-client="android"] .mobile-role-capabilities [data-tone] { font-size: 10px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] { gap: 16px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section { padding-inline: 0; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:last-child:not(:first-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-inline: 0; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:first-child { gap: 4px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:first-child > button { min-width: 38px; min-height: 42px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] input { min-width: 0; font-size: 13px; }
+html[data-client="android"] .mobile-role-sheet { overflow-y: auto; overscroll-behavior: contain; }
+html[data-client="android"] .mobile-role-asset-sheet [data-testid="role-asset-preview"] { position: static; }
+html[data-client="android"] .mobile-role-asset-sheet [data-testid="role-asset-preview"] > div:last-child { border: 0; padding: 0; background: var(--color-paper); box-shadow: none; }
+html[data-client="android"] .mobile-role-asset-sheet [data-testid="role-asset-preview"] > div:last-child > div:first-child { max-height: 300px; background: var(--color-canvas); }
+html[data-client="android"] .mobile-role-asset-sheet [aria-label="素材用途"] { font-size: 12px; }
+html[data-client="android"] .mobile-role-asset-sheet button { min-height: 42px; }
+html[data-client="android"] .mobile-role-category-select { display: grid; gap: 10px; margin-top: 24px; font-size: 12px; }
+html[data-client="android"] .mobile-role-category-select select { width: 100%; min-height: 44px; padding: 10px 12px; border: var(--ui-bw-thin) solid var(--ui-line); border-radius: var(--ui-r-sm); background: var(--color-paper); color: var(--color-ink); }
+html[data-client="android"] .mobile-role-delete-preview { width: 96px; height: 96px; object-fit: cover; border-radius: var(--ui-r-sm); }
+html[data-client="android"] .role-card-import-dialog-content { padding: 18px; }
+html[data-client="android"] [data-testid="role-card-import-preview"] { max-height: calc(100dvh - 24px); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-client="android"] .mobile-role-scroll { scroll-behavior: auto; }
+}

@@ -19,7 +19,7 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
-async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = []) {
+async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false) {
   let connections = 0;
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
@@ -93,6 +93,15 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     window.location.href = "https://shiori.example/";
     if (!installedHistory) {
       installedHistory = true;
+      if (mobile) {
+        document.documentElement.dataset.client = "android";
+        const matchMedia = window.matchMedia.bind(window);
+        window.matchMedia = query => {
+          const result = matchMedia(query);
+          if (query.includes("prefers-reduced-motion")) Object.defineProperty(result, "matches", { value: true });
+          return result;
+        };
+      }
       // HappyDOM replaceState truncates Forward entries. Model browser history's
       // replacement semantics, with actual queued popstate consumed by WebApp.
       let position = 0;
@@ -155,6 +164,68 @@ test("the actual Web shell preserves chat and failed settings drafts across brow
     assert.match(view.container.textContent ?? "", /设置版本已更新/);
     assert.equal(methods.filter(method => method === "settings.apply").length, 1);
     assert.equal(h.connections, 1);
+  } finally { await h.cleanup(); }
+});
+
+test("Android presentation keeps the shared connection and chat draft through its native menu and role pages", async () => {
+  const h = await mountWebShell([role], [], true);
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  try {
+    assert.equal(window.history.state.mobilePage, "chats");
+    assert.ok(document.querySelector('[aria-label="主要导航"]'));
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
+    await changeInputValue(h.view.container.querySelector("textarea")!, "手机端保留的草稿");
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
+    assert.equal(window.history.state.tool, "menu");
+    assert.ok(document.querySelector("dialog[open]"));
+    await act(async () => { named("搜索消息").click(); await pause(); });
+    assert.ok(document.querySelector('[aria-label="关闭搜索"]'));
+    await act(async () => { window.history.back(); await pause(); });
+    assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
+    await act(async () => named("模型与思考").click());
+    assert.equal(window.history.state.mobilePage, "role-model");
+    assert.ok(document.querySelector('[data-testid="role-model-section"]'));
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="返回角色详情"]')!.click());
+    assert.equal(window.history.state.mobilePage, "role-overview");
+    await act(async () => named("和 Joye 聊聊").click());
+    assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
+    assert.equal(h.connections, 1, "mobile navigation must not replace the shared connection or session owner");
+  } finally { await h.cleanup(); }
+});
+
+test("Android instance changes protect an unfinished model while ordinary settings navigation keeps it", async () => {
+  const h = await mountWebShell([role], [], true);
+  const calls: string[] = [];
+  window.ShioriAndroid = { onmessage: null, postMessage(text) {
+    const request = JSON.parse(text); calls.push(request.method);
+    queueMicrotask(() => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id: request.id,
+      result: request.method === "info" ? { version: "0.1.0", platform: "android", protocol: 1 } : {} }) }));
+  } };
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  const model = () => document.querySelector<HTMLInputElement>('[aria-label="模型"]');
+  const home = async () => act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="返回设置"]')!.click(); await pause(); });
+  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("shiori.example"))!.click(); });
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("模型与服务").click());
+    await act(async () => named("添加模型").click());
+    await changeInputValue(model()!, "unfinished-model");
+    await home();
+    assert.equal(window.history.state.mobilePage, "settings-home");
+    await switchInstance();
+    assert.equal(calls.includes("openConnection"), false);
+    assert.ok(named("放弃修改并离开"));
+    await act(async () => { named("取消").click(); await pause(); });
+    await act(async () => named("模型与服务").click());
+    assert.equal(model()?.value, "unfinished-model");
+    await home();
+    await switchInstance();
+    await act(async () => { named("放弃修改并离开").click(); await pause(); });
+    assert.equal(calls.filter(method => method === "openConnection").length, 1);
+    assert.equal(h.methods.includes("settings.apply"), false);
   } finally { await h.cleanup(); }
 });
 

@@ -4,6 +4,7 @@ import { acceptSettingsDraft, safeSettingsError, settingsDraft, settingsEqual, s
 import { createModelRegistration, isModelRegistrationComplete } from "./modelRegistration";
 import { SettingsSaveQueue } from "./settingsSaveQueue";
 import type { ModelRegistrationFormData, SettingsDraftUpdater, SettingsFormData, SettingsSavePhase, SettingsSnapshot } from "./settingsPageTypes";
+import type { ActiveClientEditor, ClientEditorIdentity, ClientEditorSource } from "../navigation/clientLeaveGuard";
 
 /** Settings, model selection and unfinished form state have one root lifetime. */
 export function createSettingsController(services: ClientApplicationServices) {
@@ -12,10 +13,29 @@ export function createSettingsController(services: ClientApplicationServices) {
     selectedModelId: null as string | null, newModel: null as ModelRegistrationFormData | null, explicitModel: false,
     pendingRemoval: null as ClientResponseMap["models.removalPlan"] | null, removalError: "", removalLoading: false });
   let state = initial(), life = 0, readVersion = 0, removalVersion = 0, ready = false, active = false;
+  let identity: ClientEditorIdentity = { key: "settings", lifetime: life };
+  let editorSnapshot: readonly ActiveClientEditor[] = [];
   let refreshScheduled = false;
   let reading: { life: number; version: number; work: Promise<SettingsSnapshot | null> } | null = null;
   const listeners = new Set<() => void>();
-  const publish = (next: typeof state) => { state = next; listeners.forEach(listener => listener()); };
+  const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+  const publish = (next: typeof state) => {
+    state = next;
+    editorSnapshot = [{ identity, label: "设置", dirty: dirty() || Boolean(state.newModel),
+      pending: state.savePhase === "saving", unknown: state.savePhase === "unknown" || state.savePhase === "refresh-error",
+      discard() {
+        if (state.savePhase === "saving") throw new Error("设置正在提交，请等待操作结束");
+        readVersion++; removalVersion++;
+        // Leaving the client only forgets local intent; never retry an uncertain write.
+        queue.reset(state.snapshot);
+        publish({ ...state, draft: state.snapshot ? settingsDraft(state.snapshot) : null,
+          newModel: null, selectedModelId: null, explicitModel: false, pendingRemoval: null,
+          loading: false, removalLoading: false, savePhase: "idle", statusMessage: "", stale: true });
+      },
+    }];
+    listeners.forEach(listener => listener());
+  };
+  const editorSource: ClientEditorSource = { getSnapshot: () => editorSnapshot, subscribe };
   const dirty = () => Boolean(state.snapshot && state.draft && Object.keys(settingsPatch(state.snapshot, state.draft)).length);
   const queue = new SettingsSaveQueue({ request: services.request,
     onApplied(snapshot, submitted) {
@@ -124,7 +144,7 @@ export function createSettingsController(services: ClientApplicationServices) {
       listeners.add(check); check();
     });
   }
-  function revoke() { life++; readVersion++; queue.reset(); publish(initial()); }
+  function revoke() { life++; readVersion++; identity = { key: "settings", lifetime: life }; queue.reset(); publish(initial()); }
   function connect(next: boolean) { ready = next; queue.setConnected(next); if (!next) { readVersion++; publish({ ...state, loading: false }); } }
   function subscribeEvents() {
     return services.subscribeEvents(notification => {
@@ -136,7 +156,7 @@ export function createSettingsController(services: ClientApplicationServices) {
   }
   return {
     getSnapshot: () => state,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe, editorSource,
     subscribeEvents, connect, revoke, load, dirty, updateDraft, startModel, updateModel, submitModel, requestRemoval, confirmRemoval,
     setActive(value: boolean) { active = value; },
     selectModel(id: string | null) { removalVersion++; publish({ ...state, selectedModelId: id, pendingRemoval: null, removalLoading: false }); },
