@@ -8,10 +8,51 @@ import java.net.URL
 import java.nio.file.Files
 import java.security.cert.Certificate
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
 class OtaCheckTaskTest {
+    @Test fun `exit cancels a preparing release without waiting for local IO or staging it`() {
+        cancelDuringStateWrite(pointerClaimed = false)
+    }
+
+    @Test fun `exit does not wait for the durable write of an already claimed pointer`() {
+        cancelDuringStateWrite(pointerClaimed = true)
+    }
+
+    private fun cancelDuringStateWrite(pointerClaimed: Boolean) {
+        val directory = Files.createTempDirectory("ota-cancel-disk").toFile()
+        val persistence = OtaFixtures.BlockingStateFile()
+        val owner = OtaStore(directory, OtaFixtures.config, OtaFixtures.embedded, persistence)
+        val live = owner.beginSession(); owner.confirm(live.id)
+        val bytes = OtaFixtures.zip()
+        val manifest = OtaFixtures.manifest(bytes)
+        // With an accepted offer, the next write is the final staged pointer. Otherwise
+        // the blocked write is still preparation and cancellation must defeat the claim.
+        if (pointerClaimed) owner.acceptOffer(manifest)
+        val task = OtaCheckTask(OtaFixtures.config, owner.temporaryFile().apply { writeBytes(bytes) })
+        persistence.blockNext = true
+        val local = Executors.newSingleThreadExecutor()
+        val ui = Executors.newSingleThreadExecutor()
+        try {
+            val staged = local.submit<Boolean> { owner.stage(task.temporary, manifest, task::commit) }
+            assertTrue(persistence.writing.await(5, TimeUnit.SECONDS))
+            ui.submit { task.cancel() }.get(1, TimeUnit.SECONDS)
+            assertFalse("exit must return while the write is still blocked", staged.isDone)
+            persistence.release.countDown()
+            assertEquals(pointerClaimed, staged.get(5, TimeUnit.SECONDS))
+            if (pointerClaimed) assertEquals(manifest.hash, owner.stagedDescriptor()!!.id)
+            else {
+                assertNull(owner.stagedDescriptor())
+                assertTrue(OtaStore(directory, OtaFixtures.config, OtaFixtures.embedded, persistence).beginSession().source.descriptor.embedded)
+            }
+        } finally {
+            persistence.release.countDown()
+            local.shutdownNow(); ui.shutdownNow()
+        }
+    }
+
     @Test fun `cancelled slow download cannot block a local new session or publish its late result`() {
         val directory = Files.createTempDirectory("ota-cancel").toFile()
         val owner = OtaStore(directory, OtaFixtures.config, OtaFixtures.embedded, OtaFixtures.StateFile())

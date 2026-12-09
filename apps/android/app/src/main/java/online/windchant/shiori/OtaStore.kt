@@ -147,8 +147,8 @@ class OtaStore(
     fun temporaryFile(): File = File(directory, "staging").also { it.mkdirs() }
         .resolve("${UUID.randomUUID()}.part")
 
-    /** Verified bytes and their envelope exist durably before publishing the staged pointer. */
-    fun stage(temp: File, manifest: OtaManifest) {
+    /** Prepare immutable files before claiming the final, cancellable pointer transaction. */
+    fun stage(temp: File, manifest: OtaManifest, commit: (() -> Unit) -> Boolean = { action -> action(); true }): Boolean {
         acceptOffer(manifest)
         check(trial == null) { "正在验证已下载的更新，请稍后重试。" }
         OtaArchive.validate(temp, manifest, config)
@@ -162,9 +162,11 @@ class OtaStore(
         envelope.parentFile!!.mkdirs()
         if (envelope.exists()) require(envelope.readBytes().contentEquals(manifest.envelope))
         else durableWrite(envelope, manifest.envelope)
-        val oldStaged = staged
-        staged = BundleDescriptor(manifest.hash, manifest.sourceRevision, manifest.sequence, false)
-        try { persist() } catch (error: Exception) { staged = oldStaged; throw error }
+        return commit {
+            val oldStaged = staged
+            staged = BundleDescriptor(manifest.hash, manifest.sourceRevision, manifest.sequence, false)
+            try { persist() } catch (error: Exception) { staged = oldStaged; throw error }
+        }
     }
 
     fun confirm(sessionId: String): Boolean {

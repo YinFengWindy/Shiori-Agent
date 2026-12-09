@@ -39,9 +39,10 @@ export function AndroidUpdateCard() {
     : "当前界面已就绪";
   return <SettingsGroup title="Android 界面更新"><div className="mobile-update-card">
     {snapshot ? <div className="mobile-update-version">
-      <span>{snapshot.current.embedded ? "安装包内置界面" : `界面构建 ${snapshot.current.sourceRevision.slice(0, 8)}`}</span>
+      <span>{snapshot.current.embedded ? "内置界面" : "当前界面"} · {snapshot.current.sourceRevision.slice(0, 8)}</span>
       <small>{snapshot.channel === "preview" ? "预览渠道" : "稳定渠道"}</small>
     </div> : null}
+    {snapshot?.staged ? <div className="mobile-update-version"><span>下次启动 · {snapshot.staged.sourceRevision.slice(0, 8)}</span></div> : null}
     <p role="status">{status}</p>
     <ClientNotice tone="error" message={error || snapshot?.error || ""} />
     <MobileButton variant="paper" disabled={loading || !snapshot?.enabled || Boolean(busy)} onClick={() => {

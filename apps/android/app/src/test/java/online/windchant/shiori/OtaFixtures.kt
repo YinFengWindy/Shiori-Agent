@@ -7,6 +7,8 @@ import java.io.File
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -59,6 +61,23 @@ internal object OtaFixtures {
         var failWrites = false
         override fun read(): ByteArray? = bytes?.copyOf()
         override fun write(bytes: ByteArray) { check(!failWrites) { "disk full" }; this.bytes = bytes.copyOf() }
+    }
+
+    /** Hold one real state write so lifecycle tests can exercise cancellation during disk IO. */
+    class BlockingStateFile : OtaStateFile {
+        private val storage = StateFile()
+        @Volatile var blockNext = false
+        val writing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        override fun read(): ByteArray? = storage.read()
+        override fun write(bytes: ByteArray) {
+            if (blockNext) {
+                blockNext = false
+                writing.countDown()
+                check(release.await(5, TimeUnit.SECONDS)) { "test did not release state write" }
+            }
+            storage.write(bytes)
+        }
     }
 
     fun resource(name: String): ByteArray = javaClass.getResourceAsStream("/ota-interop/$name")!!.use { it.readBytes() }

@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 
 /** A cancellable download runs independently of the local boot/state executor. */
@@ -16,8 +17,10 @@ class OtaCheckTask(
         private val network = Executors.newSingleThreadExecutor { task -> Thread(task, "Shiori-OTA-network").apply { isDaemon = true } }
         private val disconnects = Executors.newSingleThreadExecutor { task -> Thread(task, "Shiori-OTA-cancel").apply { isDaemon = true } }
     }
+    private enum class State { ACTIVE, CANCELLED, COMMITTING }
     private val lock = Any()
-    @Volatile private var cancelled = false
+    private val state = AtomicReference(State.ACTIVE)
+    private val cancelled: Boolean get() = state.get() == State.CANCELLED
     private var connection: HttpsURLConnection? = null
 
     fun start(alreadyPresent: (OtaManifest) -> Boolean = { false }, reply: (Result<OtaManifest>) -> Unit) {
@@ -40,14 +43,18 @@ class OtaCheckTask(
         }
     }
 
-    /** Cancellation and pointer commit are ordered; network never holds this lock while reading. */
+    /** Cancellation never waits for validation, socket shutdown or a claimed durable write. */
     fun cancel() {
-        val active = synchronized(lock) { cancelled = true; connection.also { connection = null } }
+        state.compareAndSet(State.ACTIVE, State.CANCELLED)
+        val active = synchronized(lock) { connection.also { connection = null } }
         active?.let { disconnects.execute { it.disconnect() } }
     }
 
-    fun commit(action: () -> Unit): Boolean = synchronized(lock) {
-        if (cancelled) false else { action(); true }
+    /** Claim only the final pointer transaction; a winning claim may finish after cancellation. */
+    fun commit(action: () -> Unit): Boolean {
+        if (!state.compareAndSet(State.ACTIVE, State.COMMITTING)) return false
+        action()
+        return true
     }
 
     private fun download(url: String, limit: Long, expected: Long?, consume: (ByteArray, Int) -> Unit) {

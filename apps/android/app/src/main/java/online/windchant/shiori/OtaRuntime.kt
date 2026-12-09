@@ -136,9 +136,8 @@ class OtaRuntime private constructor(private val context: Application) {
                         try {
                             if (generation != checkGeneration.get()) return@completion
                             val manifest = result.getOrThrow()
-                            val committed = task.commit {
-                                if (task.temporary.exists()) owner.stage(task.temporary, manifest) else owner.acceptOffer(manifest)
-                            }
+                            val committed = if (task.temporary.exists()) owner.stage(task.temporary, manifest, task::commit)
+                                else task.commit { owner.acceptOffer(manifest) }
                             if (committed) publish(if (owner.stagedDescriptor() != null) "ready" else "idle", null)
                         } catch (error: Exception) { publish("error", error.message ?: "暂时无法检查客户端更新。") }
                         finally { task.temporary.delete(); finishCheck(generation) }
