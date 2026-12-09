@@ -38,9 +38,9 @@ export function MobileWorkspace({ enabled, view, routes, roles, unreadCounts, re
       </div>
     </section> : <div className="mobile-workspace-content">{children}</div>}
     {showNavigation ? <nav className="mobile-bottom-navigation" aria-label="主要导航">
-      <button type="button" aria-current={chats ? "page" : undefined} onClick={() => { void routes.openView({ ...webRoleListView(), mobilePage: "chats" }); }}><ChatCircleDots /><span>聊天</span></button>
-      <button type="button" aria-current={view.kind === "roles-list" && !chats ? "page" : undefined} onClick={routes.backToRoles}><Users /><span>角色</span></button>
-      <button type="button" aria-current={view.kind === "settings" ? "page" : undefined} onClick={() => { void routes.openView({ ...webRoleListView(), kind: "settings", mobilePage: "settings-home" }); }}><GearSix /><span>设置</span></button>
+      <button type="button" aria-current={chats ? "page" : undefined} onClick={() => { void routes.openView({ ...webRoleListView(), mobilePage: "chats" }); }}><span className="mobile-bottom-navigation-icon">{chats ? <MobileChibi name="chat" size={30} /> : <ChatCircleDots />}</span><span>聊天</span></button>
+      <button type="button" aria-current={view.kind === "roles-list" && !chats ? "page" : undefined} onClick={routes.backToRoles}><span className="mobile-bottom-navigation-icon">{view.kind === "roles-list" && !chats ? <MobileChibi name="roles" size={30} /> : <Users />}</span><span>角色</span></button>
+      <button type="button" aria-current={view.kind === "settings" ? "page" : undefined} onClick={() => { void routes.openView({ ...webRoleListView(), kind: "settings", mobilePage: "settings-home" }); }}><span className="mobile-bottom-navigation-icon">{view.kind === "settings" ? <MobileChibi name="settings" size={30} /> : <GearSix />}</span><span>设置</span></button>
     </nav> : null}
   </div>;
 }
