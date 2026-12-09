@@ -76,7 +76,7 @@ test("gap reconciliation keeps accepted configuration and later input; read fail
     write.ok({ operation_id: write.payload.operation_id, epoch: "epoch", revision: "revision-2", applied: true, listener_state: "starting" });
     (await next("remote.status")).reject(new Error("read failed"));
     assert.equal(await saving, true);
-    assert.equal(owner.getSnapshot().notice, "已保存");
+    assert.equal(owner.getSnapshot().operation?.applied?.applied, true);
     assert.equal(owner.getSnapshot().draft?.port, "18767");
     assert.equal(owner.getSnapshot().needsReadback, true);
     assert.equal(await owner.save(), false);

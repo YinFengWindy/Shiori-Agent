@@ -53,7 +53,6 @@ html[data-client="android"] .mobile-settings-feature [aria-label="配对码"] { 
 .mobile-settings-disclosure { border-block: 1px solid var(--color-line); }
 .mobile-settings-disclosure > summary { padding-block: 14px; color: var(--color-ink); cursor: pointer; font-weight: 600; }
 .mobile-settings-disclosure > summary::marker { color: var(--color-accent); }
-.mobile-network-fields { display: grid; padding-inline: 2px; }
 /* Native OTA state remains separate from the connected Windows host updater. */
 .mobile-update-card { display: grid; justify-items: start; gap: 14px; padding: 16px 0; font-size: 13px; }
 .mobile-update-card p { margin: 0; }
