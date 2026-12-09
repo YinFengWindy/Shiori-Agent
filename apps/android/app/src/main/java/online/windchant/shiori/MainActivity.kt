@@ -9,8 +9,12 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
+import android.view.Gravity
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
@@ -19,11 +23,13 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -31,6 +37,8 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
+import org.json.JSONObject
 
 /** Native window and transport boundary for the repository's shared business client. */
 class MainActivity : Activity() {
@@ -43,9 +51,26 @@ class MainActivity : Activity() {
     private var browser: WebView? = null
     private var bridge: NativeBridge? = null
     private var documentReady = false
-    private var documentGeneration = 0L
+    @Volatile private var documentGeneration = 0L
     private var upload: PendingUpload? = null
     private var requestSerial = 1
+    private val ota by lazy { OtaRuntime.get(this) }
+    private var activeTarget: ConnectionTarget? = null
+    private var connectionRequest = 0L
+    private var bootTicket: OtaBootTicket? = null
+    private var bootSession: BundleSession? = null
+    private var bootCover: TextView? = null
+    private val bootHandler = Handler(Looper.getMainLooper())
+    private var bootRemaining = 30000L
+    private var bootStarted = 0L
+    private var resumed = false
+    private var bootAcknowledged = false
+    private val bootTimeout = Runnable {
+        bootStarted = 0L
+        bootRemaining = 0L
+        bootSession?.bootRemainingMillis = 0L
+        bootTicket?.let { failBundle(it) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +113,7 @@ class MainActivity : Activity() {
     }
 
     fun showConnection(error: String? = null) {
+        connectionRequest++
         destroyBrowser()
         root.removeAllViews()
         root.addView(ConnectionScreen(this, preferences.getString(PREFERENCE, "").orEmpty(), error,
@@ -116,9 +142,25 @@ class MainActivity : Activity() {
             showConnection("请更新 Android System WebView 后重试。当前版本无法提供所需的实例隔离与安全消息通道。")
             return
         }
-        val bundlePresent = try { assets.open("client/index.html").close(); true } catch (_: Exception) { false }
-        if (!bundlePresent) { showConnection("安装包缺少共享客户端，请安装完整构建。"); return }
+        val request = ++connectionRequest
+        ota.acquireSession { selected, error ->
+            if (isDestroyed || request != connectionRequest) return@acquireSession
+            if (selected == null) { showConnection(error ?: "安装包缺少共享客户端，请安装完整构建。"); return@acquireSession }
+            openBundle(target, selected)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openBundle(target: ConnectionTarget, selected: BundleSession) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            showConnection("请更新 Android System WebView 后重试。")
+            return
+        }
         destroyBrowser()
+        // Recovery must not replay a pairing ticket whose consumption may be unknown.
+        activeTarget = target.copy(ticket = null)
+        val source = selected.source // Every request captures this complete immutable version.
         val origin = target.origin
         val web = WebView(this)
         // Profiles must be set before loading URLs or touching this WebView's cookie store.
@@ -162,8 +204,14 @@ class MainActivity : Activity() {
                 if (!ConnectionPolicy.isBundledNamespace(url, origin)) return null
                 val path = ConnectionPolicy.assetPath(url, origin)
                 if (path == null || request.method != "GET") return missingAsset()
+                val resourceDocument = documentGeneration
                 return try {
-                    val stream = assets.open("client/$path")
+                    val stream = source.open(path) ?: throw java.io.FileNotFoundException(path)
+                    val guarded = object : FilterInputStream(stream) {
+                        override fun read(): Int = try { super.read() } catch (error: Exception) { resourceFailed(web, path, resourceDocument); throw error }
+                        override fun read(bytes: ByteArray, offset: Int, length: Int): Int = try { `in`.read(bytes, offset, length) }
+                            catch (error: Exception) { resourceFailed(web, path, resourceDocument); throw error }
+                    }
                     val mime = when (path.substringAfterLast('.').lowercase()) {
                         "js", "mjs" -> "application/javascript"
                         "css" -> "text/css"
@@ -174,24 +222,42 @@ class MainActivity : Activity() {
                         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.')) ?: "application/octet-stream"
                     }
                     WebResourceResponse(mime, "UTF-8", 200, "OK",
-                        mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff", "Referrer-Policy" to "no-referrer"), stream)
-                } catch (_: Exception) { missingAsset() }
+                        mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff", "Referrer-Policy" to "no-referrer"), guarded)
+                } catch (_: Exception) { resourceFailed(web, path, resourceDocument); missingAsset() }
             }
 
             // The shared client may request info before load completion. Only this
             // APK entry can become the main document, and callbacks still check its URL.
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                if (view !== browser) return
                 if (documentReady) cancelFileOperations()
                 documentGeneration++
                 documentReady = view === browser && ConnectionPolicy.isEntry(url, origin)
+                if (documentReady) beginDocumentBoot(selected)
             }
-            override fun onPageFinished(view: WebView, url: String?) { documentReady = view === browser && ConnectionPolicy.isEntry(url, origin) }
+            override fun onPageFinished(view: WebView, url: String?) { if (view === browser) documentReady = ConnectionPolicy.isEntry(url, origin) }
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
                 notify("证书验证失败，已拒绝不安全连接。")
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) { documentReady = false; notify("客户端页面未能加载，请重新连接。") }
+                if (view === browser && request.isForMainFrame && ConnectionPolicy.isEntry(request.url.toString(), origin)) {
+                    documentReady = false; bootTicket?.let { failBundle(it) }
+                }
+            }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (view === browser) {
+                    if (!bootAcknowledged) {
+                        // The renderer is gone: remove the dead view immediately, retaining only
+                        // its native boot lease long enough to persist the failure and select fallback.
+                        documentReady = false; documentGeneration++
+                        cancelFileOperations(); bridge?.close(); bridge = null; browser = null
+                        root.removeView(view); view.destroy()
+                        bootTicket?.let { failBundle(it) }
+                    }
+                    else showConnection("客户端显示进程已停止，请重新连接。")
+                }
+                return true
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -231,6 +297,89 @@ class MainActivity : Activity() {
     fun trustedDocument(view: WebView): Boolean = view === browser && documentReady
     fun documentIdentity(view: WebView): Long? = documentGeneration.takeIf { trustedDocument(view) }
 
+    /** Only the current document receives its own startup token. */
+    fun otaInfo(): JSONObject = ota.snapshot(bootTicket)
+
+    fun checkOta(respond: NativeReply) { ota.check { respond(it, null) } }
+
+    fun bundleReady(payload: JSONObject, respond: NativeReply) {
+        val ticket = bootTicket
+        val token = payload.opt("bootToken") as? String
+        if (ticket == null || token == null || payload.opt("runtime") != ota.config.runtime ||
+            payload.opt("clientApi") != ota.config.clientApi || payload.opt("storageEpoch") != ota.config.storageEpoch) {
+            respond(JSONObject().put("accepted", false), null); return
+        }
+        ota.ready(ticket, token) { accepted ->
+            if (accepted && bootTicket === ticket) {
+                bootAcknowledged = true
+                stopBootClock()
+                bootCover?.let { root.removeView(it) }; bootCover = null
+            }
+            respond(JSONObject().put("accepted", accepted), null)
+        }
+    }
+
+    fun bundleFailed(payload: JSONObject, respond: NativeReply) {
+        val ticket = bootTicket
+        if (ticket == null || payload.opt("bootToken") != ticket.token) {
+            respond(JSONObject().put("accepted", false), null); return
+        }
+        failBundle(ticket, respond)
+    }
+
+    private fun beginDocumentBoot(selected: BundleSession) {
+        closeDocumentBoot()
+        bootSession = selected
+        bootTicket = OtaBootTicket(selected.id)
+        bootAcknowledged = false
+        bootRemaining = selected.bootRemainingMillis
+        // A fresh trial cannot accept user edits until success is durably recorded.
+        if (!selected.confirmed) {
+            bootCover = TextView(this).apply {
+                text = "正在启动客户端…"; gravity = Gravity.CENTER
+                setBackgroundColor(getColor(R.color.shiori_canvas)); isClickable = true; isFocusable = true
+            }.also { root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            resumeBootClock()
+        }
+    }
+
+    private fun resourceFailed(view: WebView, path: String, generation: Long) {
+        if (path != "index.html" && path.substringAfterLast('.') !in setOf("js", "mjs", "css")) return
+        runOnUiThread { if (browser === view && generation == documentGeneration) bootTicket?.let { failBundle(it) } }
+    }
+
+    private fun failBundle(ticket: OtaBootTicket, respond: NativeReply? = null) {
+        stopBootClock()
+        ota.failed(ticket, ticket.token) { accepted, replacement, error ->
+            respond?.invoke(JSONObject().put("accepted", accepted), null)
+            if (!accepted || bootTicket !== ticket || isDestroyed) return@failed
+            if (replacement != null) {
+                activeTarget?.let { openBundle(it, replacement) }
+            } else if (error != null || !bootAcknowledged) {
+                showConnection(error ?: "客户端未能启动，请关闭应用后重试或安装完整 APK。")
+            } else {
+                notify("客户端出现错误，下次启动将恢复可用版本。")
+            }
+        }
+    }
+
+    private fun resumeBootClock() {
+        if (!resumed || bootCover == null || bootAcknowledged || bootStarted != 0L) return
+        bootStarted = SystemClock.elapsedRealtime()
+        bootHandler.postDelayed(bootTimeout, bootRemaining.coerceAtLeast(1))
+    }
+    private fun stopBootClock() {
+        bootHandler.removeCallbacks(bootTimeout)
+        if (bootStarted != 0L) bootRemaining = (bootRemaining - (SystemClock.elapsedRealtime() - bootStarted)).coerceAtLeast(0)
+        bootSession?.bootRemainingMillis = bootRemaining
+        bootStarted = 0L
+    }
+    private fun closeDocumentBoot() {
+        stopBootClock(); bootTicket?.close(); bootTicket = null
+        bootSession = null
+        bootCover?.let { root.removeView(it) }; bootCover = null
+    }
+
     /** Never recycle a request code while an old system picker may still return it. */
     fun reserveSystemRequestCode(): Int {
         check(requestSerial <= 65535) { "系统文件请求过多，请重启应用。" }
@@ -263,9 +412,9 @@ class MainActivity : Activity() {
     private fun back() {
         val web = browser
         if (web?.canGoBack() == true) { web.goBack(); return }
-        if (web == null) { finish(); return }
+        if (web == null) { ota.endSession(); finish(); return }
         AlertDialog.Builder(this).setTitle("离开 Shiori？")
-            .setPositiveButton("退出") { _, _ -> finish() }
+            .setPositiveButton("退出") { _, _ -> ota.endSession(); finish() }
             .setNeutralButton("连接设置") { _, _ -> showConnection() }
             .setNegativeButton("继续使用", null).show()
     }
@@ -286,17 +435,20 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
+        stopBootClock()
         browser?.let { WebViewCompat.getProfile(it).cookieManager.flush(); it.onPause() }
         super.onPause()
     }
-    override fun onResume() { super.onResume(); browser?.onResume() }
-    override fun onDestroy() { destroyBrowser(); transfers.close(); super.onDestroy() }
+    override fun onResume() { super.onResume(); resumed = true; browser?.onResume(); resumeBootClock() }
+    override fun onDestroy() { connectionRequest++; destroyBrowser(); transfers.close(); super.onDestroy() }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("systemRequestSerial", requestSerial)
         super.onSaveInstanceState(outState)
     }
 
     private fun destroyBrowser() {
+        closeDocumentBoot()
         documentReady = false
         documentGeneration++
         cancelFileOperations()

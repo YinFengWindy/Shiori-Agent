@@ -1,0 +1,138 @@
+name: Android web OTA
+
+on:
+  pull_request:
+    paths:
+      - apps/android/**
+      - apps/client/**
+      - packages/sdk/**
+      - apps/desktop/renderer/src/**
+      - scripts/android-ota/**
+      - scripts/build_android_client.mjs
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/android-ota.yml
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Update channel (stable requires main)
+        type: choice
+        options: [preview, stable]
+        default: preview
+        required: true
+      action:
+        description: Build current commit or republish an archived bundle
+        type: choice
+        options: [publish, rollback]
+        default: publish
+        required: true
+      release_sequence:
+        description: Previous release sequence to republish (rollback only)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ota-${{ github.event_name == 'workflow_dispatch' && inputs.channel || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || (github.repository == 'YinFengWindy/Shiori-Agent' && (github.ref == 'refs/heads/main' || (inputs.channel == 'preview' && startsWith(github.ref, 'refs/heads/codex/'))))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '14742923'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android SDK 36
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Install pinned build dependencies
+        run: |
+          python -m venv .venv
+          pnpm install --frozen-lockfile
+      - name: Verify OTA byte and publication boundaries
+        run: node --test scripts/android-ota/*.test.mjs
+      - name: Check shared client types
+        if: inputs.action != 'rollback'
+        run: pnpm client:typecheck
+      - name: Build complete Android bundle
+        if: inputs.action != 'rollback'
+        run: node scripts/android-ota/cli.mjs build --out ota-artifacts
+      - name: Verify Android host and packaged client
+        if: inputs.action != 'rollback'
+        working-directory: apps/android
+        run: bash gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'publish'
+        with:
+          name: android-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ota-artifacts/bundle.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: |
+          python -m venv .venv
+          pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        if: inputs.action == 'publish'
+        with:
+          name: android-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ota-artifacts
+      - name: Sign verified bytes
+        if: inputs.action == 'publish'
+        env:
+          ANDROID_OTA_PRIVATE_KEY: ${{ secrets.ANDROID_OTA_PRIVATE_KEY }}
+          OTA_CHANNEL: ${{ inputs.channel }}
+        run: node scripts/android-ota/cli.mjs seal --archive ota-artifacts/bundle.zip --channel "$OTA_CHANNEL" --out ota-artifacts/release.json
+      - name: Publish or roll back with a new signed sequence
+        env:
+          ANDROID_OTA_PRIVATE_KEY: ${{ secrets.ANDROID_OTA_PRIVATE_KEY }}
+          ANDROID_OTA_R2_ACCOUNT_ID: ${{ vars.ANDROID_OTA_R2_ACCOUNT_ID }}
+          ANDROID_OTA_R2_BUCKET: ${{ vars.ANDROID_OTA_R2_BUCKET }}
+          ANDROID_OTA_R2_ACCESS_KEY_ID: ${{ secrets.ANDROID_OTA_R2_ACCESS_KEY_ID }}
+          ANDROID_OTA_R2_SECRET_ACCESS_KEY: ${{ secrets.ANDROID_OTA_R2_SECRET_ACCESS_KEY }}
+          OTA_CHANNEL: ${{ inputs.channel }}
+          OTA_ACTION: ${{ inputs.action }}
+          OTA_PREVIOUS_SEQUENCE: ${{ inputs.release_sequence }}
+        run: |
+          if [ "$OTA_ACTION" = rollback ]; then
+            node scripts/android-ota/cli.mjs rollback --channel "$OTA_CHANNEL" --release-sequence "$OTA_PREVIOUS_SEQUENCE"
+          else
+            node scripts/android-ota/cli.mjs publish --archive ota-artifacts/bundle.zip --envelope ota-artifacts/release.json
+          fi

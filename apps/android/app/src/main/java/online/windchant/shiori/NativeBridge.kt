@@ -36,7 +36,10 @@ class NativeBridge(private val activity: MainActivity, private val webView: WebV
             try {
                 val payload = request.optJSONObject("payload") ?: JSONObject()
                 when (request.getString("method")) {
-                    "info" -> respond(JSONObject().put("version", BuildConfig.VERSION_NAME).put("platform", "android").put("protocol", 1), null)
+                    "info" -> respond(JSONObject().put("version", BuildConfig.VERSION_NAME).put("platform", "android").put("protocol", 1).put("ota", activity.otaInfo()), null)
+                    "otaCheck" -> activity.checkOta(respond)
+                    "bundleReady" -> activity.bundleReady(payload, respond)
+                    "bundleFailed" -> activity.bundleFailed(payload, respond)
                     "saveFile" -> activity.transfers.prepare(payload, share = false, respond)
                     "shareFile" -> activity.transfers.prepare(payload, share = true, respond)
                     "cancelFileOperations" -> {
