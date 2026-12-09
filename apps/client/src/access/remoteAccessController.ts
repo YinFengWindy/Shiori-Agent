@@ -18,7 +18,7 @@ type AccessConfirmation = { intent: AccessIntent; epoch: string; revision: strin
 export function createRemoteAccessController(services: ClientApplicationServices) {
   let state = {
     connected: false, visible: false, status: null as ClientRemoteStatus | null,
-    draft: null as RemoteAccessDraft | null, loading: false, needsReadback: false, error: "", notice: "",
+    draft: null as RemoteAccessDraft | null, loading: false, needsReadback: false, error: "",
     operation: null as AccessOperation | null, confirmation: null as AccessConfirmation | null,
     pairing: null as ClientRemotePairing | null, pairingPending: false, pairingError: "",
     check: null as ClientRemoteCheck | null, checking: false,
@@ -70,7 +70,7 @@ export function createRemoteAccessController(services: ClientApplicationServices
     }
     publish({ ...state, status: clear ? null : state.status, draft: clear ? null : state.draft,
       needsReadback: clear ? false : state.needsReadback,
-      confirmation: null, error: "", notice: "",
+      confirmation: null, error: "",
       operation: clear ? null : state.operation?.pending
         ? { ...state.operation, pending: false, unknown: true } : state.operation });
   }
@@ -115,7 +115,7 @@ export function createRemoteAccessController(services: ClientApplicationServices
     read++;
     if (operation.intent.kind === "configure") submittedDraft = operation.intent.submitted;
     publish({ ...state, operation: { ...operation, pending: false, unknown: false, applied: result }, needsReadback: true,
-      confirmation: null, error: "", notice: result.error ? "配置已保存，接入监听异常" : "已保存" });
+      confirmation: null, error: "" });
   }
   async function execute(confirmation: AccessConfirmation) {
     const status = state.status;
@@ -131,7 +131,7 @@ export function createRemoteAccessController(services: ClientApplicationServices
     const ticket = life;
     clearPairing();
     checkRead++;
-    publish({ ...state, operation, check: null, checking: false, error: "", notice: "",
+    publish({ ...state, operation, check: null, checking: false, error: "",
       draft: state.draft && operation.intent.kind === "configure" && operation.intent.patch.enabled !== undefined
         ? { ...state.draft, enabled: operation.intent.patch.enabled } : state.draft });
     try {
@@ -214,7 +214,7 @@ export function createRemoteAccessController(services: ClientApplicationServices
       if (!visible) clearPairing(); else if (state.connected) void refresh();
     },
     updateDraft(patch: Partial<RemoteAccessDraft>) {
-      if (state.draft) publish({ ...state, draft: { ...state.draft, ...patch }, notice: "" });
+      if (state.draft) publish({ ...state, draft: { ...state.draft, ...patch } });
     },
     restore() {
       if (!state.operation?.pending && state.status) publish({ ...state, draft: remoteAccessDraft(state.status), error: "" });
