@@ -17,6 +17,7 @@ const status = (): ClientRemoteStatus => ({ epoch: "epoch", revision: "revision-
 function button(root: ParentNode, text: string) { const value = Array.from(root.querySelectorAll("button")).find(item => item.textContent?.trim() === text); assert.ok(value, `button ${text}`); return value; }
 async function setup() {
   const view = await mountTestComponent(null);
+  const { SettingsPageLayout } = await import("./SettingsPageLayout");
   const { MobileAccessSettingsSection } = await import("./MobileAccessSettingsSection");
   const harness = roleHarness(), owner = createRemoteAccessController(harness.services);
   harness.services.sessions.resetConnection({ connectionId: "connection", epoch: "epoch" });
@@ -24,7 +25,7 @@ async function setup() {
   function Root() {
     const navigation = useClientNavigation({ lifetime: "desktop-access", editorSources: [owner.editorSource] });
     return <ClientApplicationProvider services={harness.services}><ClientHostProvider host={testHost()}><ClientNavigationProvider navigation={navigation}>
-      <DesktopAccessProvider owner={owner}><MobileAccessSettingsSection /></DesktopAccessProvider>
+      <DesktopAccessProvider owner={owner}><SettingsPageLayout><MobileAccessSettingsSection /></SettingsPageLayout></DesktopAccessProvider>
     </ClientNavigationProvider></ClientHostProvider></ClientApplicationProvider>;
   }
   owner.connect(true);
@@ -46,6 +47,7 @@ test("native shared access disables only the saved listener despite invalid draf
     await act(async () => (await h.next("remote.pairing.create")).ok({ pairing_id: "ticket", pairing_url: "https://shiori.example.com/#synthetic",
       qr_data_url: "data:image/png;base64,synthetic", expires_at: new Date(Date.now() + 300000).toISOString() }));
     assert.ok(h.view.container.querySelector("img"));
+    await act(async () => button(h.view.container, "连接配置").click());
     await changeInputValue(h.view.container.querySelector<HTMLInputElement>('[aria-label="外网地址"]')!, "invalid-origin");
     await changeInputValue(h.view.container.querySelector<HTMLInputElement>('[aria-label="后端接入端口"]')!, "18.");
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
@@ -54,7 +56,9 @@ test("native shared access disables only the saved listener despite invalid draf
     const write = await h.next("remote.configure");
     assert.deepEqual(write.payload.patch, { enabled: false });
     await act(async () => write.ok({ operation_id: write.payload.operation_id, epoch: "epoch", revision: "revision-2", applied: true, listener_state: "disabled" }));
+    assert.equal(h.view.container.querySelector('[data-testid="settings-saved-indicator"]')?.textContent, "正在保存…");
     await h.readback({ ...status(), enabled: false, revision: "revision-2", listener_state: "disabled" });
+    assert.equal(h.view.container.querySelector('[data-testid="settings-saved-indicator"]')?.getAttribute("aria-hidden"), "false");
     assert.equal(h.owner.getSnapshot().pairing, null);
     assert.equal(h.owner.getSnapshot().status?.public_origin, "https://shiori.example.com");
   } finally { await h.cleanup(); }
@@ -63,11 +67,13 @@ test("native shared access disables only the saved listener despite invalid draf
 test("native shared access retains a rejected revoke confirmation and retries the exact selected device", async () => {
   const h = await setup();
   try {
+    await act(async () => button(h.view.container, "设备详情").click());
     await act(async () => button(h.view.container, "撤销").click());
     let dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
     await act(async () => button(dialog!, "撤销设备").click());
     const first = await h.next("remote.devices.revoke");
     await act(async () => first.reject(new ClientApiError("设备记录未能保存", "rejected", "rejected")));
+    assert.equal(h.view.container.querySelector('[data-testid="settings-saved-indicator"]')?.getAttribute("aria-hidden"), "true");
     dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
     assert.match(dialog.textContent ?? "", /设备记录未能保存/);
     assert.equal(h.owner.getSnapshot().status?.devices.length, 1);
@@ -83,6 +89,7 @@ test("native shared access retains a rejected revoke confirmation and retries th
 test("native shared access confirms an origin change before issuing the common configured patch", async () => {
   const h = await setup();
   try {
+    await act(async () => button(h.view.container, "连接配置").click());
     await changeInputValue(h.view.container.querySelector<HTMLInputElement>('[aria-label="外网地址"]')!, "https://phone.example.com");
     await act(async () => h.view.container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     assert.equal(h.pending.some(call => call.method === "remote.configure"), false);
