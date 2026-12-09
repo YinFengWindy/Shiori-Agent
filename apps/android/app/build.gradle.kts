@@ -24,8 +24,8 @@ android {
         applicationId = "online.windchant.shiori"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         buildConfigField("long", "OTA_BUILD_SEQUENCE", "${otaBuildSequence}L")
         buildConfigField("String", "OTA_BASE_URL", otaString("baseUrl"))
         buildConfigField("String", "OTA_KEY_ID", otaString("keyId"))
@@ -52,6 +52,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("androidx.webkit:webkit:1.14.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

@@ -6,7 +6,8 @@
     "Resolve Tailwind 4 via isolated npm alias",
     "Explicit React binding for the existing Node JSX test loader",
     "Destructure Button refs without a RefObject cast for the host React compiler lint",
-    "Explicitly consume retained theme-origin compatibility parameters"
+    "Explicitly consume retained theme-origin compatibility parameters",
+    "Allow the mobile client to localize the Sheet close action"
   ],
   "files": [
     {

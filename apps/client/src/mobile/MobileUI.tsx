@@ -11,11 +11,11 @@ export function isMobileClient(): boolean { return typeof document !== 'undefine
 /** Sasuga's original control with the mobile prototype's restrained sound/size defaults. */
 export function MobileButton(props: ComponentProps<typeof Button>) { return <Button size="sm" variant="accent" sfx={false} power={.45} {...props}/>; }
 /** Native dialog behavior and component styling come from Sasuga. */
-export function MobileSheet(props: ComponentProps<typeof Sheet>) { return <Sheet {...props} className={`mobile-sheet ${props.className ?? ''}`}/>; }
+export function MobileSheet(props: ComponentProps<typeof Sheet>) { return <Sheet closeLabel="关闭" {...props} className={`mobile-sheet ${props.className ?? ''}`}/>; }
 /** Keep the official input's accessible label and validation contract. */
 export function MobileField(props: ComponentProps<typeof Field>) { return <Field errorSfx={false} {...props}/>; }
 /** The avatar shares the selected character's real resource URL. */
-export function MobileAvatar(props: ComponentProps<typeof Avatar>) { return <Avatar hop={false} {...props}/>; }
+export function MobileAvatar(props: ComponentProps<typeof Avatar>) { return <Avatar hop={false} {...props} className={`mobile-avatar ${props.className ?? ""}`}/>; }
 /** Mobile switches use the original Sasuga control without comic sound text. */
 export function MobileSwitch(props: ComponentProps<typeof Switch>) { return <Switch sfxOn={false} sfxOff={false} {...props}/>; }
 /** A compact destination row matching the approved mobile information hierarchy. */

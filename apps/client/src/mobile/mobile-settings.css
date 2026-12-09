@@ -1,11 +1,20 @@
-html[data-client="android"] .mobile-settings-index { display: grid; gap: 28px; padding: 24px 20px 32px; }
-html[data-client="android"] .mobile-settings-group { min-width: 0; }
-html[data-client="android"] .mobile-settings-group h2 { margin: 0 0 8px; color: var(--color-mute); font-size: 11px; font-weight: 500; letter-spacing: .05em; }
-html[data-client="android"] .mobile-settings-group .mobile-row:first-of-type { border-top: 1px solid var(--color-line); }
+html[data-client="android"] .mobile-settings-home { background: var(--color-canvas); }
+.mobile-settings-index { display: grid; gap: 20px; padding: 16px 16px 28px; }
+.mobile-settings-group { min-width: 0; }
+html[data-client="android"] .mobile-settings-group h2 { margin: 0 0 6px; padding-inline: 4px; color: var(--color-mute); font-size: 12px; }
+.mobile-settings-rows, .mobile-settings-login .mobile-row {
+  background: var(--color-paper); border: 1px solid var(--color-line); border-radius: var(--ui-r-lg);
+}
+.mobile-settings-rows { padding-inline: 14px; }
+.mobile-settings-rows .mobile-row { min-height: 50px; padding-block: 8px; }
+.mobile-settings-rows .mobile-row:last-child { border-bottom: 0; }
+.mobile-settings-login .mobile-row { min-height: 70px; padding: 12px 14px; border-color: var(--color-accent-soft); }
+.mobile-settings-login .mobile-row-icon { width: 42px; height: 42px; }
+.mobile-settings-login .mobile-row-text { font-weight: 700; }
 html[data-client="android"] .mobile-settings-feature { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; background: var(--color-paper); }
 html[data-client="android"] .mobile-settings-feature > .settings-page { flex: 1; background: var(--color-paper); }
-html[data-client="android"] .mobile-settings-feature > .settings-page > div:last-child { padding: 20px 20px 32px; }
-html[data-client="android"] .mobile-settings-header { margin: -20px -20px 25px; }
+html[data-client="android"] .mobile-settings-feature > .settings-page > div:last-child { padding: 0 16px 28px; scrollbar-gutter: auto; }
+html[data-client="android"] .mobile-settings-header { position: sticky; top: 0; z-index: 1; min-height: 60px; margin: 0 -16px 18px; padding: 8px 16px; }
 html[data-client="android"] .mobile-settings-feature h2,
 html[data-client="android"] .mobile-settings-feature h3 { font-weight: 500; }
 html[data-client="android"] .mobile-settings-feature h3 { font-size: 12px; color: var(--color-mute); }
@@ -16,16 +25,34 @@ html[data-client="android"] .mobile-settings-feature textarea,
 html[data-client="android"] .mobile-settings-feature [role="combobox"] { min-width: 0; font-size: 13px; }
 html[data-client="android"] .mobile-settings-feature input,
 html[data-client="android"] .mobile-settings-feature [role="combobox"] { min-height: 44px; }
-html[data-client="android"] .mobile-settings-feature [role="switch"] { flex: none; }
+
 html[data-client="android"] .mobile-settings-feature button[aria-label="显示密钥"],
 html[data-client="android"] .mobile-settings-feature button[aria-label="隐藏密钥"],
 html[data-client="android"] .mobile-settings-feature button[aria-label="删除模型注册"],
 html[data-client="android"] .mobile-settings-feature button[aria-label="放弃新模型"] { width: 42px; height: 42px; }
 html[data-client="android"] .mobile-settings-feature [data-testid="about-settings"] { gap: 26px; }
 html[data-client="android"] .mobile-settings-feature [data-testid="about-settings"] dl { font-size: 12px; }
-html[data-client="android"] .mobile-settings-feature [data-testid="about-settings"] dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+html[data-client="android"] .mobile-settings-feature [data-testid="about-settings"] dl > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
 html[data-client="android"] .mobile-settings-feature [data-testid="about-settings"] dd { text-align: right; overflow-wrap: anywhere; }
 html[data-client="android"] .mobile-settings-feature [aria-label="配对码"] { padding-inline: 16px; }
+/* Both Tailwind bundles style the shared switch. Apply thumb travel exactly once. */
+.mobile-settings-feature button[role="switch"] { flex: none; width: 44px; height: 24px; }
+.mobile-settings-feature button[role="switch"]::after { content: ""; position: absolute; inset: -10px 0; }
+.mobile-settings-feature button[role="switch"] > span[aria-hidden="true"] {
+  top: 2px; left: 2px; width: 20px; height: 20px; translate: none; transform: none;
+}
+.mobile-settings-feature button[role="switch"][aria-checked="true"] > span[aria-hidden="true"] { transform: translateX(100%); }
+.mobile-settings-feature .grid:has(> div > div > button[role="switch"]) {
+  grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+}
+.mobile-settings-feature [data-plugin-row] { align-items: center; gap: 8px 12px; }
+.mobile-settings-feature [data-plugin-row] > :first-child { flex: 1 1 9rem; }
+.mobile-settings-feature [data-plugin-row] > :last-child { max-width: 100%; margin-inline-start: auto; justify-content: flex-end; }
+.mobile-settings-feature [data-plugin-row] [aria-haspopup="dialog"] { white-space: normal; overflow-wrap: anywhere; }
+.mobile-settings-feature [data-plugin-row] p[title] { white-space: normal; overflow-wrap: anywhere; }
+.mobile-settings-disclosure { border-block: 1px solid var(--color-line); }
+.mobile-settings-disclosure > summary { padding-block: 14px; color: var(--color-ink); cursor: pointer; font-weight: 600; }
+.mobile-settings-disclosure > summary::marker { color: var(--color-accent); }
 /* Native OTA state remains separate from the connected Windows host updater. */
 .mobile-update-card { display: grid; justify-items: start; gap: 14px; padding: 16px 0; font-size: 13px; }
 .mobile-update-card p { margin: 0; }

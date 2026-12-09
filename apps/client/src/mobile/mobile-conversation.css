@@ -1,0 +1,63 @@
+/* The mobile frame uses the shared conversation, including its virtual list and autosizing editor. */
+.mobile-chat-content { flex: 1; min-height: 0; min-width: 0; }
+.mobile-chat-content .chat-surface { background: var(--color-canvas); }
+.mobile-chat-content .chat-surface > .grid-rows-chat { grid-template-rows: minmax(0, 1fr); }
+.mobile-chat-content .chat-header { display: none; }
+.mobile-chat-content .conversation-panel { isolation: isolate; }
+
+/* The list's implicit column otherwise takes the min-content width of the widest message. */
+.mobile-chat-content .conversation-list > div { grid-template-columns: minmax(0, 1fr); }
+.mobile-chat-content .message-row { gap: 8px; }
+.mobile-chat-content .message-body { max-width: 91%; font-size: 15px; line-height: 1.85; }
+.mobile-chat-content .message-content,
+.mobile-chat-content .message-author,
+.mobile-chat-content .chat-empty-state { overflow-wrap: anywhere; }
+.mobile-chat-content [data-message-media] { max-width: 100%; grid-template-columns: minmax(0, 1fr); }
+.mobile-chat-content [data-message-media] > button { max-width: 100%; }
+.mobile-chat-content .message-bubble {
+  border: 1px solid var(--color-line);
+  border-radius: var(--ui-r);
+  padding: 12px 14px;
+  background: var(--color-paper);
+  box-shadow: none;
+}
+.mobile-chat-content .text-right .message-bubble {
+  border-color: var(--color-accent-soft);
+  border-bottom-right-radius: var(--ui-r-sm);
+  background: color-mix(in srgb, var(--color-accent) 12%, var(--color-paper));
+}
+.mobile-chat-content .message-author { margin-bottom: 7px; color: var(--color-mute); font-size: 10px; }
+.mobile-chat-content .message-time { opacity: 1; font-size: 9px; }
+.mobile-chat-content .message-more { width: 44px; height: 44px; min-width: 44px; min-height: 44px; opacity: 1; }
+.mobile-chat-content .chat-thinking-block > button { min-height: 34px; font-size: 11px; }
+.mobile-chat-content .chat-thinking-block > button::before { content: ""; width: 23px; height: 23px; flex: none; background: url("./assets/thinking.png") center / contain no-repeat; }
+.mobile-chat-content .chat-thinking-block > button > svg:first-child { display: none; }
+.mobile-chat-content .chat-thinking-content { font-size: 12px; }
+
+.mobile-chat-content .composer-wrap { bottom: 0; }
+.mobile-chat-content .composer-wrap > div { max-width: none; padding: 9px 12px 5px; background: var(--color-paper); }
+.mobile-chat-content .composer {
+  gap: 7px;
+  padding: 10px 11px 5px;
+  border: var(--ui-bw-thin) solid var(--ui-line);
+  border-radius: var(--ui-r);
+  background: var(--color-paper);
+  box-shadow: none;
+  overflow-y: auto;
+}
+/* The card owns the editor's single focus cue. Action buttons keep their own keyboard focus. */
+.mobile-chat-content .composer:has(textarea:focus) { border-color: var(--color-accent); }
+.mobile-chat-content .composer textarea { border: 0; outline: 0; box-shadow: none; background: transparent; }
+.mobile-chat-content .composer textarea,
+.mobile-chat-content .composer [data-autosize-textarea-mirror] { color: var(--color-ink); font-size: 13px; font-weight: 500; line-height: 24px; }
+.mobile-chat-content .composer-actions { flex-wrap: wrap; gap: 7px; }
+.mobile-chat-content .composer-actions button { min-width: 44px; min-height: 44px; }
+/* Keep a long model picker beside the attachment action when the other actions wrap. */
+.mobile-chat-content .composer-actions > div:has(> button[aria-haspopup="menu"]) {
+  max-width: min(220px, calc(100% - 44px - 7px));
+}
+.mobile-chat-content .composer-actions > button:last-child { margin-inline-start: auto; }
+.mobile-chat-content .composer-actions > button[aria-label="发送消息"] { border: var(--ui-bw-thin) solid var(--ui-line); border-radius: var(--ui-r-sm); background: var(--color-accent); color: var(--color-paper); box-shadow: var(--ui-shadow-sm); }
+.mobile-chat-content .composer-actions > button[aria-label="发送消息"]::before { content: ""; width: 30px; height: 30px; background: url("./assets/send.png") center / contain no-repeat; }
+.mobile-chat-content .composer-actions > button[aria-label="发送消息"] > span { display: none; }
+.mobile-chat-content .composer-actions > button[aria-label="中止回复"] { border: var(--ui-bw-thin) solid var(--ui-line); border-radius: var(--ui-r-sm); }

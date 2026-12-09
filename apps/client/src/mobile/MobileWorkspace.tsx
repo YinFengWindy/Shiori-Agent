@@ -27,7 +27,6 @@ export function MobileWorkspace({ enabled, view, routes, roles, unreadCounts, re
         <MobileButton variant="paper" size="icon" aria-label="搜索角色或消息" onClick={() => routes.openTool("search")}><MagnifyingGlass /></MobileButton>
       </header>
       <div className="mobile-chat-list-scroll">
-        <button className="mobile-chat-search-entry" type="button" onClick={() => routes.openTool("search")}><MagnifyingGlass size={18} /><span>搜索角色或消息</span></button>
         <div className="mobile-chat-connection" role="status"><span data-ready={ready} />{ready ? "已连接" : connecting ? "正在连接…" : "连接已断开"}</div>
         <div className="mobile-chat-list">
           <RoleList roles={roles} activeRoleId="" unreadCounts={unreadCounts} bridgeReady={ready} now={new Date()}
@@ -37,7 +36,7 @@ export function MobileWorkspace({ enabled, view, routes, roles, unreadCounts, re
         {!roles.length && ready ? <div className="mobile-chat-empty"><MobileChibi name="chat" size={54} /><p>还没有角色</p><MobileButton variant="paper" onClick={routes.backToRoles}>添加角色</MobileButton></div> : null}
       </div>
     </section> : <div className="mobile-workspace-content">{children}</div>}
-    {showNavigation ? <nav className="mobile-bottom-navigation" aria-label="主要导航">
+    {showNavigation ? <nav className="mobile-bottom-navigation" data-tab={chats ? "chats" : view.kind === "settings" ? "settings" : "roles"} aria-label="主要导航">
       <button type="button" aria-current={chats ? "page" : undefined} onClick={() => { void routes.openView({ ...webRoleListView(), mobilePage: "chats" }); }}><span className="mobile-bottom-navigation-icon">{chats ? <MobileChibi name="chat" size={30} /> : <ChatCircleDots />}</span><span>聊天</span></button>
       <button type="button" aria-current={view.kind === "roles-list" && !chats ? "page" : undefined} onClick={routes.backToRoles}><span className="mobile-bottom-navigation-icon">{view.kind === "roles-list" && !chats ? <MobileChibi name="roles" size={30} /> : <Users />}</span><span>角色</span></button>
       <button type="button" aria-current={view.kind === "settings" ? "page" : undefined} onClick={() => { void routes.openView({ ...webRoleListView(), kind: "settings", mobilePage: "settings-home" }); }}><span className="mobile-bottom-navigation-icon">{view.kind === "settings" ? <MobileChibi name="settings" size={30} /> : <GearSix />}</span><span>设置</span></button>

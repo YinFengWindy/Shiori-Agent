@@ -3,101 +3,164 @@ package online.windchant.shiori
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.roundToInt
 
-/** The only native form chooses an instance; all business settings stay in the shared client. */
-class ConnectionScreen(
+/** Native login entry for QR codes, shared pairing links and manually entered origins. */
+internal class ConnectionScreen(
     context: Context,
     selectedOrigin: String,
-    error: String?,
     onConnect: (String) -> Unit,
+    onScan: () -> Unit,
     onWebViewSettings: () -> Unit,
+    onCancel: (() -> Unit)?,
 ) : ScrollView(context) {
-    private val ink = Color.rgb(45, 39, 65)
-    private val muted = Color.rgb(117, 108, 135)
-    private val accent = Color.rgb(120, 103, 197)
+    private val message = context.label("", 14f, R.color.shiori_error)
 
     init {
         isFillViewport = true
-        setBackgroundColor(Color.rgb(249, 247, 255))
-        val column = LinearLayout(context).apply {
+        setBackgroundColor(context.getColor(R.color.shiori_canvas))
+        val column = object : LinearLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = MeasureSpec.getSize(widthMeasureSpec).coerceAtMost(context.dp(480))
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(52), dp(24), dp(24))
+            isFocusableInTouchMode = true
+            setPadding(context.dp(20), context.dp(12), context.dp(20), context.dp(16))
         }
-        addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(text("Shiori", 29f, ink).apply { setPadding(0, 0, 0, dp(8)) })
-        column.addView(text("连接你的实例", 14f, muted))
-        column.addView(text("实例地址或配对链接", 13f, ink).apply { setPadding(0, dp(36), 0, dp(10)) })
+        addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        if (onCancel != null) column.addView(context.action("取消", quiet = true, click = onCancel),
+            LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.START })
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(context.dp(20), context.dp(24), context.dp(20), context.dp(20))
+            background = context.surface(R.color.shiori_paper, 24, R.color.shiori_line)
+        }
+        // Center the card on tall phones. The scroll container takes over for IME and landscape.
+        fun spacer() = column.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+        spacer()
+        column.addView(card, LinearLayout.LayoutParams(-1, -2))
+        val mark = ImageView(context).apply {
+            // The launcher artwork is 1024px. Decode only the login-sized preview at native density.
+            val bitmap = BitmapFactory.decodeResource(resources, R.drawable.shiori_icon,
+                BitmapFactory.Options().apply { inSampleSize = 4; inScaled = false })
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = context.surface(R.color.shiori_accent_soft, 22)
+            clipToOutline = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        card.addView(mark, LinearLayout.LayoutParams(context.dp(76), context.dp(76)))
+        card.addView(context.label("登录 Shiori", 26f, R.color.shiori_ink, bold = true), row(12, full = false))
+        card.addView(context.action("扫码登录", primary = true, click = onScan), row(22))
         val address = EditText(context).apply {
+            id = View.generateViewId()
             setSingleLine(true)
-            setTextSize(15f)
-            setTextColor(ink)
-            setHintTextColor(muted)
-            hint = "https://shiori.example.com"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
             setText(selectedOrigin)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.rgb(221, 215, 236))
+            setSelection(length())
+            hint = "https://…"
+            textSize = 16f
+            setTextColor(context.getColor(R.color.shiori_ink))
+            setHintTextColor(context.getColor(R.color.shiori_muted))
+            minHeight = context.dp(48)
+            setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), context.surface(R.color.shiori_paper, 12, R.color.shiori_accent))
+                addState(intArrayOf(), context.surface(R.color.shiori_canvas, 12, R.color.shiori_line))
             }
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO) { onConnect(text.toString()); true } else false
             }
         }
-        column.addView(address, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        column.addView(button("粘贴配对链接", false).apply {
-            setOnClickListener {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val pasted = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                if (pasted.length <= 4096) address.setText(pasted)
-            }
-        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(10) })
-        column.addView(button("连接", true).apply { setOnClickListener { onConnect(address.text.toString()) } },
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(12) })
-        if (!error.isNullOrBlank()) column.addView(text(error, 13f, Color.rgb(157, 52, 89)).apply {
-            setPadding(0, dp(16), 0, 0)
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val labelRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        labelRow.addView(context.label("实例地址或配对链接", 14f, R.color.shiori_ink, bold = true).apply { labelFor = address.id },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        labelRow.addView(context.action("粘贴", quiet = true) {
+            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+            val value = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.toString() else null
+            if (!value.isNullOrBlank() && value.length <= 4096) {
+                address.setText(value); address.setSelection(address.length()); showError(null)
+            } else showError("剪贴板中没有可用的配对链接。")
         })
-        column.addView(text("也可在系统扫码后，将配对链接分享给 Shiori。", 12f, muted).apply { setPadding(0, dp(22), 0, 0) })
-        column.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
-        column.addView(button("Android System WebView 设置", false).apply { setOnClickListener { onWebViewSettings() } },
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(24) })
-        column.addView(text("Shiori ${BuildConfig.VERSION_NAME}", 11f, muted).apply { gravity = Gravity.CENTER })
+        card.addView(labelRow, row(12))
+        card.addView(address, row(0))
+        card.addView(message.apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, row(8))
+        card.addView(context.action("使用地址登录") { onConnect(address.text.toString()) }, row(12))
+        spacer()
+        column.addView(context.action("WebView 设置", quiet = true, click = onWebViewSettings),
+            LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        column.addView(context.label("Shiori ${BuildConfig.VERSION_NAME}", 12f, R.color.shiori_muted).apply { gravity = Gravity.CENTER })
+        showError(null)
     }
 
-    private fun text(value: String, size: Float, color: Int) = TextView(context).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        setLineSpacing(dp(3).toFloat(), 1f)
+    fun showError(error: String?) {
+        message.visibility = if (error.isNullOrBlank()) View.GONE else View.VISIBLE
+        message.text = error
     }
 
-    private fun button(label: String, primary: Boolean) = Button(context).apply {
-        text = label
-        textSize = 14f
-        isAllCaps = false
-        setTextColor(if (primary) Color.WHITE else accent)
-        backgroundTintList = ColorStateList.valueOf(if (primary) accent else Color.rgb(239, 234, 251))
-        stateListAnimator = null
-        minHeight = dp(48)
+    private fun row(top: Int, full: Boolean = true) = LinearLayout.LayoutParams(if (full) -1 else -2, -2).apply {
+        topMargin = context.dp(top)
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    companion object {
+        /** Remains available even when the candidate WebView is offline or awaiting a device name. */
+        fun cancelBar(context: Context, origin: String, cancel: () -> Unit) = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(8), 0, context.dp(16), 0)
+            setBackgroundColor(context.getColor(R.color.shiori_canvas))
+            addView(context.action("取消登录", quiet = true, click = cancel))
+            addView(context.label(origin, 13f, R.color.shiori_muted).apply {
+                setSingleLine(true); ellipsize = TextUtils.TruncateAt.MIDDLE; gravity = Gravity.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    }
+}
+
+private fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+private fun Context.surface(fill: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
+    setColor(getColor(fill))
+    cornerRadius = dp(radius).toFloat()
+    stroke?.let { setStroke(dp(1), getColor(it)) }
+}
+
+private fun Context.label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+    text = value; textSize = size; setTextColor(getColor(color))
+    if (bold) setTypeface(typeface, Typeface.BOLD)
+}
+
+private fun Context.action(label: String, primary: Boolean = false, quiet: Boolean = false, click: () -> Unit) = Button(this).apply {
+    text = label; isAllCaps = false; textSize = 15f
+    setTextColor(getColor(if (primary) R.color.shiori_paper else R.color.shiori_accent))
+    setTypeface(typeface, Typeface.BOLD)
+    val fill = when { primary -> R.color.shiori_accent; quiet -> android.R.color.transparent; else -> R.color.shiori_accent_soft }
+    backgroundTintList = null
+    background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.shiori_line)), surface(fill, 14), null)
+    stateListAnimator = null
+    minHeight = dp(48); minWidth = dp(48)
+    setPadding(dp(12), dp(8), dp(12), dp(8))
+    setOnClickListener { click() }
 }

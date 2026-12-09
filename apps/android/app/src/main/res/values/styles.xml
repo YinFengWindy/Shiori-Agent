@@ -2,9 +2,11 @@
 <resources>
     <style name="Theme.Shiori" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#7867C5</item>
+        <item name="android:colorAccent">@color/shiori_accent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowBackground">#F9F7FF</item>
+        <item name="android:windowBackground">@color/shiori_canvas</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>

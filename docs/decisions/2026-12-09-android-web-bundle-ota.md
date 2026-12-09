@@ -16,6 +16,8 @@ ZIP 按 SHA-256 命名，先发布且长期缓存；latest 清单最后发布，
 
 首版 lane 为 runtime 1 / API 7 / storage 1，debug 使用 preview，release 使用 stable。APK code 2 / 0.1.1 首次支持 OTA。原生协议、后端 API 或不兼容的本地持久化变化需要新 APK/lane；不放宽现有客户端与后端 API 的精确匹配。一个 lane 内的数据必须允许此前健康包及内置包继续读取。
 
+APK code 3 / 0.1.2 使用 runtime 2 / API 7 / storage 1。切换实例时，原生宿主需要界面确认新连接已通过设备授权。新 lane 隔开尚未实现此确认的旧界面包。
+
 签名 envelope 使用 unpadded base64url 承载 JSON 原文及签名。已接受序号持久化，旧序号和同序号不同内容不生效；同一清单允许重试未完成下载。本地已验证资源不因断网或时间变化失效。首版不使用清单过期时间，因此序号防止已观察版本回放，不声称能单靠签名发现全新安装收到的历史有效清单。
 
 APK 同时内置构建时间下限（可用 `SHIORI_ANDROID_BUILD_SEQUENCE` 固定），只接受晚于该构建的发布序号。APK versionCode 改变时先使用新的内置界面，保留最高已接受序号，避免旧下载包或旧 latest 覆盖新安装包。发行顺序为先构建 APK，再签发 OTA；主动回退仍使用更高的新发布序号。

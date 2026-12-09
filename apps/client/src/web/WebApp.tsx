@@ -56,6 +56,7 @@ import { RoleTasksPanel } from "../tasks/RoleTasksPanel";
 import { usePhoneWorkspace } from "../phone/usePhoneWorkspace";
 import { WebPhoneDialog } from "./WebPhoneDialog";
 import { isMobileClient } from "../mobile/MobileUI";
+import { MobilePairingPage } from "../mobile/MobilePairingPage";
 import { MobileWorkspace } from "../mobile/MobileWorkspace";
 import { MobileChatLayout } from "../mobile/MobileChatLayout";
 import { MobileChatMenu } from "../mobile/MobileChatMenu";
@@ -209,7 +210,6 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const showImage = (key: string) => { media.select(key); openImage(key); };
   const stepImage = (offset: number) => { const next = images[media.selectedIndex + offset]; if (next) showImage(next.historyKey); };
   const openSettings = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "", settingsSection: rememberedSettingsSection }); };
-  const openSettingsHome = () => { void routes.openView({ kind: "settings", roleId: "", imageKey: "", draftId: "", mobilePage: "settings-home" }); };
   const openRoleDetail = () => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", ...(mobile ? { mobilePage: "role-overview" } : {}) }); };
   const backToChats = () => { void routes.openView({ ...webRoleListView(), mobilePage: "chats" }); };
   async function pair() {
@@ -227,7 +227,10 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
         <ClientNotice tone="error" message={conversation.error || snapshot.errors[""] || navigationError || ""} />
         <ClientNotice tone="error" message={mediaError} action={mediaError ? { label: "重新读取图片", busy: media.loading, run: media.refresh } : undefined} />
         <ClientNotice tone="info" message={mediaNotice} />
-        {chat.status === "pairing" ? (
+        {chat.status === "pairing" && mobile ? (
+          <MobilePairingPage host={location.host} hasTicket={Boolean(chat.pairToken)} name={name} busy={pairing}
+            onName={setName} onLogin={() => { void pair(); }} onChooseInstance={onOpenConnection} />
+        ) : chat.status === "pairing" ? (
           <form className={cx(cardClass, "m-auto grid w-full max-w-sm gap-4 p-6")}
             onSubmit={event => { event.preventDefault(); void pair(); }}>
             <h1 className="font-display text-title">连接 Shiori</h1>
@@ -283,8 +286,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                   if (target) await routes.openView({ ...origin, settingsSection: "plugins", pluginConfig: target, pluginEntryRef: undefined }, () => latestView.current === origin);
                 }}
                 section={view.settingsSection ?? "models"} onSection={settingsSection => { void routes.openView({ ...view, mobilePage: undefined, settingsSection, pluginConfig: undefined, pluginEntryRef: undefined }); }}
-                mobileHome={view.mobilePage === "settings-home"} onHome={openSettingsHome} onOpenConnection={onOpenConnection}
-                onBack={mobile ? backToChats : backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
+                mobileHome={view.mobilePage === "settings-home"} onOpenConnection={onOpenConnection}
+                onBack={mobile ? routes.goBack : backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
               {view.kind === "chat" ? role ? (
                 <MobileChatLayout enabled={mobile} role={role} sending={chat.sending} mood={currentMood}
                   onBack={backToChats} onDetails={openRoleDetail} onMenu={() => routes.openTool("menu")}
@@ -324,7 +327,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
         {mobile ? <MobileChatMenu open={view.kind === "chat" && view.tool === "menu"} onClose={routes.closeTool} onTool={routes.openTool}
           onDetails={openRoleDetail} onModels={() => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", mobilePage: "role-model" }); }}
           imageCount={images.length} onImages={() => { const selected = image?.historyKey ?? images.at(-1)?.historyKey; if (selected) showImage(selected); }} /> : null}
-        <WebSearchDialog open={view.tool === "search"} onClose={routes.closeTool}
+        <WebSearchDialog mobile={mobile} open={view.tool === "search"} onClose={routes.closeTool}
           onSelect={result => { void navigator.locate({ roleId: result.roleId, ...(result.matchedMessageId ? { messageId: result.matchedMessageId } : {}) }); }} />
         <WebStatusDialog open={view.tool === "status"} onClose={routes.closeTool}>
           <ChatStatusCore roleId={view.roleId} currentMood={currentMood} moodScope={view.roleId + "|" + conversation.session?.key}

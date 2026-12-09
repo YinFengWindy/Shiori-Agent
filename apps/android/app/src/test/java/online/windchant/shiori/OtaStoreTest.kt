@@ -106,6 +106,19 @@ class OtaStoreTest {
         assertThrows(IllegalArgumentException::class.java) { store(OtaFixtures.config.copy(apkVersionCode = 3, apkBuildSequence = 250)).acceptOffer(OtaFixtures.manifest(OtaFixtures.zip("D"), 299)) }
     }
 
+    @Test fun `a runtime one signed bundle cannot displace the client that confirms native login`() {
+        val old = store()
+        val archive = OtaFixtures.zip()
+        OtaFixtures.stage(old, archive)
+        val upgradedConfig = OtaFixtures.config.copy(runtime = BuildConfig.OTA_RUNTIME, apkVersionCode = BuildConfig.VERSION_CODE)
+        val upgraded = store(upgradedConfig)
+        assertTrue(upgraded.beginSession().source.descriptor.embedded)
+        assertNull(upgraded.stagedDescriptor())
+        assertThrows(IllegalArgumentException::class.java) {
+            OtaManifest.verify(OtaFixtures.envelope(archive), upgradedConfig)
+        }
+    }
+
     @Test fun `changed archive bytes are reverified before every new session`() {
         val owner = store()
         val release = OtaFixtures.stage(owner)

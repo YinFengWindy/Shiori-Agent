@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "baseUrl": "https://updates.windchant.online",
-  "runtime": 1,
+  "runtime": 2,
   "clientApi": 7,
   "storageEpoch": 1,
-  "minApkVersionCode": 2,
+  "minApkVersionCode": 3,
   "keyId": "shiori-android-ota-20261209",
   "publicKey": "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAlKv8oUifepSQzzYTvtE26KRvJUhFUTBsvWbepCBWGex1FZc/lYLj2aypEBzIc8GTZGWEz3hpsLlbb2mxjKeXb8C0Q35Vwjpl+tbN+A4NlGCxASKyLjzkUNlhxSEY/vkKxBRG3OhvqjDFAzGTuNl/25F8WW9/xxFrxBQeHKesBjw5hyzLot3YFSszYoaDGihcIRNvSqh27gFZ5QW8mOw+H55+1CvkcayVLZk3G+IadRakn/UrtNLAmWY2cExS1Vgp2aVbAFFLLwih/rVgbLPJ5AW2xJyA9SRJRa3z3AqoS8PGTAxwN6oBHFgTEI2LO2oslk3NSn+ssbhrDU26BeOsVNv2N/u5/njhvG6nLMEon3/iRsgPWjZadqWf/Lx0oPomiom/qth8P12YxL8kzYICLcYFejaG3eSoFVLjOEVTNOEGnjabySUlnUKSKnIbFGVZ82kyy3Nl0imLYifX/wjTYitYuGCG+sZ3LoF3aBAfRXLL6ljLFNAPcBbAPuK3zXUbAgMBAAE="
 }
