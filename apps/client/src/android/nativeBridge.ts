@@ -1,10 +1,14 @@
 import {isRecord} from '../shared/isRecord';
+import type {AndroidUpdateSnapshot} from './otaTypes';
 
 type NativeReply = {data:string};
 type NativePort = {postMessage(message:string):void;onmessage:((event:NativeReply)=>void)|null};
 declare global {interface Window {ShioriAndroid?:NativePort;}}
 type NativeMethods={
- info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1}};
+ info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;ota?:AndroidUpdateSnapshot}};
+ otaCheck:{input:Record<string,never>;output:AndroidUpdateSnapshot};
+ bundleReady:{input:{bootToken:string;runtime:number;clientApi:number;storageEpoch:number};output:{accepted:boolean}};
+ bundleFailed:{input:{bootToken:string};output:{accepted:boolean}};
  saveFile:{input:{name:string;mime:string;base64:string};output:{status:'saved'|'cancelled'}};
  shareFile:{input:{name:string;mime:string;base64:string};output:{status:'shared'|'cancelled'}};
  copyText:{input:{text:string};output:unknown};

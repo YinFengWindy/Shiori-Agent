@@ -1,5 +1,7 @@
 import React from "react";
 import { useAndroidVersion } from "../android/useAndroidVersion";
+import { AndroidUpdateCard } from "../android/AndroidUpdateCard";
+import { hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import { SettingsPage } from "../settings/SettingsPage";
@@ -59,7 +61,7 @@ export function WebSettingsWorkspace({ controller, access, instance, diagnostics
   );
   const content = section === "identities" ? <SettingsPageLayout>{header}<IdentityPage /></SettingsPageLayout>
     : section === "access" ? <SettingsPageLayout>{header}<RemoteAccessPage owner={access} /></SettingsPageLayout>
-    : section === "about" ? <SettingsPageLayout>{header}<AboutSettingsPage instance={instance} diagnostics={diagnostics} clientVersion={androidVersion} /></SettingsPageLayout>
+    : section === "about" ? <SettingsPageLayout>{header}{mobile && hasAndroidHost() ? <AndroidUpdateCard /> : null}<AboutSettingsPage instance={instance} diagnostics={diagnostics} clientVersion={androidVersion} /></SettingsPageLayout>
     : section === "plugins" ? <SettingsPageLayout>{header}<ClientNotice tone="error" message={configState.error} />
       {configTarget ? <PluginSchemaSettingsSection owner={config} target={configTarget} />
         : <PluginManagementPage catalog={catalog} packages={packages} instance={instance} selectedEntryRef={selectedEntryRef}

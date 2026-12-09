@@ -25,7 +25,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。每次外部链接都会显示目标实例并要求用户确认。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
 
-应用加载 `https://选定实例/__shiori_android__/index.html`。只有精确选定 origin 下的 `/__shiori_android__/` 由 APK assets 返回；`/api` 与 WebSocket 仍走该实例的 HTTPS/WSS 和原有配对 Cookie。客户端构建 base 必须是 `/__shiori_android__/`。
+应用加载 `https://选定实例/__shiori_android__/index.html`。只有精确选定 origin 下的 `/__shiori_android__/` 由本次会话固定的内置资源或已验证 OTA ZIP 返回；缺少的文件返回本地 404，不会混入其他版本或请求后端。`/api` 与 WebSocket 仍走该实例的 HTTPS/WSS 和原有配对 Cookie。客户端构建 base 必须是 `/__shiori_android__/`。
 
 每个 origin 使用独立 WebView profile，以 SHA-256 派生名字，隔离 Cookie 和本地网页存储，包括同一 host 不同端口。切换实例销毁旧 WebView 与未交接的本机操作。无法提供 profile 隔离的旧 WebView 会明确要求更新，不回退到共用 Cookie。
 
@@ -37,7 +37,10 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 | 方法 | 结果/行为 |
 |---|---|
-| `info` | `{version, platform: "android", protocol: 1}` |
+| `info` | `{version, platform: "android", protocol: 1, ota}`；版本始终是 APK 版本，`ota` 单独标识客户端资源 |
+| `otaCheck` | 检查并下载兼容更新，返回 `ota` 状态；不会重启或替换正在编辑的页面 |
+| `bundleReady` | 当前文档以原生 `bootToken` 和精确 runtime/API/storage epoch 确认实际 React 提交；结果 `{accepted}` |
+| `bundleFailed` | 当前文档报告根界面启动失败；启动试运行回退，已经确认的会话只安排下次启动恢复 |
 | `saveFile` | `{name,mime,base64}`，最多 64 MiB；系统创建文档，完成写入后返回 `saved`，取消返回 `cancelled` |
 | `shareFile` | 同上；FileProvider 临时只读授权；用户选择分享目标后返回 `shared`，退出选择返回 `cancelled`。选中目标不代表对方已经上传或发送完成 |
 | `cancelFileOperations` | 取消当前授权下未完成的保存、分享和上传选择；旧系统回调不能认领新请求 |
@@ -48,6 +51,20 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 保存和分享通过私有缓存文件流式解码，不接受原生文件路径。分享文件在满一天后的下一次应用启动清理，避免分享目标仍在读取时删除文件。文件选择使用系统 SAF，支持多选、取消和 content URI，不请求存储或相机权限。普通 WebView 下载不能绕过上述入口。
 
 系统文件请求使用不会在 Activity 生命周期内重复的 requestCode；恢复时只保存计数器。授权失效会使旧请求失效，写入每个数据块前检查原授权代，尽力删除本次未完成的新文档，并撤销尚未交接的分享 URI 授权。
+
+## 客户端资源更新
+
+`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。API 7 的客户端只接受 API 7 更新，破坏性 API、原生接口或存储变更需要新 APK。现有协议版本仍为 1。
+
+原生端访问独立静态更新源的签名 `latest.json`，使用固定 RSA PKCS#1 v1.5 / SHA-256 验证原始 payload 字节。验证完整 ZIP 的长度、SHA-256、全部路径、文件数、实际解压字节数与 CRC 后，才把资源写为待应用状态。ZIP 直接按条目读取，绝不解压到文件系统。发布序号的最高记录不会因本地回退下降；相同序号只允许完全相同的签名 payload。网络请求不接受来自页面的 URL、不跟随重定向，也不使用业务配对凭据。
+
+资源存放在应用私有且不备份的目录。每次新会话重新验证本地下载包，整个会话固定一个完整资源来源。恢复前台、Activity 重建、外部链接和切换实例都不会应用新包。显式退出后重新打开，或应用进程重启，才会选择待应用更新。后台下载依赖应用进程仍在运行；没有 WorkManager，不承诺关闭应用后的定时下载。
+
+候选包加载前先持久化试运行状态。原生启动遮罩阻止用户在成功确认前编辑，React 真实提交后才发送启动确认。30 秒启动预算仅计算前台时间，并保留于进程会话中；后端离线、401、API/TLS 失败或 WebSocket 协议不兼容都不影响本地启动确认。未确认的进程死亡、必要本地资源失败或根界面错误会隔离该 ZIP，并依次恢复上一可用包、内置包；即使内置包也无法启动，仍保留原生连接设置。更新不会迁移或清空 Cookie、profile、localStorage 或业务待确认操作，内存草稿保持原本的进程生命周期。
+
+APK 版本从 code 2 / 0.1.1 起支持 OTA。构建写入 `OTA_BUILD_SEQUENCE` 毫秒时间下限；下载资源发布序号必须严格晚于 APK 构建，防止新 APK 被旧客户端重新覆盖。APK code 改变后先使用新内置资源，同时保留已接受序号防回放。可复现构建应在整个构建期间显式设置 `SHIORI_ANDROID_BUILD_SEQUENCE` 为固定的构建毫秒时间；正常发布先构建 APK，再发布 OTA。早于安装包的更新会明确显示“该更新早于安装包”。发布者可以用更高序号重发已知可用的旧内容，作为主动回滚。
+
+新安装包还会校验嵌入的 `bundle-info.json` 与 `ota.json` 兼容代，并校验生成的 `CLIENT_API_VERSION`。签名密钥更换需要发布预置信任公钥的新 APK，不能由远端更新自行替换信任身份。
 
 ## 验证范围
 
