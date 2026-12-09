@@ -337,7 +337,7 @@ class MainActivity : Activity() {
         if (!selected.confirmed) {
             bootCover = TextView(this).apply {
                 text = "正在启动客户端…"; gravity = Gravity.CENTER
-                setBackgroundColor(Color.rgb(249, 247, 255)); isClickable = true; isFocusable = true
+                setBackgroundColor(getColor(R.color.shiori_canvas)); isClickable = true; isFocusable = true
             }.also { root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
             resumeBootClock()
         }
