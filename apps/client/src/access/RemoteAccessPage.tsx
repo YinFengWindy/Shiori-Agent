@@ -15,7 +15,7 @@ import type { RemoteAccessController } from "./remoteAccessController";
 import { useRemoteAccessState } from "./useRemoteAccess";
 
 /** Complete connected-backend access settings; native decoration is a presentation slot. */
-export function RemoteAccessPage({ owner, confirmationLeading }: { owner: RemoteAccessController; confirmationLeading?: ReactNode }) {
+export function RemoteAccessPage({ owner, confirmationLeading, deviceFirst = false }: { owner: RemoteAccessController; confirmationLeading?: ReactNode; deviceFirst?: boolean }) {
   const state = useRemoteAccessState(owner);
   const { visible } = useWindowActivity();
   const [now, setNow] = useState(Date.now);
@@ -44,6 +44,28 @@ export function RemoteAccessPage({ owner, confirmationLeading }: { owner: Remote
     ? `${confirmation.intent.device.name} 将立即断开，再次连接需要重新配对。${confirmation.intent.device.id === status?.current_device_id ? "当前设备需使用 Windows 本机生成的新二维码重新配对。" : ""}`
     : confirmation?.intent.patch.enabled === false ? "已配对设备将断开；重新开启需要在 Windows 本机的连接设置中操作。"
       : "已有设备的连接凭据会失效，需要在新地址重新配对。";
+  const configuration = <>
+    <SettingsDisclosureToggle open={configurationOpen} controls={configurationId} onToggle={() => setConfigurationExpanded(!configurationOpen)}>连接配置{dirty ? <span className="font-normal text-caption text-ink-muted">未保存</span> : null}</SettingsDisclosureToggle>
+    <SettingsDisclosure open={configurationOpen} id={configurationId}>
+      <form onSubmit={event => { event.preventDefault(); void owner.save(); }}>
+        <fieldset disabled={unavailable} className="grid min-w-0 gap-4 border-0 p-0">
+          <SettingsField label="外网地址">
+            <input aria-label="外网地址" className={settingsInputClass} type="url" placeholder="https://shiori.example.com" autoComplete="off" spellCheck={false}
+              value={draft?.origin ?? ""} onChange={event => owner.updateDraft({ origin: event.target.value })} />
+          </SettingsField>
+          <SettingsField label="后端接入端口">
+            <input aria-label="后端接入端口" className={settingsInputClass} inputMode="numeric" title="1024–65535"
+              value={draft?.port ?? ""} onChange={event => owner.updateDraft({ port: event.target.value })} />
+          </SettingsField>
+          <div className="flex flex-wrap items-center gap-2 pb-4">
+            <button type="submit" className={compactPrimaryButtonClass} disabled={!dirty || pending}>{pending ? "正在保存…" : "保存地址"}</button>
+            {dirty ? <button type="button" className={compactGhostButtonClass} disabled={pending} onClick={owner.restore}>还原</button> : null}
+          </div>
+        </fieldset>
+      </form>
+      {status ? <SettingsField label="Tunnel 后端目标" dense><output className="select-all break-all font-mono text-caption text-ink-muted">{status.local_url}</output></SettingsField> : null}
+    </SettingsDisclosure>
+  </>;
   return <div className={settingsGroupStackClass}>
     <SettingsSavedStatus phase={savePhase} />
     <ClientNotice tone="error" message={state.error} />
@@ -72,27 +94,8 @@ export function RemoteAccessPage({ owner, confirmationLeading }: { owner: Remote
         {state.check?.ok ? <span className="text-body-sm text-success-text" role="status">{state.check.message}</span> : null}
         <ClientNotice tone="error" message={listenerError ?? ""} />
         <ClientNotice tone="error" message={state.check && !state.check.ok ? state.check.message : ""} />
-        <SettingsDisclosureToggle open={configurationOpen} controls={configurationId} onToggle={() => setConfigurationExpanded(!configurationOpen)}>连接配置{dirty ? <span className="font-normal text-caption text-ink-muted">未保存</span> : null}</SettingsDisclosureToggle>
       </div>
-      <SettingsDisclosure open={configurationOpen} id={configurationId}>
-      <form onSubmit={event => { event.preventDefault(); void owner.save(); }}>
-        <fieldset disabled={unavailable} className="grid min-w-0 gap-4 border-0 p-0">
-          <SettingsField label="外网地址">
-            <input aria-label="外网地址" className={settingsInputClass} type="url" placeholder="https://shiori.example.com" autoComplete="off" spellCheck={false}
-              value={draft?.origin ?? ""} onChange={event => owner.updateDraft({ origin: event.target.value })} />
-          </SettingsField>
-          <SettingsField label="后端接入端口">
-            <input aria-label="后端接入端口" className={settingsInputClass} inputMode="numeric" title="1024–65535"
-              value={draft?.port ?? ""} onChange={event => owner.updateDraft({ port: event.target.value })} />
-          </SettingsField>
-          <div className="flex flex-wrap items-center gap-2 pb-4">
-            <button type="submit" className={compactPrimaryButtonClass} disabled={!dirty || pending}>{pending ? "正在保存…" : "保存地址"}</button>
-            {dirty ? <button type="button" className={compactGhostButtonClass} disabled={pending} onClick={owner.restore}>还原</button> : null}
-          </div>
-        </fieldset>
-      </form>
-      {status ? <SettingsField label="Tunnel 后端目标" dense><output className="select-all break-all font-mono text-caption text-ink-muted">{status.local_url}</output></SettingsField> : null}
-      </SettingsDisclosure>
+      {!deviceFirst && configuration}
     </SettingsGroup>
     <ClientNotice tone="error" message={state.pairingError} />
     <RemotePairingPanel pairing={state.pairing} remainingMs={state.pairing ? Math.max(0, Date.parse(state.pairing.expires_at) - now) : 0}
@@ -101,6 +104,7 @@ export function RemoteAccessPage({ owner, confirmationLeading }: { owner: Remote
       onCreate={() => void owner.createPairing()} onDismiss={owner.clearPairing} />
     <RemoteDeviceList devices={status?.devices ?? []} currentDeviceId={status?.current_device_id ?? null}
       disabled={unavailable || pending} onRevoke={owner.requestRevoke} />
+    {deviceFirst && <div className="grid gap-3">{configuration}</div>}
     <ClientConfirmDialog open={Boolean(confirmation)} title={confirmationTitle} description={confirmationDescription}
       confirmLabel={confirmation?.intent.kind === "revoke" ? "撤销设备" : "确认更改"} busyLabel="正在提交…"
       busy={pending} confirmDisabled={Boolean(operation?.unknown)} error={state.error} leading={confirmationLeading}

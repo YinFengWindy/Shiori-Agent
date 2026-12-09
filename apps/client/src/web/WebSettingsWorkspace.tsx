@@ -1,7 +1,5 @@
 import React from "react";
-import { useAndroidVersion } from "../android/useAndroidVersion";
 import { AndroidUpdateCard } from "../android/AndroidUpdateCard";
-import { hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import { SettingsPage } from "../settings/SettingsPage";
@@ -21,13 +19,15 @@ import type { PluginCatalogController } from "../plugins/pluginCatalogController
 import type { PluginPackageController } from "../plugins/pluginPackageController";
 import type { PluginConfigController, PluginConfigTarget } from "../plugins/pluginConfigController";
 import type { PluginTrustController } from "../plugins/pluginTrustController";
+import { usePluginCatalogState } from "../plugins/usePluginCatalog";
+import { pluginDisplayName } from "../plugins/pluginPresentation";
 import { usePluginConfigState } from "../plugins/usePluginConfig";
 import { ClientNotice } from "../feedback/ClientNotice";
 import { isMobileClient } from "../mobile/MobileUI";
 import { MobileSettingsHeader, MobileSettingsWorkspace } from "../mobile/MobileSettingsWorkspace";
 
 /** Browser navigation surrounds the same complete settings sections as Windows. */
-export function WebSettingsWorkspace({ controller, access, instance, diagnostics, catalog, packages, config, trust, configTarget, selectedEntryRef, onSelectEntry, onOpenConfig, section, onSection, onBack, mobileHome, onHome, onOpenConnection }: {
+export function WebSettingsWorkspace({ controller, access, instance, diagnostics, catalog, packages, config, trust, configTarget, selectedEntryRef, onSelectEntry, onOpenConfig, section, onSection, onBack, mobileHome, onOpenConnection }: {
   controller: SettingsPageController;
   access: RemoteAccessController;
   instance: InstanceController;
@@ -45,14 +45,15 @@ export function WebSettingsWorkspace({ controller, access, instance, diagnostics
   onBack(): void;
   /** Android's settings index is a serialized route, not local component state. */
   mobileHome?: boolean;
-  onHome?(): void;
   onOpenConnection(): void;
 }) {
   const configState = usePluginConfigState(config);
-  const androidVersion = useAndroidVersion();
+  const { catalog: pluginCatalog } = usePluginCatalogState(catalog);
   const mobile = isMobileClient();
   if (mobile && mobileHome) return <MobileSettingsWorkspace onSection={onSection} onOpenConnection={onOpenConnection} />;
-  const header = mobile ? <MobileSettingsHeader section={section} onBack={onHome ?? onBack} /> : (
+  const plugin = configTarget && pluginCatalog?.plugins.find(entry => entry.candidate_ref === configTarget.candidateRef);
+  const pluginTitle = configTarget ? (plugin ? `${pluginDisplayName(plugin)} 设置` : "插件设置") : undefined;
+  const header = mobile ? <MobileSettingsHeader section={section} pluginConfig={pluginTitle} onBack={onBack} /> : (
     <nav className="flex flex-wrap items-center gap-2" aria-label="设置分类">
       <button type="button" className={iconButtonClass} aria-label="返回" onClick={onBack}><ArrowLeft /></button>
       {([['models', '模型'], ['advanced', '高级'], ['appearance', '外观'], ['identities', '我的身份'], ['access', '连接与设备'], ['plugins', '插件'], ['about', '关于']] as const).map(([id, label]) =>
@@ -60,8 +61,8 @@ export function WebSettingsWorkspace({ controller, access, instance, diagnostics
     </nav>
   );
   const content = section === "identities" ? <SettingsPageLayout>{header}<IdentityPage /></SettingsPageLayout>
-    : section === "access" ? <SettingsPageLayout>{header}<RemoteAccessPage owner={access} /></SettingsPageLayout>
-    : section === "about" ? <SettingsPageLayout>{header}{mobile && hasAndroidHost() ? <AndroidUpdateCard /> : null}<AboutSettingsPage instance={instance} diagnostics={diagnostics} clientVersion={androidVersion} /></SettingsPageLayout>
+    : section === "access" ? <SettingsPageLayout>{header}<RemoteAccessPage owner={access} deviceFirst={mobile} /></SettingsPageLayout>
+    : section === "about" ? <SettingsPageLayout>{header}<AboutSettingsPage instance={instance} diagnostics={diagnostics} clientVersion={null} deviceUpdate={mobile ? <AndroidUpdateCard /> : undefined} /></SettingsPageLayout>
     : section === "plugins" ? <SettingsPageLayout>{header}<ClientNotice tone="error" message={configState.error} />
       {configTarget ? <PluginSchemaSettingsSection owner={config} target={configTarget} />
         : <PluginManagementPage catalog={catalog} packages={packages} instance={instance} selectedEntryRef={selectedEntryRef}

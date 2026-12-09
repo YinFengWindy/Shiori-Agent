@@ -180,7 +180,9 @@ test("Android presentation keeps the shared connection and chat draft through it
     assert.equal(window.history.state.tool, "menu");
     assert.ok(document.querySelector("dialog[open]"));
     await act(async () => { named("搜索消息").click(); await pause(); });
-    assert.ok(document.querySelector('[aria-label="关闭搜索"]'));
+    const searchInput = document.querySelector('dialog[open] input[aria-label="搜索角色或消息"]');
+    assert.ok(searchInput);
+    assert.equal(document.activeElement, searchInput);
     await act(async () => { window.history.back(); await pause(); });
     assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
@@ -206,8 +208,8 @@ test("Android instance changes protect an unfinished model while ordinary settin
   const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
   const model = () => document.querySelector<HTMLInputElement>('[aria-label="模型"]');
-  const home = async () => act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="返回设置"]')!.click(); await pause(); });
-  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("shiori.example"))!.click(); });
+  const home = async () => act(async () => { document.querySelector<HTMLButtonElement>('.mobile-settings-header [aria-label="返回"]')!.click(); await pause(); });
+  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("当前实例"))!.click(); });
   try {
     await act(async () => named("设置").click());
     await act(async () => named("模型与服务").click());
@@ -486,5 +488,61 @@ test("Web plugin details and exact config history share one overlay stack and pr
     assert.match(document.body.textContent ?? "", /配置结构已变化/);
     assert.equal(h.methods.includes("plugin.config.patch"), false);
     assert.equal("miraDesktop" in h.view.window, false);
+  } finally { await h.cleanup(); }
+});
+
+test("Android plugin configuration returns one level for toolbar and system Back", async () => {
+  const h = await mountWebShell([role], [{ ...pluginEntry(), name: "Phone plugin" }], true);
+  const named = (text: string) => {
+    const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text);
+    assert.ok(button, text);
+    return button;
+  };
+  const clickConfig = () => document.querySelector<HTMLButtonElement>('[aria-label="Phone plugin 通用配置"]')!.click();
+  const toolbarBack = () => document.querySelector<HTMLButtonElement>(".mobile-settings-header button")!.click();
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("插件管理").click());
+    const list = window.history.state;
+    await act(async () => clickConfig());
+    await act(async () => { toolbarBack(); await pause(); });
+    assert.deepEqual(window.history.state, list, "toolbar Back restores the original plugin list entry");
+    await act(async () => clickConfig());
+    await changeInputValue(document.querySelector<HTMLInputElement>('[aria-label="Retry"]')!, "18.");
+    await act(async () => { window.history.back(); await pause(); });
+    await act(async () => { named("取消").click(); await pause(); });
+    assert.equal(document.querySelector<HTMLInputElement>('[aria-label="Retry"]')?.value, "18.");
+    await act(async () => { window.history.back(); await pause(); });
+    await act(async () => { named("放弃修改并离开").click(); await pause(); });
+    assert.deepEqual(window.history.state, list, "system Back restores the same list after guarded discard");
+    await act(async () => { toolbarBack(); await pause(); });
+    assert.equal(window.history.state.mobilePage, "settings-home");
+  } finally { await h.cleanup(); }
+});
+
+test("Android About checks the local UI bundle through the native updater", async () => {
+  const h = await mountWebShell([role], [], true);
+  const bundle = { id: "installed", sourceRevision: "aaaaaaaa", sequence: 1, embedded: true };
+  const ota = { current: bundle, staged: null, enabled: true, channel: "stable", phase: "idle" };
+  window.ShioriAndroid = { onmessage: null, postMessage(text) {
+    const request = JSON.parse(text);
+    const result = request.method === "info" ? { platform: "android", protocol: 1, version: "1.2.3", ota }
+      : { ...ota, staged: { ...bundle, sourceRevision: "bbbbbbbb" } };
+    queueMicrotask(() => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id: request.id, result }) }));
+  } };
+  const named = (text: string) => {
+    const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent?.trim() === text);
+    assert.ok(button, text);
+    return button;
+  };
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("关于 Shiori").click());
+    const client = document.querySelector('[aria-label="Android 客户端"]');
+    assert.match(client?.textContent ?? "", /1\.2\.3/);
+    assert.equal(document.querySelector('[aria-label="Windows 应用更新"]'), null, "there is no Windows host in this connection");
+    await act(async () => named("检查界面更新").click());
+    assert.match(client?.textContent ?? "", /下次启动 · bbbbbbbb/);
   } finally { await h.cleanup(); }
 });

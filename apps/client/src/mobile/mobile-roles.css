@@ -49,7 +49,20 @@ html[data-client="android"] .mobile-role-section { display: grid; min-width: 0; 
 html[data-client="android"] .mobile-role-section h2 { margin: 5px 0 8px; font-size: 11px; font-weight: 500; color: var(--color-mute); letter-spacing: .05em; }
 html[data-client="android"] .mobile-role-section .mobile-row:first-of-type { border-top: 1px solid var(--color-line); }
 html[data-client="android"] .mobile-role-form { display: grid; gap: 22px; min-width: 0; }
-html[data-client="android"] .mobile-role-form textarea { min-height: 144px; }
+/* Match the invisible sizing mirror to the bordered editor on both role pages. */
+html[data-client="android"] :is(.mobile-role-form, .mobile-role-create) [data-autosize-textarea-mirror] {
+  border-width: var(--ui-bw-thin);
+  font-size: 13px;
+  line-height: 1.7;
+}
+html[data-client="android"] :is(.mobile-role-form, .mobile-role-create) textarea {
+  border: var(--ui-bw-thin) solid var(--ui-line);
+  border-radius: var(--ui-r-sm);
+  background: var(--color-paper);
+}
+html[data-client="android"] :is(.mobile-role-form, .mobile-role-create) textarea:focus {
+  border-color: var(--color-accent);
+}
 html[data-client="android"] .mobile-role-save { display: flex; justify-content: flex-end; gap: 13px; padding-top: 6px; }
 html[data-client="android"] .mobile-role-save > button { flex: 1; }
 html[data-client="android"] .mobile-role-loading { padding: 24px 20px; color: var(--color-mute); font-size: 13px; }
@@ -69,12 +82,16 @@ html[data-client="android"] .mobile-role-create input[aria-label="角色简介"]
 html[data-client="android"] .mobile-role-capabilities > div > section > div:last-child { grid-template-columns: minmax(0, 1fr); gap: 0; }
 html[data-client="android"] .mobile-role-capabilities > div > section > div:last-child > div { padding: 18px 0; border: 0; border-bottom: 1px solid var(--color-line); border-radius: 0; box-shadow: none; background: transparent; }
 html[data-client="android"] .mobile-role-capabilities [data-tone] { font-size: 10px; }
+html[data-client="android"] .mobile-role-assets .mobile-role-content,
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] { grid-template-columns: minmax(0, 1fr); }
+html[data-client="android"] .mobile-role-assets .mobile-role-top-actions > button { flex-basis: max-content; }
 html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] { gap: 16px; }
 html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section { padding-inline: 0; }
 html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:last-child:not(:first-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-inline: 0; }
-html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:first-child { gap: 4px; }
-html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:first-child > button { min-width: 38px; min-height: 42px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:first-child { flex-wrap: wrap; gap: 4px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section > div:first-child > button { min-width: 44px; min-height: 44px; }
 html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] input { min-width: 0; font-size: 13px; }
+html[data-client="android"] .mobile-role-assets [data-testid="role-asset-library"] > section input { flex-basis: 10ch; }
 html[data-client="android"] .mobile-role-sheet { overflow-y: auto; overscroll-behavior: contain; }
 html[data-client="android"] .mobile-role-asset-sheet [data-testid="role-asset-preview"] { position: static; }
 html[data-client="android"] .mobile-role-asset-sheet [data-testid="role-asset-preview"] > div:last-child { border: 0; padding: 0; background: var(--color-paper); box-shadow: none; }

@@ -10,6 +10,7 @@ export type SheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: ReactNode
+  closeLabel?: string
   side?: 'left' | 'right'
   children?: ReactNode
   className?: string
@@ -36,7 +37,7 @@ const panel = cva('ui-card ui-shadow-lg absolute inset-y-3 flex w-[min(420px,cal
  * Flat keeps the slide and a gentle stagger, without the afterimages.
  * Effects are DOM + Web Animations because a modal dialog renders above the FX canvas.
  */
-export function Sheet({ open, onOpenChange, title, side = 'right', children, className }: SheetProps) {
+export function Sheet({ open, onOpenChange, title, closeLabel = 'Close', side = 'right', children, className }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const ghosts = useRef<(HTMLDivElement | null)[]>([])
@@ -216,7 +217,7 @@ export function Sheet({ open, onOpenChange, title, side = 'right', children, cla
           </h2>
           <button
             type="button"
-            aria-label="Close"
+            aria-label={closeLabel}
             onClick={close}
             className="ui-border ui-shadow-sm grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-paper p-0 leading-none text-ink transition-[translate,background-color,color,box-shadow,scale] duration-200 ease-snap hover:-translate-y-0.5 hover:scale-110 hover:bg-accent hover:text-white active:translate-y-px active:scale-95 active:ui-shadow-press"
           >
