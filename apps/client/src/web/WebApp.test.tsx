@@ -195,6 +195,40 @@ test("Android presentation keeps the shared connection and chat draft through it
   } finally { await h.cleanup(); }
 });
 
+test("Android instance changes protect an unfinished model while ordinary settings navigation keeps it", async () => {
+  const h = await mountWebShell([role], [], true);
+  const calls: string[] = [];
+  window.ShioriAndroid = { onmessage: null, postMessage(text) {
+    const request = JSON.parse(text); calls.push(request.method);
+    queueMicrotask(() => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id: request.id,
+      result: request.method === "info" ? { version: "0.1.0", platform: "android", protocol: 1 } : {} }) }));
+  } };
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 45));
+  const model = () => document.querySelector<HTMLInputElement>('[aria-label="模型"]');
+  const home = async () => act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="返回设置"]')!.click(); await pause(); });
+  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("shiori.example"))!.click(); });
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("模型与服务").click());
+    await act(async () => named("添加模型").click());
+    await changeInputValue(model()!, "unfinished-model");
+    await home();
+    assert.equal(window.history.state.mobilePage, "settings-home");
+    await switchInstance();
+    assert.equal(calls.includes("openConnection"), false);
+    assert.ok(named("放弃修改并离开"));
+    await act(async () => { named("取消").click(); await pause(); });
+    await act(async () => named("模型与服务").click());
+    assert.equal(model()?.value, "unfinished-model");
+    await home();
+    await switchInstance();
+    await act(async () => { named("放弃修改并离开").click(); await pause(); });
+    assert.equal(calls.filter(method => method === "openConnection").length, 1);
+    assert.equal(h.methods.includes("settings.apply"), false);
+  } finally { await h.cleanup(); }
+});
+
 test("account browser Forward restores its exact destination", async () => {
   const h = await mountWebShell();
   const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };

@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createModelRegistration } from "./modelRegistration";
 import { settingsHarness, testSettings } from "./settingsTestHarness";
+import { createClientLeaveGuard } from "../navigation/clientLeaveGuard";
+
+test("leaving the client waits for a pending settings write and discards an unknown result without replaying it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { controller, next, pending } = await settingsHarness();
+  const guard = createClientLeaveGuard(() => ({ lifetime: "client", editorSources: [controller.editorSource] }));
+  const unsubscribe = controller.subscribe(guard.invalidate);
+  let left = 0;
+  try {
+    controller.updateDraft(draft => ({ ...draft, advanced: { ...draft.advanced, max_tokens: 2000 } }));
+    const leaving = guard.request({ retainedEditors: [], commit: () => { left++; } });
+    assert.equal(guard.getSnapshot()?.pending, true);
+    assert.equal(await guard.confirmLeave(), false);
+    assert.equal(left, 0);
+    t.mock.timers.tick(400);
+    const write = await next("settings.apply");
+    assert.equal(await guard.confirmLeave(), false, "an in-flight write must finish before discarding its local owner");
+    write.reject(new Error("response lost"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(guard.getSnapshot()?.pending, false);
+    assert.equal(guard.getSnapshot()?.unknown, true);
+    guard.cancelLeave();
+    assert.equal(await leaving, false);
+    assert.equal(controller.getSnapshot().draft?.advanced.max_tokens, 2000);
+    const confirmed = guard.request({ retainedEditors: [], commit: () => { left++; } });
+    assert.equal(await guard.confirmLeave(), true);
+    assert.equal(await confirmed, true);
+    t.mock.timers.tick(1000);
+    assert.equal(left, 1);
+    assert.equal(pending.length, 0, "discarding must neither repeat settings.apply nor query settings.operation");
+    assert.equal(controller.dirty(), false);
+  } finally { unsubscribe(); controller.revoke(); }
+});
 
 test("unknown settings writes query the original attempt and acknowledged read failures never resubmit", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -28,6 +61,8 @@ test("unknown settings writes query the original attempt and acknowledged read f
     read.reject(new Error("read failed"));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(controller.getSnapshot().savePhase, "refresh-error");
+    assert.equal(controller.editorSource.getSnapshot()[0].unknown, true);
+    assert.equal(controller.editorSource.getSnapshot()[0].pending, false);
     controller.retrySave();
     const retry = await next("settings.read");
     retry.ok({ ...snapshot, generation: 2, advanced: { ...snapshot.advanced, max_tokens: 2000 } });

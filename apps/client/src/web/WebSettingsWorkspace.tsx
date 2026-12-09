@@ -25,7 +25,7 @@ import { isMobileClient } from "../mobile/MobileUI";
 import { MobileSettingsHeader, MobileSettingsWorkspace } from "../mobile/MobileSettingsWorkspace";
 
 /** Browser navigation surrounds the same complete settings sections as Windows. */
-export function WebSettingsWorkspace({ controller, access, instance, diagnostics, catalog, packages, config, trust, configTarget, selectedEntryRef, onSelectEntry, onOpenConfig, section, onSection, onBack, mobileHome, onHome }: {
+export function WebSettingsWorkspace({ controller, access, instance, diagnostics, catalog, packages, config, trust, configTarget, selectedEntryRef, onSelectEntry, onOpenConfig, section, onSection, onBack, mobileHome, onHome, onOpenConnection }: {
   controller: SettingsPageController;
   access: RemoteAccessController;
   instance: InstanceController;
@@ -44,11 +44,12 @@ export function WebSettingsWorkspace({ controller, access, instance, diagnostics
   /** Android's settings index is a serialized route, not local component state. */
   mobileHome?: boolean;
   onHome?(): void;
+  onOpenConnection(): void;
 }) {
   const configState = usePluginConfigState(config);
   const androidVersion = useAndroidVersion();
   const mobile = isMobileClient();
-  if (mobile && mobileHome) return <MobileSettingsWorkspace onSection={onSection} />;
+  if (mobile && mobileHome) return <MobileSettingsWorkspace onSection={onSection} onOpenConnection={onOpenConnection} />;
   const header = mobile ? <MobileSettingsHeader section={section} onBack={onHome ?? onBack} /> : (
     <nav className="flex flex-wrap items-center gap-2" aria-label="设置分类">
       <button type="button" className={iconButtonClass} aria-label="返回" onClick={onBack}><ArrowLeft /></button>

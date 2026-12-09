@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { hasAndroidHost } from "../android/nativeBridge";
+import { androidRequest, hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass, useLatestRef } from "@yinfengwindy/shiori-sdk";
 import { ChatSurface } from "../chat/ChatSurface";
@@ -87,7 +87,7 @@ export function WebApp() {
   const phoneOwner = usePhoneWorkspace(client.services, client.status === "ready");
   const settings = useSettingsPageController({ services: client.services, lifetime: client.lifetime,
     ready: client.status === "ready", activate: view.kind === "settings" });
-  const editorSources = useMemo(() => [editor.editorSource, creation.editorSource, accounts.editorSource, phoneOwner.editorSource, access.editorSource, packages.editorSource, config.editorSource], [editor.editorSource, creation.editorSource, accounts, phoneOwner, access, packages, config]);
+  const editorSources = useMemo(() => [editor.editorSource, creation.editorSource, accounts.editorSource, phoneOwner.editorSource, access.editorSource, packages.editorSource, config.editorSource, settings.editorSource], [editor.editorSource, creation.editorSource, accounts, phoneOwner, access, packages, config, settings.editorSource]);
   const navigation = useClientNavigation({ lifetime: client.lifetime, editorSources });
   const retainedPhonePeers = () => editorSources.filter(source => source !== phoneOwner.editorSource).flatMap(source => source.getSnapshot().map(item => item.identity));
   const retainedEditors = (next: WebViewState) => {
@@ -96,7 +96,9 @@ export function WebApp() {
       : next.kind === "role-create" && next.draftId === creation.targetId ? creation.editorSource.getSnapshot().map(item => item.identity)
         : next.kind === "settings" && next.settingsSection === "access" ? access.retainedEditors()
           : next.kind === "settings" && next.settingsSection === "plugins" ? next.pluginConfig ? config.retainedEditors(next.pluginConfig) : packages.retainedEditors() : [];
-    return next.tool === "phone" && phoneOwner.getSnapshot().roleId === next.roleId ? [...peers, ...phoneOwner.retainedEditors()] : peers;
+    // Settings deliberately survive all in-client routes; only leaving the client discards them.
+    const retained = [...peers, ...settings.editorSource.getSnapshot().map(item => item.identity)];
+    return next.tool === "phone" && phoneOwner.getSnapshot().roleId === next.roleId ? [...retained, ...phoneOwner.retainedEditors()] : retained;
   };
   const routes = useWebNavigation({
     lifetime: client.lifetime, view, navigation, retainedEditors,
@@ -125,6 +127,7 @@ export function WebApp() {
   const onboardingHost = useWebOnboardingHost(client, routes, snapshot.scope);
   const onboarding = useOnboardingController({ services: client.services, settings: settings.owner, host: onboardingHost,
     ready: client.status === "ready" && Boolean(snapshot.scope), lifetime: client.lifetime });
+  const openConnection = () => { void navigation.request({ retainedEditors: [], commit: async () => { await androidRequest("openConnection", {}); } }).catch(error => host.reportError(String(error))); };
   useEffect(() => {
     const update = () => document.documentElement.style.setProperty("--client-height", (window.visualViewport?.height ?? window.innerHeight) + "px");
     update(); window.visualViewport?.addEventListener("resize", update);
@@ -137,7 +140,7 @@ export function WebApp() {
         <PluginTrustDialog owner={trust} />
         <PluginPackageDialogs owner={packages} />
         <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
-          settings={settings} access={access} instance={instance} diagnostics={diagnostics} catalog={catalog} packages={packages} config={config} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} />
+          settings={settings} access={access} instance={instance} diagnostics={diagnostics} catalog={catalog} packages={packages} config={config} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} onOpenConnection={openConnection} />
         <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前页面"
           description={`${navigation.confirmation?.label ?? ""}的未保存修改会被丢弃。${navigation.confirmation?.unknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`} confirmLabel="放弃修改并离开"
           busy={navigation.confirmation?.busy} confirmDisabled={navigation.confirmation?.pending} onClose={navigation.cancelLeave}
@@ -149,7 +152,7 @@ export function WebApp() {
   </ClientApplicationProvider>;
 }
 
-function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, access, instance, diagnostics, catalog, packages, config, trust, rememberedSettingsSection, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors }: {
+function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, access, instance, diagnostics, catalog, packages, config, trust, rememberedSettingsSection, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors, onOpenConnection }: {
   client: WebClient; view: WebViewState; routes: ReturnType<typeof useWebNavigation>;
   editor: ReturnType<typeof useRoleEditor>; creation: ReturnType<typeof useRoleCreation>;
   assets: ReturnType<typeof useRoleAssets>; exporting: ReturnType<typeof useRoleCardExport>;
@@ -168,6 +171,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   phoneOwner: ReturnType<typeof usePhoneWorkspace>;
   retainedPhonePeers: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
   retainedEditors: () => readonly import("../navigation/ClientNavigation").ClientEditorIdentity[];
+  onOpenConnection(): void;
 }) {
   const mobile = isMobileClient();
   const host = useClientHost();
@@ -279,7 +283,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                   if (target) await routes.openView({ ...origin, settingsSection: "plugins", pluginConfig: target, pluginEntryRef: undefined }, () => latestView.current === origin);
                 }}
                 section={view.settingsSection ?? "models"} onSection={settingsSection => { void routes.openView({ ...view, mobilePage: undefined, settingsSection, pluginConfig: undefined, pluginEntryRef: undefined }); }}
-                mobileHome={view.mobilePage === "settings-home"} onHome={openSettingsHome}
+                mobileHome={view.mobilePage === "settings-home"} onHome={openSettingsHome} onOpenConnection={onOpenConnection}
                 onBack={mobile ? backToChats : backToRoles} /> : <WebRoleWorkspace view={view} routes={routes} ready={client.status === "ready"} editor={editor} creation={creation} assets={assets} exporting={exporting} accounts={accounts} retainedEditors={retainedEditors} />}
               {view.kind === "chat" ? role ? (
                 <MobileChatLayout enabled={mobile} role={role} sending={chat.sending} mood={currentMood}
