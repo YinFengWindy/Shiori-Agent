@@ -16,7 +16,7 @@ export function MobileChatMenu({ open, onClose, onTool, onDetails, onModels, ima
   useClientOverlay(open, { dismiss: onClose });
   return <MobileSheet open={open} onOpenChange={next => { if (!next) onClose(); }} title="聊天" className="mobile-chat-menu">
     <MobileRow label="角色详情" icon={<UserCircle />} onClick={onDetails} />
-    <MobileRow label="模型与思考" icon={<Brain />} onClick={onModels} />
+    <MobileRow label="模型" icon={<Brain />} onClick={onModels} />
     <MobileRow label="搜索消息" icon={<MagnifyingGlass />} onClick={() => onTool("chat-search")} />
     <MobileRow label="聊天相册" icon={<Images />} value={`${imageCount} 张`} onClick={() => onTool("chat-gallery")} />
     <MobileRow label="当前状态" icon={<Smiley />} onClick={() => onTool("chat-status")} />

@@ -199,11 +199,11 @@ test("Android presentation keeps the shared connection and chat draft through it
     t.mock.getter(proto, "clientHeight", function (this: HTMLElement) { return this.matches(".conversation-list") ? 500 : 0; });
     await act(async () => { list().scrollTop = 300; list().dispatchEvent(new Event("scroll")); });
     await openFromDrawer("角色详情");
-    await act(async () => named("模型与思考").click());
+    await act(async () => named("模型").click());
     await back();
     assert.equal(window.history.state.mobilePage, "role-overview");
     await back(); sameChat();
-    await openFromDrawer("模型与思考");
+    await openFromDrawer("模型");
     assert.ok(document.querySelector('[data-testid="role-model-section"]'));
     await back(); sameChat();
     await openFromDrawer("搜索消息");
