@@ -7,10 +7,29 @@ import { MascotSpeechBubble } from "../shared/mascot/MascotSpeech";
 import { SceneBackdrop } from "../shared/scene/SceneBackdrop";
 import { scenePhaseAt } from "../shared/scene/timeOfDay";
 import { compactButtonSizeClass, cx, primaryButtonSurfaceClass } from "@yinfengwindy/shiori-sdk";
+import { BridgeOfflineBanner } from "./BridgeOfflineBanner";
 import { TitleBar } from "../shell/TitleBar";
 import type { StartupSplashPhase } from "./startupSplashPhase";
 
 const noop = () => undefined;
+
+function StartupTitleBar({ windowMaximized }: { windowMaximized: boolean }) {
+  return <TitleBar minimal sidebarCollapsed windowMaximized={windowMaximized} canGoBack={false} canGoForward={false} canRefreshSession={false}
+          onToggleSidebar={noop} onGoBack={noop} onGoForward={noop} onRefreshSession={noop} />;
+}
+
+/** Keeps the window controls and bridge recovery available when the startup mascot is disabled. */
+export function PlainStartupWait({ health, error, windowMaximized, onRestart }: {
+  health: string; error: string; windowMaximized: boolean; onRestart: () => Promise<void>;
+}) {
+  return (
+    <div className="flex h-screen flex-col text-ink">
+      <StartupTitleBar windowMaximized={windowMaximized} />
+      <BridgeOfflineBanner health={health} bridgeError={error} onRestart={onRestart} />
+      {health !== "offline" && <p role="status" className="m-auto text-body-sm text-ink-muted">正在启动…</p>}
+    </div>
+  );
+}
 
 type StartupSplashProps = {
   phase: StartupSplashPhase;
@@ -50,8 +69,7 @@ export function StartupSplash({ phase, leaving, windowMaximized, onRestart }: St
     <div className="startup-splash fixed inset-0 z-[55] flex flex-col overflow-hidden text-ink" data-leaving={leaving || undefined} data-testid="startup-splash" data-phase={phase}>
       <SceneBackdrop phase={scene} />
       <div className="relative z-[2] shrink-0">
-        <TitleBar minimal sidebarCollapsed windowMaximized={windowMaximized} canGoBack={false} canGoForward={false} canRefreshSession={false}
-          onToggleSidebar={noop} onGoBack={noop} onGoForward={noop} onRefreshSession={noop} />
+        <StartupTitleBar windowMaximized={windowMaximized} />
       </div>
       <main className="startup-splash-stage relative z-[1] grid min-h-0 flex-1">
         <div className="startup-splash-cast mascot-enter">
