@@ -59,7 +59,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.plan.outputs.sha || github.sha }}
+          ref: bed5630fe575b3f6a2243d45cd13ddbe44dca93d
           fetch-depth: 0
 
       - name: Set up Python
@@ -84,15 +84,16 @@ jobs:
       - name: Require a finalized SDK contract
         run: node scripts/check_sdk_release.mjs
 
-      - name: Resolve release version
-        if: github.event_name != 'schedule'
+      - name: Verify release source and use the canonical Windows temporary directory
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -match '^v(.+)$') {
-            "SHIORI_RELEASE_VERSION=$($Matches[1])" >> $env:GITHUB_ENV
-          } else {
-            "SHIORI_RELEASE_VERSION=" >> $env:GITHUB_ENV
-          }
+          $pin = git rev-parse 'refs/tags/v0.5.9^{commit}'
+          if ($LASTEXITCODE -ne 0 -or $pin -ne (git rev-parse HEAD)) { throw "Unexpected release checkout" }
+          $tempPath = node -e "console.log(require('node:fs').realpathSync.native(require('node:os').tmpdir()))"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $tempPath -PathType Container)) { throw "Cannot resolve the Windows temporary directory" }
+          "TEMP=$tempPath" >> $env:GITHUB_ENV
+          "TMP=$tempPath" >> $env:GITHUB_ENV
+          "SHIORI_RELEASE_VERSION=0.5.9" >> $env:GITHUB_ENV
 
       - name: Install Python dependencies
         run: |
@@ -157,9 +158,10 @@ jobs:
           if-no-files-found: error
 
       - name: Create draft GitHub Release
-        if: github.event_name != 'schedule' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/windows-059-build'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v0.5.9
           draft: true
           generate_release_notes: true
           files: apps/desktop/release/installer/*
