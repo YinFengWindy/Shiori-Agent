@@ -1,11 +1,11 @@
 import type { PluginUiModule } from "@yinfengwindy/shiori-sdk";
+import { NovelAiTokenSettings } from "./NovelAiTokenSettings";
 import { NovelAIPage } from "./NovelAIPage";
 import { NovelAIPageSidebar } from "./NovelAIPageSidebar";
 import { selectBlockedReasonForNovelAiPage } from "./novelAiPageStore";
 
 import { novelAiRoleSettings } from "./roleSettings";
 import { NovelAiChatImageActions } from "./ChatImageActions";
-import "./novelai.css";
 
 const novelAiLogoDark = new URL(
   "./assets/novelai-logo-dark.svg",
@@ -29,6 +29,7 @@ function NovelAIIcon({ className }: { className?: string }) {
  */
 const novelAiUiModule: PluginUiModule = {
   pluginId: "novelai",
+  settingsSection: { kind: "component", label: "NovelAI 生图", component: NovelAiTokenSettings },
   roleSettings: novelAiRoleSettings,
   chatImageActions: NovelAiChatImageActions,
   navPage: {

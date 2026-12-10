@@ -1,4 +1,6 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
+import type { RoleAssetCategory } from "@yinfengwindy/shiori-sdk";
+import { SelectControl } from "@yinfengwindy/shiori-sdk/host-internal";
 import { ArrowLeft, ImageSquare, UserCircle } from "@phosphor-icons/react";
 import type { RoleAssetsPage } from "../roles/RoleAssetsPage";
 import { RoleAssetCategoryGroups } from "../roles/RoleAssetCategoryGroups";
@@ -42,11 +44,30 @@ export function MobileRoleAssetsPage(props: React.ComponentProps<typeof RoleAsse
     </div>
     {!pendingRemove ? <MobileSheet open={previewOpen} onOpenChange={setPreviewOpen} title="素材详情" side="right" className="mobile-role-sheet mobile-role-asset-sheet">
       <RoleAssetPreviewPane mode={mode} preview={preview} current={current} previewMood={getMoodForIllustration(preview?.inLibrary ? preview.relPath : "", props.roleForm.moodIllustrationBindings)} locked={locked} onModeChange={setMode} onApply={select} onClearCurrent={() => select("")} onDelete={path => { setPreviewOpen(false); setPendingRemove(path); }} onSaveMoodBinding={bindMood} />
-      {/* Native select stays inside the native dialog's top layer and opens Android's picker. */}
-      {preview?.inLibrary ? <label className="mobile-role-category-select"><span>所属分类</span><select aria-label="所属分类" value={props.activeRole?.asset_category_bindings?.[preview.relPath] ?? categories[0]?.id ?? ""} disabled={locked} onChange={event => moveAsset(event.target.value)}>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label> : null}
+      {previewOpen && preview?.inLibrary ? <AssetCategoryField key={preview.relPath}
+        categories={categories} value={props.activeRole?.asset_category_bindings?.[preview.relPath] ?? categories[0].id}
+        disabled={locked} onValueChange={moveAsset} /> : null}
     </MobileSheet> : null}
     <RoleConfirmDialog open={Boolean(pendingRemove)} title="删除素材" description="删除后这张图片会从角色素材库中移除，无法恢复。" confirmLabel="删除" busy={props.savingSelection} onClose={() => setPendingRemove("")} onConfirm={() => { props.onRemoveAsset(pendingRemove); setPendingRemove(""); setPreviewOpen(false); setFocusedPath(""); }}>
       {removeResource ? <img className="mobile-role-delete-preview" src={assetUrl(removeResource)} alt="待删除的素材" /> : null}
     </RoleConfirmDialog>
   </section>;
+}
+
+/** Removing or replacing the previewed asset also dismisses its picker and unregisters its Back entry. */
+function AssetCategoryField({ categories, value, disabled, onValueChange }: {
+  categories: readonly RoleAssetCategory[];
+  value: string;
+  disabled: boolean;
+  onValueChange(value: string): void;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  useClientOverlay(open, { dismiss: () => setOpen(false) });
+  return <div className="mobile-role-category-select">
+    <label htmlFor={id}>所属分类</label>
+    <SelectControl id={id} aria-label="所属分类" value={value} disabled={disabled}
+      options={categories.map(category => ({ value: category.id, label: category.name }))}
+      onValueChange={onValueChange} open={open} onOpenChange={setOpen} />
+  </div>;
 }

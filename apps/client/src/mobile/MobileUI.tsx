@@ -23,7 +23,7 @@ export function MobileRow({label,detail,value,icon,onClick,disabled=false}:{labe
  return <button type="button" className="mobile-row" onClick={onClick} disabled={disabled}>{icon&&<span className="mobile-row-icon">{icon}</span>}<span className="mobile-row-text"><span>{label}</span>{detail&&<small>{detail}</small>}</span>{value&&<span className="mobile-row-value">{value}</span>}<CaretRight size={15}/></button>;
 }
 const art={
- chat:new URL('./assets/chat.png',import.meta.url).href,
+ chat:new URL('./assets/shared/drawable-nodpi/mobile_chat.png',import.meta.url).href,
  send:new URL('./assets/send.png',import.meta.url).href,
  thinking:new URL('./assets/thinking.png',import.meta.url).href,
  roles:new URL('./assets/roles.png',import.meta.url).href,
