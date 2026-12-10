@@ -29,6 +29,14 @@ Shiori 是一个以角色为基底进行角色扮演的 Agent 助手：Python �
 - `docs/specs/`、`docs/plan/` 不进 git。
 - 搜索前先限定范围，排除 `node_modules`、`dist`、`renderer-dist`、`__pycache__` 与 worktree 副本（`D:/Coding/Shiori.worktrees/`）。
 
+## Android 打包与 OTA
+
+- **APK 发布由维护者主动控制。** 只有维护者明确要求发布本次 APK 时，才可上传、分发安装包或触发 APK 发布流程。本地打包、合并 PR 或发布界面 OTA 均不构成 APK 发布授权。
+- Android 界面、图片和前端逻辑可发 OTA，前提是与已安装 APK 的 `runtime`、`clientApi` 和 `storageEpoch` 完全匹配，并满足最低 APK 版本要求。修改 Kotlin、Manifest 权限或内置信任公钥要重打 APK。若改动涉及原生桥协议、客户端 API 版本或不兼容的本地数据格式，还要更新对应兼容字段。兼容配置见 [ota.json](apps/android/ota.json)。
+- 打本地验收包时，先在仓库根目录运行 `pnpm android:client:build`，再在 `apps/android/` 运行 `.\gradlew.bat :app:assembleDebug`。内置界面是生成产物，保持在 Git 之外。环境要求和 APK 输出路径见 [Android 构建说明](apps/android/README.md#构建)。
+- 发布 OTA 时，从已提交的源码手动触发工作流。Debug APK 使用 `preview`，Release APK 使用 `stable`。`stable` 只从 `main` 发布，`preview` 也允许 `codex/*` 分支。若同时交付 APK 和 OTA，先构建 APK，再签发序号高于该次 APK 构建序号的 OTA。见 [Android web OTA 工作流](.github/workflows/android-ota.yml)。
+- 发布工具依次上传并回读资源包、签名清单，最后更新 `latest.json`。回滚用同渠道、同兼容版本的旧包签发更高序号。验收时分别确认公网清单已更新，以及真机退出重开后已启用目标界面版本。发布与回滚命令见 [OTA 发布手册](scripts/android-ota/README.md)。
+
 ## 验证
 
 有代码改动时，汇报完成前必须跑过与改动范围相匹配的检查；失败先修，修不了就明确记录为阻塞，不能以「没跑」作为完成依据。局部改动跑相关测试及其直接调用者，跨模块或全局配置改动再扩大到全量；CI 要求的检查始终保留。
