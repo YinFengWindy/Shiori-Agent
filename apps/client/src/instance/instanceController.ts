@@ -71,7 +71,11 @@ export function createInstanceController(services: ClientApplicationServices) {
     else if (notification.type === "resync") {
       publish({ ...state, connected: true });
       if (notification.reason === "connection") retire(false);
-      else { read++; hostRead++; }
+      else {
+        read++; hostRead++;
+        // The invalidated host request can no longer clear its own loading state.
+        publish({ ...state, hostLoading: false });
+      }
       void refresh();
     } else if (notification.event.method === "instance.host.updated") {
       const event = notification.event.payload;

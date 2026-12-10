@@ -122,3 +122,19 @@ test("unknown main operations cannot be recovered from another Windows applicati
     assert.equal(await checkingNewHost, true);
   } finally { owner.dispose(); }
 });
+
+test("resync releases an invalidated host read even if the replacement instance read fails", async () => {
+  const { owner, next, services } = await setup();
+  try {
+    const stale = owner.refreshHost(), status = await next("instance.host.status");
+    services.sessions.receive({ method: "runtime.applied", connection_id: "connection", epoch: "epoch", watermark: 2,
+      payload: { epoch: "epoch", generation: 2, changed: true } });
+    (await next("instance.info")).reject(new Error("timeout"));
+    status.ok(hostStatus());
+    assert.equal(await stale, false);
+    assert.equal(owner.getSnapshot().hostLoading, false);
+    const retry = owner.refreshHost();
+    (await next("instance.host.status")).ok(hostStatus());
+    assert.equal(await retry, true);
+  } finally { owner.dispose(); }
+});
