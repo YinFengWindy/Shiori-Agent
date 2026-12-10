@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -52,7 +53,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         requestSerial = savedInstanceState?.getInt("systemRequestSerial", 1) ?: 1
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.shiori_canvas)) }
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.shiori_paper)) }
         pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         documents = FrameLayout(this)
         pages.addView(documents, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -62,8 +67,15 @@ class MainActivity : Activity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             val handled = bars or WindowInsetsCompat.Type.ime()
-            val area = insets.getInsets(handled)
-            view.setPadding(area.left, area.top, area.right, area.bottom)
+            val safe = insets.getInsets(bars)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            // Keep landscape cutouts outside hit targets and resize the whole viewport for the IME.
+            view.setPadding(maxOf(safe.left, ime.left), ime.top, maxOf(safe.right, ime.right), ime.bottom)
+            val top = (safe.top - ime.top).coerceAtLeast(0)
+            val bottom = (safe.bottom - ime.bottom).coerceAtLeast(0)
+            editor?.setPadding(0, top, 0, bottom)
+            cancelBar?.let { it.setPadding(it.paddingLeft, top, it.paddingRight, 0) }
+            sessions.visible?.applySafeArea(if (cancelBar == null) top else 0, bottom)
             WindowInsetsCompat.Builder(insets).setInsets(handled, Insets.NONE)
                 .setInsetsIgnoringVisibility(bars, Insets.NONE).setDisplayCutout(null).build()
         }
@@ -74,6 +86,9 @@ class MainActivity : Activity() {
         deferredOrigin = savedOrigin()?.let { runCatching { ConnectionPolicy.parse(it) }.getOrNull() }
         if (!consumeConnectionIntent(intent)) restoreOrigin()
     }
+
+    /** A page or native header can change while the system bars stay still. */
+    internal fun refreshSafeArea() = ViewCompat.requestApplyInsets(root)
 
     private fun savedOrigin() = preferences.getString(PREFERENCE, null)
 
@@ -121,6 +136,7 @@ class MainActivity : Activity() {
             root.addView(it, FrameLayout.LayoutParams(-1, -1))
             it.showError(error, needsWebViewUpdate)
         }
+        refreshSafeArea()
     }
 
     private fun cancelLogin() {
@@ -193,6 +209,7 @@ class MainActivity : Activity() {
                 cancelBar = ConnectionScreen.cancelBar(this, target.origin, sessions.current != null || deferredOrigin != null, ::cancelLogin).also { pages.addView(it, 0) }
             }
             documents.addView(instance.root, FrameLayout.LayoutParams(-1, -1))
+            refreshSafeArea()
             try {
                 instance.open(target, selected)
                 if (resumed) instance.resume()
@@ -214,6 +231,7 @@ class MainActivity : Activity() {
     private fun removeCancelBar() {
         cancelBar?.let(pages::removeView)
         cancelBar = null
+        refreshSafeArea()
     }
 
     internal fun browserFailed(instance: InstanceBrowser, error: String, needsWebViewUpdate: Boolean = false) {
