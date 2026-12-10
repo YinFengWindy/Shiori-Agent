@@ -103,7 +103,7 @@ html[data-client="android"] .mobile-role-category-select { display: grid; gap: 1
 html[data-client="android"] .mobile-role-category-select [role="combobox"] { min-height: 44px; }
 html[data-client="android"] .mobile-role-delete-preview { width: 96px; height: 96px; object-fit: cover; border-radius: var(--ui-r-sm); }
 html[data-client="android"] .role-card-import-dialog-content { padding: 18px; }
-html[data-client="android"] [data-testid="role-card-import-preview"] { max-height: calc(100dvh - 24px); }
+html[data-client="android"] [data-testid="role-card-import-preview"] { max-height: var(--mobile-dialog-max-height); }
 @media (prefers-reduced-motion: reduce) {
   html[data-client="android"] .mobile-role-scroll { scroll-behavior: auto; }
 }
