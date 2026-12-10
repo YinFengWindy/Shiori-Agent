@@ -239,17 +239,18 @@ test("account history accepts only scoped existing incarnations and strips desti
   again.unregister(); h.owner.dispose();
 });
 
-test("plugin history strips unrelated settings targets and rejects missing schema identity", async () => {
-  const h = harness(), pluginConfig = { epoch: "epoch", candidateRef: "candidate", schemaRevision: "schema" };
-  await h.owner.openView({ ...webRoleListView(), kind: "settings", settingsSection: "plugins", pluginConfig });
-  assert.deepEqual(h.history.state.pluginConfig, pluginConfig);
-  await h.owner.openView({ ...h.view, settingsSection: "about" });
-  assert.equal(h.view.pluginConfig, undefined);
-  assert.equal(Object.hasOwn(h.history.state, "pluginConfig"), false);
-  await h.owner.openView({ ...webRoleListView(), kind: "settings", settingsSection: "plugins", pluginConfig });
-  h.owner.pop({ ...h.history.state, pluginConfig: { ...pluginConfig, schemaRevision: "" } });
-  assert.deepEqual(h.view, webRoleListView());
-  assert.equal(Object.hasOwn(h.history.state, "pluginConfig"), false);
+test("Back restores a legacy plugin config entry as the plugin list and removes its obsolete target", async () => {
+  const h = harness();
+  const list: WebViewState = { ...webRoleListView(), kind: "settings", settingsSection: "plugins" };
+  await h.owner.openView(list);
+  const listEntry = h.history.state;
+  h.history.replaceState({ ...listEntry, pluginConfig: { epoch: "epoch", candidateRef: "candidate", schemaRevision: "old-schema" } }, "");
+  await h.owner.openView({ ...list, settingsSection: "about" });
+  h.history.back(); await h.pump();
+  assert.deepEqual(h.view, list);
+  assert.deepEqual(h.history.state, listEntry);
+  h.history.go(1); await h.pump();
+  assert.equal(h.view.settingsSection, "about");
   h.owner.dispose();
 });
 
@@ -273,37 +274,40 @@ test("mobile overview and model navigation retain the same dirty role editor, wh
   h.owner.dispose();
 });
 
-test("a mobile menu selection replaces its overlay without losing the underlying chat Back entry", async () => {
+test("drawer destinations take the menu history slot and return to the same conversation", async () => {
   const h = harness({ ...webRoleListView(), mobilePage: "chats" });
-  await h.owner.openRole("joye"); h.owner.openTool("menu");
-  const menu = h.overlays.register({ dismiss() { h.owner.closeTool(); menu.unregister(); } });
-  assert.equal(h.position, 2);
-  h.owner.openTool("search");
-  assert.equal(h.view.tool, undefined, "unmount the menu before mounting its destination");
-  menu.unregister(); await h.pump();
-  assert.equal(h.view.tool, "search");
-  const search = h.overlays.register({ dismiss() { h.owner.closeTool(); search.unregister(); } });
-  assert.equal(h.position, 2);
+  await h.owner.openRole("joye");
+  const chat = h.view;
+  for (const next of [{ ...chat, kind: "role-detail", mobilePage: "role-model" }, { ...chat, mobilePage: "chat-gallery" }] as const) {
+    h.owner.openTool("menu");
+    const menu = h.overlays.register({ dismiss() { h.owner.closeTool(); menu.unregister(); } });
+    await h.owner.openView(next);
+    menu.unregister(); await h.pump();
+    assert.equal(h.position, 2);
+    assert.deepEqual(h.view, next);
+    h.owner.goBack(); await h.pump();
+    assert.deepEqual(h.view, chat);
+    h.history.go(1); await h.pump();
+    assert.deepEqual(h.view, next);
+    h.history.back(); await h.pump();
+  }
   h.history.back(); await h.pump();
-  assert.equal(h.position, 1); assert.equal(h.view.kind, "chat"); assert.equal(h.view.tool, undefined);
-  h.history.go(1); await h.pump();
-  assert.equal(h.view.tool, "search");
-  const restored = h.overlays.register({ dismiss() { h.owner.closeTool(); restored.unregister(); } });
-  assert.equal(h.position, 2, "Forward restores the destination without an extra overlay entry");
-  h.history.back(); await h.pump(); h.history.back(); await h.pump();
   assert.deepEqual(h.view, { ...webRoleListView(), mobilePage: "chats" });
   h.owner.dispose();
 });
 
-test("opening a chat image from the native mobile menu removes the menu before the image is shown", async () => {
-  const h = harness(); await h.owner.openRole("joye"); h.owner.openTool("menu");
-  const menu = h.overlays.register({ dismiss() { h.owner.closeTool(); menu.unregister(); } });
-  h.owner.openImage("image:1");
-  assert.equal(h.view.tool, undefined); assert.equal(h.view.imageKey, "");
-  menu.unregister(); await h.pump();
-  assert.equal(h.view.tool, undefined); assert.equal(h.view.imageKey, "image:1");
-  const image = h.overlays.register({ dismiss() { h.owner.closeImage(); image.unregister(); } });
-  h.history.back(); await h.pump();
-  assert.equal(h.position, 1); assert.equal(h.view.kind, "chat"); assert.equal(h.view.imageKey, "");
+test("locating an image message leaves the gallery preview and restores the original chat entry", async () => {
+  const h = harness({ ...webRoleListView(), mobilePage: "chats" });
+  await h.owner.openRole("joye");
+  const chat = h.view;
+  await h.owner.openView({ ...chat, mobilePage: "chat-gallery" });
+  h.owner.openImage("message:0");
+  const image = h.overlays.register({ dismiss() { h.owner.closeImage(); } });
+  assert.equal(h.position, 3);
+  assert.ok(await h.owner.openRole("joye")); await h.pump();
+  image.unregister();
+  assert.equal(h.position, 1); assert.deepEqual(h.view, chat);
+  h.owner.goBack(); await h.pump();
+  assert.equal(h.view.mobilePage, "chats");
   h.owner.dispose();
 });

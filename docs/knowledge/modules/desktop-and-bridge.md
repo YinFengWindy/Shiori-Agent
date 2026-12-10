@@ -30,7 +30,7 @@ related:
 ## 客户端与业务所有权
 
 - `apps/desktop/src/`：Electron 主进程、窗口、本地资源传输（`assets/`）和 Python bridge client（`bridge/`）。插件代码不进入主进程：主进程只提供通用原语——插件 surface 窗口（`surface/`：创建、拖拽跟随、松手惯性、缓动移动、retained state、原生右键菜单）、托盘条目（`tray/`）、原生录音/播放/全局按键（`native/`、`voice/`）、原生文件选择（按暂存复制或按原路径、选择目录）、承载插件常驻 `app.background` 代码的隐藏插件宿主窗口（`pluginHost/window.ts`）和隐藏音频采集窗口（`voice/window.ts`）。插件交付渲染进程代码与 Python 后端，经这些原语驱动窗口。
-- `apps/client/src/`：共享业务 API/解码（`api/`）、会话与草稿（`session/`、`chat/`）、资源（`resources/`）、角色/素材、设置/引导、搜索/上下文、任务、账号/身份、渠道会话（`phone/`）、记忆、接入管理、实例/诊断及插件管理外壳。Windows 与 Web 使用这些实际 owner、控件和功能视图。`application/ClientApplication.tsx` 注入稳定的连接服务；`platform/ClientHost.tsx` 注入当前客户端设备的文件选择/准备、资源保存/打开和外链等能力。
+- `apps/client/src/`：共享业务 API/解码（`api/`）、会话与草稿（`session/`、`chat/`）、资源（`resources/`）、角色/素材、设置/引导、搜索/上下文、任务、账号/身份、渠道会话（`phone/`）、记忆、接入管理、实例更新及插件管理外壳。Windows 与 Web 使用这些实际 owner、控件和功能视图。`application/ClientApplication.tsx` 注入稳定的连接服务；`platform/ClientHost.tsx` 注入当前客户端设备的文件选择/准备、资源保存/打开和外链等能力。
 - `apps/desktop/renderer/src/`：Windows 根装配、布局和导航、原生设备适配、插件自定义页面与宿主服务（`plugins/`），以及插件后台宿主（`background/`）、surface 入口（`surface/`）和隐藏音频 renderer（`voice/`）。普通宿主页面消费共享 owner；插件 UI/background/surface 仍由 Windows 加载。Web 根在 `apps/client/src/web/WebApp.tsx`，按手机浏览器布局装配同一组业务模块；`phone/` 是外部渠道会话面板，不是 Android 工程。
 - `apps/backend/desktop_bridge/`：Python 业务边界。`request_dispatcher.py` 负责并发与写入顺序，`request_router.py` 只分发 RPC；plugin、account、identity、phone（含手机记忆与旁听）、role、session/task、chat 请求依次交给对应 request handler，再调用 owning service 与 presenter（没有独立的 image handler）。`DesktopBridgeService` 仅装配依赖、管理生命周期、广播事件并统一映射响应与错误；`runtime/service.py` 的 `ReloadableDesktopService` 是稳定端点，负责 `runtime.apply` / `runtime.status`、插件配置/列表/信任/安装卸载、渠道列表、角色任务列表和主动目标预览，并把其余请求路由到持有 lease 的 runtime generation。
 
@@ -58,7 +58,7 @@ Windows 自动发版的每日检查已暂停（插件系统重构 P1–P8 / D26�
 
 应用更新由 Electron 主进程的 `DesktopUpdateController` 管理，启动检查与设置中的手动检查共用同一生命周期。安装版自动下载新版本，下载完成后保留系统通知，并可从“设置 → 关于”重启安装；开发模式只显示版本并禁用更新操作。`pnpm dev` 每次启动读取当前提交可追溯的最近一个本地 `v*` 版本 tag，通过 `SHIORI_DEV_VERSION` 传给主进程；没有版本 tag 时使用 `package.json` 版本，不会改写文件。远端新 tag 需先 fetch 到本地并重启 dev。安装包始终使用打包元数据版本。`DesktopApi.updates` 通过独立 IPC 传递带 revision 的状态快照和事件，避免初始读取覆盖更晚的下载事件。关于页不加载后端配置，即使 Python bridge 离线也能显示更新状态。
 
-连接后，两端“关于”和插件重启提示使用共享 `instance/`、`about/`、`diagnostics/` owner。公开 `instance.host.*` 只针对实际登记的宿主与 epoch，准备真实活动摘要并明确确认后，经私有固定 native 协议交给 Electron `NativeHostSupervisor`。启动管道里的 native capability 独立于普通 token，不发给 renderer；main 拦截 native 帧，不混入公共事件。安装再次核对实际已下载版本，保留原 5000ms 正常停止/2000ms 强制停止流程。已接纳操作按原身份查询，不通过重连自动重发；离线 Windows 的本地更新救援入口仍保留。
+两端“关于”显示应用更新和联系方式。Windows 更新卡和插件重启提示使用同一个 `instance/` owner。公开 `instance.host.*` 只针对实际登记的宿主与 epoch，准备真实活动摘要并明确确认后，经私有固定 native 协议交给 Electron `NativeHostSupervisor`。启动管道里的 native capability 独立于普通 token，不发给 renderer；main 拦截 native 帧，不混入公共事件。安装再次核对实际已下载版本，保留原 5000ms 正常停止/2000ms 强制停止流程。已接纳操作按原身份查询，不通过重连自动重发；离线 Windows 的本地更新救援入口仍保留。
 
 桌宠语音的 Electron 主进程控制、隐藏 renderer 采集/播放与 Python provider 协调边界见 [桌宠语音交互](voice.md)。语音业务归桌宠插件；主进程不拥有语音业务，`apps/desktop/src/voice/ipc.ts` 只接收隐藏音频 renderer 的采集就绪/数据/停止/错误、设备列表与播放完成回执，并交给对应原生资源所有者（录音器、`native/audioPlayer.ts`）。
 
@@ -74,7 +74,7 @@ Electron 只在私有 stdout 消费一次 `bridge.listening` 地址/凭据，完
 
 图片等本地资产通过专门的 registry/transport 暴露，不直接把任意文件路径交给视图。Story 生成的背景和 CG 资源使用资源模型的 `path` 字段进入授权集合，由插件宿主服务 `host.assets.url()`（preload 本地资产缓存）转换成 `shiori-asset://` URL 后再渲染；资源文件本身仍由 `LocalAssetRegistry` 和资产协议校验。
 
-共享业务资源由 `client_api/files.py`、`resources.py`、`file_policy.py` 与 `apps/client/src/resources/` 管理，使用稳定 ID、版本、MIME、名称及可用状态；交付 URL 不作为草稿或业务身份。Web 从 `/api/resources/{id}` 读取已授权资源，Windows 原生适配器解析本机资源，两者都不从任意工具结果字符串创建文件授权。诊断和导出保存到当前客户端设备：浏览器只能确认已请求下载；Windows 实际复制完成才报告保存。main-only `resources.borrowLocal/releaseLocal` 把临时资源持有到复制结束，释放丢 ACK 后以原 lease 清理，不重借/重拷；外部打开先复制为当前设备文件再释放。普通 renderer invoke 不能调用这些私有文件方法，方法名首尾空白也不能绕过边界。
+共享业务资源由 `client_api/files.py`、`resources.py`、`file_policy.py` 与 `apps/client/src/resources/` 管理，使用稳定 ID、版本、MIME、名称及可用状态；交付 URL 不作为草稿或业务身份。Web 从 `/api/resources/{id}` 读取已授权资源，Windows 原生适配器解析本机资源，两者都不从任意工具结果字符串创建文件授权。导出的资源保存到当前客户端设备：浏览器只能确认已请求下载；Windows 实际复制完成才报告保存。main-only `resources.borrowLocal/releaseLocal` 把临时资源持有到复制结束，释放丢 ACK 后以原 lease 清理，不重借/重拷；外部打开先复制为当前设备文件再释放。普通 renderer invoke 不能调用这些私有文件方法，方法名首尾空白也不能绕过边界。
 
 Story 插件（`plugins/story/`）依赖 NovelAI，进入其全屏插件导航页（`navPage.presentation: "fullscreen"`）时才挂载 `StoryPage`、`useStoryController` 和 `useStoryWorkspacePresentation`，业务 RPC 与事件统一经 `plugin.story.*` 分发；首次读取故事列表的过程直接呈现主菜单加载页，不额外再发起一次主菜单加载。主菜单阶段只有“Read story list”和“Prepare menu”两项，进入已保存剧情时依次使用“Read story”“Restore progress”和“Prepare stage”，不把“Complete”当作额外阶段。加载页的标题、阶段、状态、进度和重试文案统一使用英文。每个真实阶段至少保持 900ms：当前阶段显示旋转箭头，阶段完成后才切到下一阶段并显示勾选；进入 `menu-ready` 或 `opening-ready` 后再短暂停留 420ms，把全部真实阶段显示为勾选，等待阶段保持静止。游戏页左上角时间信息右侧同步显示持久化的当前场景中文名。Director 每次提交同时产生持久化的 `current_scene`（稳定 `key`、中文 `name` 与实际在场 `character_ids`），每个 Story 视觉资源保存 `sceneKey`；舞台只接受属于当前场景的资源，场景切换后不会继续显示上一场景 CG。当前场景的 `character` CG 只显示 CG；当前场景的 `scene` CG 在正式角色属于该场景时叠加当前差分立绘；当前场景没有可用 CG 时使用纯黑舞台，不显示菜单默认背景或角色立绘。同一场景已有成功的角色 CG 后，后续自动角色视觉请求不再重复创建资源，继续显示当前角色 CG；只有新的 `scene` 视觉资源才会把舞台切回无角色场景 CG。载入剧情列表在标题下显示持久化的当前故事日期、时间段和中文场景名。Director 和 Story 读模型都会拒绝或兜底非中文场景名，界面不会显示内部英文 key。进入 Story 时会等待开场 `background` 资源完成；后续 Director 在重要视觉节点返回 `visual_prompt` 后异步创建 `cg` 资源，不阻塞已提交剧情。两类资源共用 Story 图片生成链路，完成后都进入 Story visual gallery；失败可单独重试且不影响已提交剧情。CG 重试和重新生成都会先把资源持久化为 `generating` 并广播状态，但保留该资源最近一次成功的 `path`，因此同一场景的当前 CG 会一直显示到新图完成；生成成功后再原地写入新路径，生成失败则保留旧图并持久化错误码。加载页不提供额外返回入口，错误状态只保留重试操作。阶段仍由真实 bridge 操作推进，而不是用展示层计时器伪造完成状态。
 
@@ -90,7 +90,7 @@ Story 插件（`plugins/story/`）依赖 NovelAI，进入其全屏插件导航�
 
 正常设置界面共同使用 `settings.read` / `settings.apply` / `settings.operation`、`models.test` 和 `models.removalPlan`。共享 `settings/` owner 保留草稿；正式结构化快照提供模型、可编辑设置、引用与凭据状态，凭据按 keep/replace/clear 提交，不把原始秘密或整份 TOML 返回页面。`runtime/settings_requests.py` 将补丁交给原 `RuntimeSettingsApplication`，继续在同一事务里准备候选资源、提交配置与角色模型绑定并发布 generation。失败保留旧 runtime 和草稿，结果未知按原 operation ID 查询。底层配置文件仍是 TOML，启动前仍恢复中断的文件事务；原私有 `runtime.status` / `runtime.apply` 不是页面设置入口，普通 renderer invoke 也拒绝这两个方法，插件作用域下的同名方法不受此限制。
 
-插件管理外壳共同使用安全 catalog、信任、包预览/提交/查询和 `plugin.config.read/patch/operation`。配置目标携带实际 epoch、candidate_ref、schema_revision；可编辑通用 schema 不因插件管理账号而隐藏。Windows 原生自定义入口优先、schema 懒加载、启动/手动信任的单一队列继续保留。私有插件 bootstrap、`plugins.list` 的 UI 授权、scoped RPC、SDK 的完整 `plugin.config.get/set/patchLocal` 与订阅仍服务原有消费者；公开管理接口不等于允许 Android 执行 Windows 插件代码。
+两端的插件管理列表共同使用安全 catalog、信任和包预览/提交/查询接口。Windows 插件注册的设置子页展示插件提供的组件。启动和手动信任共用一个队列。私有插件 bootstrap、`plugins.list` 的 UI 授权、scoped RPC、SDK 的完整 `plugin.config.get/set/patchLocal` 与订阅仍服务原有消费者；公开管理接口不等于允许 Android 执行 Windows 插件代码。
 
 空模型注册是合法启动状态。角色管理、会话浏览和健康检查保持可用；只有实际调用模型的能力返回模型配置错误。显式未绑定角色不会在启动或首次注册模型时被自动补绑。
 

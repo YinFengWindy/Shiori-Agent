@@ -21,9 +21,25 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 `app/src/main/assets/client/` 是生成目录，不进 Git。打包任务会验证入口存在，缺少真实共享客户端时拒绝生成 APK。仅检查 Kotlin 编译可运行 `:app:compileDebugKotlin`。
 
+## 发布正式 APK
+
+每个 Android 版本使用独立的 GitHub Release 标签 `android-vA.B.C`。GitHub 上的 APK 与 Android 发布方已公开的签名原件逐字节相同。
+
+1. 在 Android 发布端构建并签名新 APK，递增 `versionCode`。用 `apksigner verify --print-certs <apk>` 核对正式签名证书，用 `aapt dump badging <apk>` 核对包名 `online.windchant.shiori`、`versionName`、`versionCode` 和 release 构建。私钥始终由 Android 发布方保管。
+2. 对签名原件运行 `Get-FileHash -Algorithm SHA256 <apk>`，将同一文件发布到 `https://updates.windchant.online/android/apk/<version>/Shiori-<version>-release.apk`。每个版本保留自己的固定地址。
+3. 在同一提交更新 `version`、`versionCode` 和小写 `sha256`。`signerSha256` 是受信任的正式签名证书 SHA-256 指纹，常规升级继续使用原值。见[已发布 APK 清单](published-apk.json)。
+4. 从仓库根目录运行下方预检。第二个参数指定一个尚未创建的输出目录，其父目录需已存在。核对成功后，在含该清单的提交上创建并推送对应的 `android-vA.B.C` 标签。
+
+```powershell
+$version = (Get-Content apps/android/published-apk.json -Raw | ConvertFrom-Json).version
+node scripts/android-release/prepare.mjs "android-v$version" "$env:TEMP/shiori-android-$version" "$env:ANDROID_HOME/build-tools/36.0.0"
+```
+
+工作流在校验摘要、签名和包信息后上传 APK 与 `SHA256SUMS.txt`，以 `--latest=false` 发布正式版。官网更新日志收录 Android 版本，Windows 下载按钮继续使用仓库的 Latest Release。若只有站点部署失败，在 Actions 中重跑失败的部署 job 即可。
+
 ## 连接与实例隔离
 
-入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。登录页也可以直接扫描电脑端的配对二维码。扫码、粘贴和系统分享都使用同一套地址校验，在用户确认目标实例后进入共享客户端配对。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
+入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。首次连接时，在电脑端「设置 → 手机连接」生成二维码，在手机上点「扫描配对二维码」。已有配对链接或已配对电脑的 HTTPS 地址时，可选「使用配对链接或地址」。扫码、粘贴和系统分享都使用同一套地址校验，在用户确认目标实例后进入共享客户端配对。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
 
 应用加载 `https://选定实例/__shiori_android__/index.html`。只有精确选定 origin 下的 `/__shiori_android__/` 由本次会话固定的内置资源或已验证 OTA ZIP 返回；缺少的文件返回本地 404，不会混入其他版本或请求后端。`/api` 与 WebSocket 仍走该实例的 HTTPS/WSS 和原有配对 Cookie。客户端构建 base 必须是 `/__shiori_android__/`。
 
@@ -55,7 +71,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 ## 客户端资源更新
 
-`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。API 7 的客户端只接受 API 7 更新，破坏性 API、原生接口或存储变更需要新 APK。APK 0.1.2（code 3）使用 runtime 2，要求客户端提供登录成功确认。runtime 1 的已暂存资源和更新清单不能进入此兼容线。桥接协议版本仍为 1。
+`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。APK 0.1.3（code 4）使用 runtime 2 / API 8 / storage 1。API 7 客户端需安装新 APK 才能连接 API 8 后端。runtime 2 仍要求客户端确认登录成功。桥接协议版本仍为 1。
 
 原生端访问独立静态更新源的签名 `latest.json`，使用固定 RSA PKCS#1 v1.5 / SHA-256 验证原始 payload 字节。验证完整 ZIP 的长度、SHA-256、全部路径、文件数、实际解压字节数与 CRC 后，才把资源写为待应用状态。ZIP 直接按条目读取，绝不解压到文件系统。发布序号的最高记录不会因本地回退下降；相同序号只允许完全相同的签名 payload。网络请求不接受来自页面的 URL、不跟随重定向，也不使用业务配对凭据。
 

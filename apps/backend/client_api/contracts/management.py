@@ -1,16 +1,13 @@
 """Method registration for actual instance, plugin and diagnostic owners."""
 
 from .base import ClientDTO
-from .instance_common import (
-    InstanceOperationRequest,
-    InstanceOperationResult,
-    InstanceApplied,
-)
+from .instance_common import InstanceOperationRequest
 from . import access as access
 from . import plugins as plugins
 from . import plugin_config as config
 from . import diagnostics as diagnostics
 from . import instance as instance
+from . import settings as settings
 
 INSTANCE_REQUEST_MODELS = {
     "instance.info": ClientDTO,
@@ -29,9 +26,6 @@ INSTANCE_REQUEST_MODELS = {
     "plugins.packages.confirm": plugins.PackageConfirmRequest,
     "plugins.packages.cancel": plugins.PackageCancelRequest,
     "plugins.packages.uninstall": plugins.PackageUninstallRequest,
-    "plugin.config.read": config.PluginConfigRead,
-    "plugin.config.patch": config.PluginConfigPatch,
-    "plugin.config.operation": InstanceOperationRequest,
     "diagnostics.export": diagnostics.DiagnosticExportRequest,
     "diagnostics.operation": InstanceOperationRequest,
     "diagnostics.release": diagnostics.DiagnosticReleaseRequest,
@@ -61,9 +55,6 @@ INSTANCE_RESPONSE_MODELS = {
     "plugins.packages.confirm": plugins.ClientPackageAccepted,
     "plugins.packages.cancel": plugins.ClientPackageCancelled,
     "plugins.packages.uninstall": plugins.ClientPackageAccepted,
-    "plugin.config.read": config.ClientPluginConfigSnapshot,
-    "plugin.config.patch": InstanceApplied,
-    "plugin.config.operation": InstanceOperationResult,
     "diagnostics.export": diagnostics.ClientDiagnosticExport,
     "diagnostics.operation": diagnostics.ClientDiagnosticOperation,
     "diagnostics.release": diagnostics.ClientDiagnosticReleased,
@@ -80,17 +71,18 @@ INSTANCE_EVENT_MODELS = {
     "remote.updated": access.ClientRemoteUpdated,
     "remote.pairing.updated": access.ClientRemotePairingUpdated,
     "plugins.catalog.updated": plugins.ClientPluginCatalogUpdated,
-    "plugin.config.updated": config.ClientPluginConfigUpdated,
     "instance.host.updated": instance.ClientHostUpdated,
 }
 
 PRIVATE_INSTANCE_MODELS = {
+    "models.credential.readLocal": settings.ModelCredentialReadLocal,
     "plugin.config.patchLocal": config.PluginConfigPatchLocal,
     "resources.borrowLocal": diagnostics.ResourceBorrowLocalRequest,
     "resources.releaseLocal": diagnostics.ResourceReleaseLocalRequest,
 }
 
 PRIVATE_INSTANCE_RESULTS = {
+    "models.credential.readLocal": settings.ModelCredentialLocalValue,
     "plugin.config.patchLocal": config.PluginConfigLocalResult,
     "resources.borrowLocal": diagnostics.ClientLocalBorrow,
     "resources.releaseLocal": diagnostics.ClientLocalBorrowReleased,

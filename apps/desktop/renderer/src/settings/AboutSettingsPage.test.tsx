@@ -3,7 +3,6 @@ import test from "node:test";
 import { act } from "react";
 import type { DesktopUpdateApi, DesktopUpdateState } from "../../../src/updateContract.js";
 import { createInstanceController } from "../../../../client/src/instance/instanceController";
-import { createDiagnosticsController } from "../../../../client/src/diagnostics/diagnosticsController";
 import { roleHarness, testHost } from "../../../../client/src/roles/roleTestHarness";
 import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
 import { HostActionConfirmation } from "../../../../client/src/instance/HostActionConfirmation";
@@ -28,7 +27,6 @@ async function fixture(connected = true, mascot = true) {
   const updates: DesktopUpdateApi = { getState: async () => localState, onState: listener => { notify = listener; return () => undefined; },
     check: async () => { checks++; return { ...localState, revision: 1, phase: "current" }; }, install: async version => { installs.push(version); } };
   const host = testHost({ openExternal: async url => { opened.push(url); } });
-  const diagnostics = createDiagnosticsController(harness.services, host, instance);
   const status = { available: true, host_ref: "host", host_epoch: "main", update: { host_epoch: "main", revision: 1,
     current_version: "0.2.0", latest_version: "0.3.0", phase: "downloaded", progress: 100, error_code: null, error_phase: null } };
   if (connected) {
@@ -42,11 +40,11 @@ async function fixture(connected = true, mascot = true) {
   }
   const view = await mountTestComponent(null, { windowGlobals: { miraDesktop: { updates } } });
   if (!mascot) window.localStorage.setItem(appearancePrefsStorageKey, JSON.stringify({ version: 1, backdropMotion: true, mascot: false }));
-  const render = () => view.render(<ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}>
+  const render = () => view.render(<ClientHostProvider host={host}><DesktopInstanceProvider owner={instance}>
     <AboutSettingsPage /><HostActionConfirmation owner={instance.actions} />
   </DesktopInstanceProvider></ClientHostProvider>);
   return { ...harness, instance, view, render, status, updates, opened, installs, checks: () => checks, notify: (state: DesktopUpdateState) => notify(state), localState,
-    cleanup: async () => { await view.cleanup(); diagnostics.dispose(); instance.dispose(); resetAppearancePrefsCache(); } };
+    cleanup: async () => { await view.cleanup(); instance.dispose(); resetAppearancePrefsCache(); } };
 }
 
 test("connected native About uses the common exact-version confirmation and the root's single dialog", async () => {
@@ -54,7 +52,7 @@ test("connected native About uses the common exact-version confirmation and the 
   try {
     await f.render();
     assert.ok(f.view.container.querySelector('[data-testid="about-mascot"] [aria-label="Windows 应用更新"]'));
-    assert.match(f.view.container.textContent ?? "", /backend-version/);
+    assert.equal(f.view.container.querySelector('[aria-label="版本"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
     assert.equal(f.view.container.querySelector('[aria-label="本机更新救援"]'), null);
     await act(async () => button("重启并安装").click());
     const preparation = await f.next("instance.host.prepare");
@@ -72,6 +70,38 @@ test("connected native About uses the common exact-version confirmation and the 
     assert.equal(f.checks(), 0); assert.deepEqual(f.installs, [], "connected actions never bypass the shared host owner");
     for (const link of Array.from(f.view.container.querySelectorAll<HTMLAnchorElement>("a"))) await act(async () => link.click());
     assert.deepEqual(f.opened, ["https://github.com/YinFengWindy/Shiori-Agent/releases/latest", "https://github.com/YinFengWindy/Shiori-Agent", "mailto:3174898512@qq.com"]);
+  } finally { await f.cleanup(); }
+});
+
+test("the update card recovers failed and unavailable host reads before starting a single update action", async () => {
+  const f = await fixture();
+  try {
+    // A failed status read leaves the previously downloaded version in the controller.
+    const failed = f.instance.refreshHost();
+    (await f.next("instance.host.status")).reject(new Error("status timed out"));
+    await failed;
+    await f.render();
+    const primary = () => f.view.container.querySelector<HTMLButtonElement>('[aria-label="Windows 应用更新"] button')!;
+    assert.equal(primary().textContent, "重试读取更新状态");
+    await act(() => primary().click());
+    const unavailable = await f.next("instance.host.status");
+    assert.equal(primary().disabled, true);
+    await act(() => unavailable.ok({ ...f.status, available: false, update: null }));
+    assert.equal(primary().disabled, false);
+
+    await act(() => primary().click());
+    const recovered = await f.next("instance.host.status");
+    await act(() => primary().click());
+    const current = { ...f.status, update: { ...f.status.update, revision: 2, phase: "current", latest_version: null } };
+    await act(() => recovered.ok(current));
+    assert.equal(primary().textContent, "检查更新");
+    assert.deepEqual(f.pending.map(call => call.method), []);
+
+    await act(() => primary().click());
+    const check = await f.next("instance.host.update.check");
+    await act(() => primary().click());
+    await act(() => check.ok(current));
+    assert.deepEqual(f.pending.map(call => call.method), []);
   } finally { await f.cleanup(); }
 });
 

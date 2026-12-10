@@ -19,13 +19,15 @@ check(Regex("CLIENT_API_VERSION = (\\d+)").find(apiSource)?.groupValues?.get(1)?
 android {
     namespace = "online.windchant.shiori"
     compileSdk = 36
+    // The pre-connection screen uses the same mascot asset as the mobile workspace.
+    sourceSets["main"].res.srcDir("../../client/src/mobile/assets/shared")
 
     defaultConfig {
         applicationId = "online.windchant.shiori"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
         buildConfigField("long", "OTA_BUILD_SEQUENCE", "${otaBuildSequence}L")
         buildConfigField("String", "OTA_BASE_URL", otaString("baseUrl"))
         buildConfigField("String", "OTA_KEY_ID", otaString("keyId"))

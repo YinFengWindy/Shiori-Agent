@@ -9,6 +9,7 @@ function fakeClient(calls: Array<{ method: string; payload: Record<string, unkno
   return createFakePluginClient({
     call: async <T,>(method: string, payload?: Record<string, unknown>) => {
       calls.push({ method, payload });
+      if (method === "account.credential") return { client_secret: "saved-secret" } as T;
       if (method === "account.detail") return { app_id: "100", has_secret: true, secret_reference: "", connected: true, identity: "QQ 官方机器人应用", bot_id: "bot-id", bot_name: "Bot One" } as T;
       if (method === "account.targets") return { coverage: "observed_c2c_only", targets: [{ chat_id: "c2c:100:opaque-openid", user_openid: "opaque-openid" }] } as T;
       return { account_id: "100" } as T;
@@ -43,7 +44,7 @@ it("labels observed C2C targets as application scoped OpenIDs", async () => {
     assert.match(view.container.textContent, /仅包含此应用已处理消息的用户 OpenID/);
     assert.match(view.container.textContent, /opaque-openid/);
     assert.doesNotMatch(view.container.textContent, /群聊/);
-    assert.deepEqual(calls.map((call) => call.method), ["account.detail", "account.targets"]);
+    assert.deepEqual(calls.map((call) => call.method), ["account.detail", "account.credential", "account.targets"]);
   } finally { await view.cleanup(); }
 });
 
@@ -59,8 +60,14 @@ it("restores disconnect control after reconnecting in the same detail", async ()
     assert.equal(disconnect(), undefined);
     const reconnect = Array.from(view.container.querySelectorAll("button")).find((button) => button.textContent === "连接");
     assert.ok(reconnect);
+    const input = view.container.querySelector<HTMLInputElement>('input[type="password"]');
+    assert.ok(input);
+    assert.equal(input.value, "saved-secret");
+    await changeInputValue(input, "");
+    assert.equal(reconnect.disabled, true);
+    await changeInputValue(input, "updated-secret");
     await act(async () => reconnect.click());
     assert.ok(disconnect());
-    assert.deepEqual(calls.map((call) => call.method), ["account.detail", "account.targets", "account.disconnect", "account.save"]);
+    assert.equal(calls.at(-1)?.payload?.client_secret, "updated-secret");
   } finally { await view.cleanup(); }
 });

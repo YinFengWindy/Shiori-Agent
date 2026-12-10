@@ -1,6 +1,5 @@
 import { createPluginBridgeClient, type PluginBridgeClient, type PluginSummary } from "./pluginBridgeClient";
 import { activePluginIds } from "./activePluginIds";
-import { synchronizePluginSettingsAutoRegistration } from "./pluginSettingsAutoRegistration";
 import type { RuntimePluginFrontend } from "../../../src/plugins/uiContract";
 import { pluginTrustQueue } from "./pluginTrustQueue";
 
@@ -34,11 +33,6 @@ export function refreshPluginEnabledState(client: Pick<PluginBridgeClient, "list
   const refresh = refreshTail.then(async () => {
     const plugins = await client.listPlugins();
     const failures = await synchronizeUi?.(plugins.flatMap((plugin) => plugin.frontend?.exports.includes("ui") ? [plugin.frontend] : []));
-    // Runs after synchronizeUi so every hand-written settings.section
-    // (build-time glob + runtime plugins) is already registered before a
-    // config-schema plugin without one is offered an auto-registered
-    // subtab — see pluginSettingsAutoRegistration.ts (issue #230 AC 5/6).
-    synchronizePluginSettingsAutoRegistration(plugins);
     const snapshot = plugins.map((plugin) => ({ ...plugin, rendererError: failures?.get(plugin.id) }));
     if (JSON.stringify(roster) !== JSON.stringify(snapshot)) roster = snapshot;
     pluginTrustQueue.synchronize(snapshot);

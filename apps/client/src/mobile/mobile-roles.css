@@ -25,6 +25,7 @@ html[data-client="android"] .mobile-role-header h1 {
   line-height: 1.4;
   font-weight: 500;
 }
+.mobile-role-detail .mobile-role-header > button { min-width: 44px; min-height: 44px; place-items: center; }
 html[data-client="android"] .mobile-role-header > button > span > span { width: 38px; height: 38px; }
 html[data-client="android"] .mobile-role-header svg { width: 20px; height: 20px; }
 html[data-client="android"] .mobile-role-content { display: grid; gap: 22px; min-width: 0; padding: 22px 20px 32px; }
@@ -99,10 +100,10 @@ html[data-client="android"] .mobile-role-asset-sheet [data-testid="role-asset-pr
 html[data-client="android"] .mobile-role-asset-sheet [aria-label="素材用途"] { font-size: 12px; }
 html[data-client="android"] .mobile-role-asset-sheet button { min-height: 42px; }
 html[data-client="android"] .mobile-role-category-select { display: grid; gap: 10px; margin-top: 24px; font-size: 12px; }
-html[data-client="android"] .mobile-role-category-select select { width: 100%; min-height: 44px; padding: 10px 12px; border: var(--ui-bw-thin) solid var(--ui-line); border-radius: var(--ui-r-sm); background: var(--color-paper); color: var(--color-ink); }
+html[data-client="android"] .mobile-role-category-select [role="combobox"] { min-height: 44px; }
 html[data-client="android"] .mobile-role-delete-preview { width: 96px; height: 96px; object-fit: cover; border-radius: var(--ui-r-sm); }
 html[data-client="android"] .role-card-import-dialog-content { padding: 18px; }
-html[data-client="android"] [data-testid="role-card-import-preview"] { max-height: calc(100dvh - 24px); }
+html[data-client="android"] [data-testid="role-card-import-preview"] { max-height: var(--mobile-dialog-max-height); }
 @media (prefers-reduced-motion: reduce) {
   html[data-client="android"] .mobile-role-scroll { scroll-behavior: auto; }
 }

@@ -6,7 +6,6 @@ import { pluginHostServicesFor } from "./pluginHostServices";
 import { affectionUiRegistry } from "./affectionUiRegistry";
 import { roleTasksUiRegistry } from "./roleTasksUiRegistry";
 import { pluginChatImageActionsRegistry, pluginRoleSettingsRegistry } from "./pluginFeatureRegistry";
-import { createPluginSchemaSettingsSection } from "./pluginSchemaSettingsSectionFactory";
 import { retiredPluginUiContribution } from "./runtimePluginUiValidation";
 import { pluginUiRegistry } from "./pluginUiRegistry";
 
@@ -72,26 +71,14 @@ export function applyPluginUiModules(
     if (uiModule.roleTasks) roleTasksUiRegistry.register({
       pluginId, Component: bindPluginClient(pluginId, uiModule.roleTasks),
     });
-    if (settingsSection) {
-      // Registers as a subtab of the built-in "plugins" section rather than
-      // a top-level settings.section (issue #230): a plugin's own settings
-      // surface lives inside 「插件」, alongside "已安装", instead of
-      // flattening the sidebar. This is also what makes a hand-written
-      // module win over `pluginSettingsAutoRegistration`'s config-schema
-      // auto-registration — this call always runs first (frontend inventory /
-      // runtime synchronizeUi both resolve before the roster refresh that
-      // drives auto-registration), so a later auto-registration attempt for
-      // the same plugin id hits `registerSettingsSubsection`'s duplicate
-      // guard instead of overwriting this entry.
+    if (settingsSection?.kind === "component") {
       registry.registerSettingsSubsection({
         slot: "settings.subsection",
         parentId: "plugins",
         id: pluginId,
         label: settingsSection.label,
         pluginId,
-        Component: settingsSection.kind === "schema"
-          ? createPluginSchemaSettingsSection(pluginId)
-          : bindPluginClient(pluginId, settingsSection.component),
+        Component: bindPluginClient(pluginId, settingsSection.component),
       });
     }
     if (roleAssets) {

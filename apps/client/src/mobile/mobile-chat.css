@@ -1,8 +1,17 @@
 @import "./mobile-conversation.css";
 
 /* Android alone opts into these layouts; chat controllers and message markup stay shared. */
-/* MainActivity already fits the WebView to bars, cutouts and the IME. */
-.mobile-client-app { padding: 0; background: var(--color-canvas); }
+/* Native owns the IME and side cutouts. The page paints behind the visible system bars. */
+.mobile-client-app {
+  padding: var(--mobile-safe-top) 0 var(--mobile-safe-bottom);
+  background: var(--color-paper);
+}
+/* A notice above the workspace takes the safe top instead of the header. */
+.mobile-client-app:has(> .mobile-workspace:first-child :is(.mobile-chat-home, .mobile-chat-layout)) {
+  --mobile-header-inset: var(--mobile-safe-top);
+  padding-top: 0;
+}
+.mobile-client-app:has(.mobile-bottom-navigation) { padding-bottom: 0; }
 .mobile-workspace { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .mobile-workspace-content { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .mobile-workspace .client-workspace { display: flex; width: 100%; min-width: 0; }
@@ -11,7 +20,7 @@
 .mobile-workspace .client-role-workspace { overflow-y: auto !important; }
 .mobile-workspace .client-role-workspace > section { flex: none; }
 .mobile-chat-home { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--color-paper); }
-.mobile-chat-home-header { display: flex; align-items: center; justify-content: space-between; min-height: 74px; padding: 12px 20px; }
+.mobile-chat-home-header { display: flex; align-items: center; justify-content: space-between; min-height: calc(74px + var(--mobile-header-inset, 0px)); padding: calc(12px + var(--mobile-header-inset, 0px)) 20px 12px; }
 .mobile-chat-home-header h1 { margin: 0; font-family: var(--font-sans); font-size: 24px; font-weight: 700; }
 .mobile-chat-home-header button > span > span { width: 38px; height: 38px; }
 .mobile-chat-list-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 4px 19px 24px; overscroll-behavior: contain; }
@@ -22,7 +31,7 @@
 .mobile-chat-list .role-name { color: var(--color-ink); font-size: 15px; font-weight: 700; }
 .mobile-chat-list .role-preview { padding-top: 5px; color: var(--color-mute); font-size: 12px; line-height: 1.6; }
 .mobile-chat-empty { display: grid; justify-items: center; gap: 14px; padding: 60px 20px; color: var(--color-mute); font-size: 13px; }
-.mobile-bottom-navigation { position: relative; display: flex; flex: none; min-height: 64px; padding: 6px 10px 5px; border-top: 1px solid var(--color-line); background: var(--color-paper); }
+.mobile-bottom-navigation { position: relative; display: flex; flex: none; min-height: calc(64px + var(--mobile-safe-bottom)); padding: 6px 10px calc(5px + var(--mobile-safe-bottom)); border-top: 1px solid var(--color-line); background: var(--color-paper); }
 .mobile-bottom-navigation button { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 48px; border: 0; background: none; color: var(--color-mute); font-size: 10px; }
 .mobile-bottom-navigation button[aria-current="page"] { color: var(--color-accent); font-weight: 700; }
 .mobile-bottom-navigation-icon { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; }
@@ -46,7 +55,7 @@
 .mobile-bottom-navigation-icon .mobile-chibi { position: absolute; inset: -4px; max-width: none; }
 .mobile-bottom-navigation svg { width: 22px; height: 22px; }
 .mobile-chat-layout { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; background: var(--color-paper); }
-.mobile-chat-header { display: flex; flex: none; align-items: center; gap: 12px; min-height: 74px; padding: 12px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-paper); }
+.mobile-chat-header { display: flex; flex: none; align-items: center; gap: 12px; min-height: calc(74px + var(--mobile-header-inset, 0px)); padding: calc(12px + var(--mobile-header-inset, 0px)) 16px 12px; border-bottom: 1px solid var(--color-line); background: var(--color-paper); }
 .mobile-chat-header > button > span > span { width: 37px; height: 37px; }
 .mobile-chat-role-link { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; border: 0; background: none; color: var(--color-ink); text-align: left; }
 .mobile-chat-role-link > span:last-child { min-width: 0; }
@@ -57,7 +66,28 @@ html[data-client="android"] [data-testid="message-context-menu"] { min-width: 17
 html[data-client="android"] [data-testid="message-context-menu"] [role="menuitem"] { min-height: 44px; padding: 10px 15px; font-size: 13px; }
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭当前状态"]),
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色任务"]),
-html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色手机"]) { inset: 0; width: 100%; max-width: none; height: var(--client-height, 100dvh); max-height: var(--client-height, 100dvh); transform: none; border: 0; border-radius: 0; padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); background: var(--color-paper); }
-html[data-client="android"] .chat-image-lightbox { padding: 0; }
-html[data-client="android"] .chat-image-lightbox > section { width: 100%; max-width: none; height: var(--client-height, 100dvh); max-height: var(--client-height, 100dvh); padding: 8px; border-radius: 0; }
+html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色手机"]) { inset: 0; width: 100%; max-width: none; height: var(--client-height, 100dvh); max-height: var(--client-height, 100dvh); transform: none; border: 0; border-radius: 0; padding-top: calc(16px + var(--mobile-safe-top)); padding-bottom: calc(16px + var(--mobile-safe-bottom)); background: var(--color-paper); }
+html[data-client="android"] .chat-image-lightbox { padding: var(--mobile-safe-top) 0 var(--mobile-safe-bottom); background: var(--color-canvas); }
+html[data-client="android"] .chat-image-lightbox > section { width: 100%; max-width: none; height: 100%; max-height: 100%; padding: 8px; border-radius: 0; }
 @media (prefers-reduced-motion: reduce) { .mobile-workspace *, .mobile-chat-layout * { scroll-behavior: auto; } }
+
+.mobile-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(6rem, 100%), 1fr));
+  align-content: start;
+  gap: 6px;
+  padding: 12px;
+}
+.mobile-gallery-grid button {
+  display: grid;
+  aspect-ratio: 1;
+  overflow: hidden;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: var(--color-canvas);
+  color: var(--color-mute);
+}
+.mobile-gallery-grid img { width: 100%; height: 100%; object-fit: cover; }
+.mobile-gallery-empty { margin: 3rem 1rem; color: var(--color-mute); text-align: center; }

@@ -25,7 +25,7 @@ const row: ClientAccount = {
   response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: true },
 };
 function button(text: string) {
-  const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text);
+  const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text || item.getAttribute("aria-label") === text);
   assert.ok(found, `Missing button: ${text}`); return found;
 }
 async function setup(accounts: ClientAccount[] = [row]) {
@@ -85,6 +85,10 @@ test("Windows keeps SDK configRef and action portal while dirty/pending account 
     await act(async () => { assert.equal(await h.navigation().confirmLeave(), true); });
     assert.equal(h.owner.getSnapshot().selected, null);
     assert.equal(h.pending.filter(item => item.method === "accounts.rules.set").length, 0);
+    const retainedRow = h.view.container.querySelector<HTMLButtonElement>('button[aria-label^="Owned，"]')!;
+    assert.ok(retainedRow && !retainedRow.disabled, "loaded accounts stay selectable after refresh fails");
+    await act(async () => retainedRow.click());
+    assert.equal(h.owner.getSnapshot().selected?.kind, "existing");
   } finally { await h.cleanup(); }
 });
 
@@ -125,6 +129,6 @@ test("account deletion preserves confirmation after a known rejection and refres
     await act(async () => success.ok({ account_id: row.id, account_version: row.account_version }));
     await act(async () => (await h.next("accounts.list")).ok({ accounts: [] }));
     assert.equal(h.owner.getSnapshot().selected, null);
-    assert.match(h.view.container.textContent ?? "", /暂无账号/);
+    assert.match(h.view.container.textContent ?? "", /暂无可用渠道/);
   } finally { await h.cleanup(); }
 });

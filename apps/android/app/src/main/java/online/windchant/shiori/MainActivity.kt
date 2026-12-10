@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -52,7 +53,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         requestSerial = savedInstanceState?.getInt("systemRequestSerial", 1) ?: 1
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.shiori_canvas)) }
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.shiori_paper)) }
         pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         documents = FrameLayout(this)
         pages.addView(documents, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -62,8 +67,15 @@ class MainActivity : Activity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             val handled = bars or WindowInsetsCompat.Type.ime()
-            val area = insets.getInsets(handled)
-            view.setPadding(area.left, area.top, area.right, area.bottom)
+            val safe = insets.getInsets(bars)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            // Keep landscape cutouts outside hit targets and resize the whole viewport for the IME.
+            view.setPadding(maxOf(safe.left, ime.left), ime.top, maxOf(safe.right, ime.right), ime.bottom)
+            val top = (safe.top - ime.top).coerceAtLeast(0)
+            val bottom = (safe.bottom - ime.bottom).coerceAtLeast(0)
+            editor?.setPadding(0, top, 0, bottom)
+            cancelBar?.let { it.setPadding(it.paddingLeft, top, it.paddingRight, 0) }
+            sessions.visible?.applySafeArea(if (cancelBar == null) top else 0, bottom)
             WindowInsetsCompat.Builder(insets).setInsets(handled, Insets.NONE)
                 .setInsetsIgnoringVisibility(bars, Insets.NONE).setDisplayCutout(null).build()
         }
@@ -74,6 +86,9 @@ class MainActivity : Activity() {
         deferredOrigin = savedOrigin()?.let { runCatching { ConnectionPolicy.parse(it) }.getOrNull() }
         if (!consumeConnectionIntent(intent)) restoreOrigin()
     }
+
+    /** A page or native header can change while the system bars stay still. */
+    internal fun refreshSafeArea() = ViewCompat.requestApplyInsets(root)
 
     private fun savedOrigin() = preferences.getString(PREFERENCE, null)
 
@@ -100,7 +115,7 @@ class MainActivity : Activity() {
         return true
     }
 
-    fun showConnection(error: String? = null) {
+    fun showConnection(error: String? = null, needsWebViewUpdate: Boolean = false) {
         connectionRequest++
         confirmation?.dismiss()
         confirmation = null
@@ -114,13 +129,14 @@ class MainActivity : Activity() {
             previous.pause()
             previous.root.visibility = View.GONE
         }
-        editor?.let { it.showError(error); return }
+        editor?.let { it.showError(error, needsWebViewUpdate); return }
         val cancel = if (previous != null || deferredOrigin != null) ::cancelLogin else null
         editor = ConnectionScreen(this, previous?.origin ?: savedOrigin().orEmpty(), ::chooseConnection,
-            ::scan, ::webViewSettings, cancel).also {
+            ::scan, ::webViewSettings, ::back, cancel).also {
             root.addView(it, FrameLayout.LayoutParams(-1, -1))
-            it.showError(error)
+            it.showError(error, needsWebViewUpdate)
         }
+        refreshSafeArea()
     }
 
     private fun cancelLogin() {
@@ -159,22 +175,22 @@ class MainActivity : Activity() {
             return
         }
         confirmation?.dismiss()
-        confirmation = AlertDialog.Builder(this).setTitle("登录此实例？").setMessage(target.origin)
-            .setNegativeButton("取消", null).setPositiveButton("继续") { _, _ -> openInstance(target) }
+        confirmation = AlertDialog.Builder(this).setTitle("连接到这台电脑？").setMessage(target.origin)
+            .setNegativeButton("取消", null).setPositiveButton("连接") { _, _ -> openInstance(target) }
             .setOnDismissListener { dialog -> if (dialog === confirmation) confirmation = null }.show()
     }
 
     private fun openInstance(target: ConnectionTarget, restoring: Boolean = false) {
-        fun openFailed(message: String) {
+        fun openFailed(message: String, needsWebViewUpdate: Boolean = false) {
             if (restoring) deferredOrigin = null
-            showConnection(message)
+            showConnection(message, needsWebViewUpdate)
         }
         val supported = try {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         } catch (_: RuntimeException) { false }
         if (!supported) {
-            openFailed("请更新 Android System WebView 后重试。")
+            openFailed("请更新 Android System WebView 后重试。", needsWebViewUpdate = true)
             return
         }
         val request = ++connectionRequest
@@ -190,14 +206,15 @@ class MainActivity : Activity() {
             editor?.let(root::removeView)
             editor = null
             if (!restoring) {
-                cancelBar = ConnectionScreen.cancelBar(this, target.origin, ::cancelLogin).also { pages.addView(it, 0) }
+                cancelBar = ConnectionScreen.cancelBar(this, target.origin, sessions.current != null || deferredOrigin != null, ::cancelLogin).also { pages.addView(it, 0) }
             }
             documents.addView(instance.root, FrameLayout.LayoutParams(-1, -1))
+            refreshSafeArea()
             try {
                 instance.open(target, selected)
                 if (resumed) instance.resume()
             } catch (_: RuntimeException) {
-                browserFailed(instance, "无法打开此实例，请检查 Android System WebView 后重试。")
+                browserFailed(instance, "无法打开此实例，请检查 Android System WebView 后重试。", needsWebViewUpdate = true)
             }
         }
     }
@@ -214,9 +231,10 @@ class MainActivity : Activity() {
     private fun removeCancelBar() {
         cancelBar?.let(pages::removeView)
         cancelBar = null
+        refreshSafeArea()
     }
 
-    internal fun browserFailed(instance: InstanceBrowser, error: String) {
+    internal fun browserFailed(instance: InstanceBrowser, error: String, needsWebViewUpdate: Boolean = false) {
         if (instance !== sessions.visible) {
             if (instance === sessions.current) deferredOrigin = ConnectionTarget(instance.origin)
             sessions.forget(instance)
@@ -224,7 +242,7 @@ class MainActivity : Activity() {
         }
         cancelFileOperations()
         sessions.forget(instance)
-        showConnection(error)
+        showConnection(error, needsWebViewUpdate)
     }
 
     fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
@@ -274,6 +292,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() { back() }
 
     private fun back() {
+        if (editor?.backToMethods() == true) { connectionRequest++; return }
         if (sessions.candidate != null || (editor != null && sessions.current != null)) { cancelLogin(); return }
         if (editor != null && deferredOrigin != null) { cancelLogin(); return }
         if (editor == null && sessions.current?.goBack() == true) return

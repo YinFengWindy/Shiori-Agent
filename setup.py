@@ -74,7 +74,7 @@ setup(
     include_package_data=False,
     install_requires=[
         *requirements,
-        "shiori-sdk==4.1.3",
+        "shiori-sdk==4.2.1",
         "shiori-plugin-default-memory==0.1.3",
     ],
     cmdclass={"build_py": BuildRuntime},

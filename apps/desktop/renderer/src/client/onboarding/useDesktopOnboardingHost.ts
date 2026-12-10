@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { errorMessage, useLatestRef } from "@yinfengwindy/shiori-sdk";
 import type { OnboardingHost } from "../../../../../client/src/onboarding/useOnboardingController";
 import type { useDesktopBridgeLifecycle } from "../../app/useDesktopBridgeLifecycle";
-import { mascotFeedback } from "../../shared/mascot/mascotFeedback";
 
 /** Windows supplies its real process identity, connection controls and workspace entry. */
 export function useDesktopOnboardingHost({ scope, lifetime, bridge, openRole }: {
@@ -12,14 +11,15 @@ export function useDesktopOnboardingHost({ scope, lifetime, bridge, openRole }: 
   openRole: Parameters<typeof import("../../app/useDesktopBridgeLifecycle").useDesktopBridgeLifecycle>[0]["openRole"];
 }) {
   const [sessionId, setSessionId] = useState("");
+  const [sessionError, setSessionError] = useState<Error | null>(null);
   const latest = useLatestRef({ bridge, openRole, lifetime });
   useEffect(() => {
     let active = true;
     void window.miraDesktop.applicationSessionId().then(id => { if (active) setSessionId(id); })
-      .catch(error => { if (active) mascotFeedback.error(`首次设置读取失败：${errorMessage(error)}`); });
+      .catch(error => { if (active) setSessionError(new Error(`首次设置读取失败：${errorMessage(error)}`)); });
     return () => { active = false; };
   }, []);
-  return useMemo<OnboardingHost>(() => ({
+  const host = useMemo<OnboardingHost>(() => ({
     scope, sessionId, storage: window.localStorage, sessionStorage: window.sessionStorage, migrateWindowsProgress: true,
     async enterWorkspace(role) {
       if (latest.current.lifetime !== lifetime) return false;
@@ -37,4 +37,7 @@ export function useDesktopOnboardingHost({ scope, lifetime, bridge, openRole }: 
       else await latest.current.bridge.refreshBridge();
     },
   }), [scope, lifetime, sessionId, latest]);
+  // A failed process identity read cannot enroll or dismiss this instance; use the desktop recovery boundary.
+  if (sessionError) throw sessionError;
+  return host;
 }

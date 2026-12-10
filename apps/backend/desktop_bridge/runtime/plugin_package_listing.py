@@ -44,7 +44,6 @@ def external_source_row(source: ExternalSourceDiagnostic) -> dict[str, Any]:
         "pending_renderer_kinds": [],
         "activation_token": "",
         "account_errors": [],
-        "has_config_schema": False,
     }
 
 
@@ -80,7 +79,6 @@ def with_package_operations(
                 "package_installed": False,
                 "error": "",
                 "diagnostic": None,
-                "has_config_schema": False,
                 "pending_renderer_kinds": [],
                 "activation_token": "",
             }

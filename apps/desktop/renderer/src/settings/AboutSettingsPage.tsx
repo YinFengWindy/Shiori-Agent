@@ -1,38 +1,39 @@
-import { compactGhostButtonClass } from "@yinfengwindy/shiori-sdk";
 import { AboutSettingsPage as SharedAboutSettingsPage } from "../../../../client/src/about/AboutSettingsPage";
+import { HostUpdateCard } from "../../../../client/src/about/HostUpdateCard";
+import { WindowsUpdateCard } from "../../../../client/src/about/WindowsUpdateCard";
 import { ClientNotice } from "../../../../client/src/feedback/ClientNotice";
-import { useInstanceState } from "../../../../client/src/instance/useInstance";
+import { useHostActionsState, useInstanceState } from "../../../../client/src/instance/useInstance";
 import { MascotOnStage } from "../shared/mascot/MascotOnStage";
 import { useMascotEnabled } from "../shared/mascot/useMascotEnabled";
 import { AboutMascot } from "./AboutMascot";
-import { useDesktopDiagnosticsOwner, useDesktopInstanceOwner } from "./DesktopInstanceContext";
+import { useDesktopInstanceOwner } from "./DesktopInstanceContext";
 import { useDesktopUpdates } from "./useDesktopUpdates";
 import { updatePresentation } from "./updatePresentation";
 
-/** Native decoration and disconnected local updater remain around the common About page. */
+/** Decorate the current updater and keep local updates available when disconnected. */
 export function AboutSettingsPage() {
-  const instance = useDesktopInstanceOwner(), diagnostics = useDesktopDiagnosticsOwner();
-  const connected = useInstanceState(instance).connected;
-  const updates = useDesktopUpdates();
-  const mascotEnabled = useMascotEnabled();
-  return <MascotOnStage active={mascotEnabled}>
-    <SharedAboutSettingsPage instance={instance} diagnostics={diagnostics} clientVersion={updates.state?.currentVersion ?? null}
-      renderUpdateCard={(card, state) => mascotEnabled ? <AboutMascot phase={connected ? state.phase : updates.state?.phase}
-        failed={connected ? state.failed : Boolean(updates.error)}>{card}</AboutMascot> : card}
-      nativeActions={!connected ? <LocalUpdateActions updates={updates} /> : undefined} />
-  </MascotOnStage>;
+  const instance = useDesktopInstanceOwner();
+  const state = useInstanceState(instance);
+  const actions = useHostActionsState(instance.actions);
+  const mascot = useMascotEnabled();
+  const card = <HostUpdateCard owner={instance} />;
+  const hostUpdate = mascot ? <AboutMascot phase={state.host?.update?.phase}
+    failed={Boolean(state.error || state.hostError || actions.error || state.host?.update?.error_code)}>{card}</AboutMascot> : card;
+  return <MascotOnStage active={mascot}><SharedAboutSettingsPage>
+    {state.connected ? hostUpdate : <LocalUpdate mascot={mascot} />}
+  </SharedAboutSettingsPage></MascotOnStage>;
 }
 
-function LocalUpdateActions({ updates }: { updates: ReturnType<typeof useDesktopUpdates> }) {
-  const { state, error, check, install } = updates;
+function LocalUpdate({ mascot }: { mascot: boolean }) {
+  const { state, error, check, install } = useDesktopUpdates();
   const presentation = updatePresentation(state, error);
-  return <div className="grid w-full gap-2" aria-label="本机更新救援">
-    <span className="text-body-sm text-ink-secondary">本机更新 · {presentation.status}</span>
-    {state?.phase === "downloading" ? <progress aria-label="本机更新下载进度" max={100} value={state.progress} /> : null}
-    <button type="button" className={compactGhostButtonClass} disabled={presentation.busy || presentation.install && !state?.latestVersion} onClick={() => {
-      if (presentation.install) { if (state?.latestVersion) void install(state.latestVersion); }
+  const card = <WindowsUpdateCard label="本机更新救援" currentVersion={state?.currentVersion} latestVersion={state?.latestVersion}
+    progress={state?.phase === "downloading" ? state.progress : null} status={presentation.status} actionLabel={presentation.actionLabel}
+    disabled={presentation.busy || Boolean(presentation.install && !state?.latestVersion)} onAction={() => {
+      if (presentation.install && state?.latestVersion) void install(state.latestVersion);
       else void check();
-    }}>{presentation.actionLabel}</button>
+    }}>
     <ClientNotice tone="error" message={error ?? ""} />
-  </div>;
+  </WindowsUpdateCard>;
+  return mascot ? <AboutMascot phase={state?.phase} failed={Boolean(error)}>{card}</AboutMascot> : card;
 }

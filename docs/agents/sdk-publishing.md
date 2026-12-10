@@ -2,7 +2,7 @@
 
 SDK 使用同一个版本号发布 `@yinfengwindy/shiori-sdk`（npm）与 `shiori-sdk`（PyPI）。
 
-SDK 使用自定义 `A.B.C`：A 是整体代际，B 允许破坏性 API 变更，C 是同一 A.B 兼容线内的兼容修复、功能与迁移。这不是标准 SemVer 的兼容承诺；数值排序与范围语法不变，详见 [版本规则](../decisions/2026-11-05-sdk-version-policy.md)。manifest 仍为 `api: 4`，新包显式声明 `sdk: ">=4.1.0 <4.2.0"`。同一 A.B 线内不增加已有 Key/Protocol 的必需方法，破坏性改动提升 B。
+SDK 使用自定义 `A.B.C`：A 是整体代际，B 允许破坏性 API 变更，C 是同一 A.B 兼容线内的兼容修复、功能与迁移。这不是标准 SemVer 的兼容承诺；数值排序与范围语法不变，详见 [版本规则](../decisions/2026-11-05-sdk-version-policy.md)。manifest 仍为 `api: 4`，新包显式声明 `sdk: ">=4.2.0 <4.3.0"`。同一 A.B 线内不增加已有 Key/Protocol 的必需方法，破坏性改动提升 B。
 
 没有 Unreleased 批次或 `runtime_api`。正式发布前，源版本、npm、宿主与 host-testing 的精确 pin 必须一致。桌面内置 SDK 也是已分发契约，不能以注册表尚未发布为由复用已有版本号承载不同源码。发布状态以标签工作流及两个注册表的实际结果为准。
 
@@ -34,7 +34,7 @@ SDK 使用自定义 `A.B.C`：A 是整体代际，B 允许破坏性 API 变更�
 
 4.1.0 源码迁移删除 `Processes.mcp`，并把 MCP 会话、类型、结果转换和专用 fake 移到内部 `shiori-mcp-client` 0.1.0。manifest 仍为 `api: 4`；`MCP_TOOLS` 不变。本次源码与依赖准备不授权发布 SDK 标签或注册表，实际发布仍走上面的独立流程，不能改写 SDK 4.0 的既有标签。
 
-客户端库源码位于 `packages/mcp-client/src/shiori_mcp_client`，有独立版本。私有 wheelhouse 必须包含本次构建的确切客户端 wheel；冻结构建收集其官方 MCP SDK 依赖和元数据。它不随 SDK 发布工作流自动发布到 PyPI，后续客户端实现更新也不要求同步提高 Shiori SDK 版本。三个客户端插件的 Python 依赖为 `>=4.1.0,<4.2.0`，其余已核对未变接口的消费者可声明 `>=4.0.0,<4.2.0`。插件版本语义不变，不因 SDK 变更兼容线统一升号。
+客户端库源码位于 `packages/mcp-client/src/shiori_mcp_client`，有独立版本。私有 wheelhouse 必须包含本次构建的确切客户端 wheel；冻结构建收集其官方 MCP SDK 依赖和元数据。它不随 SDK 发布工作流自动发布到 PyPI，后续客户端实现更新也不要求同步提高 Shiori SDK 版本。4.1 迁移时，三个客户端插件的 Python 依赖为 `>=4.1.0,<4.2.0`，其余已核对未变接口的消费者可声明 `>=4.0.0,<4.2.0`。插件版本语义不变，不因 SDK 变更兼容线统一升号。
 
 这不是通用插件依赖安装器：当前 ZIP 仍只交付源码和显式资源；更换冻结程序里的依赖需要重新构建桌面。
 

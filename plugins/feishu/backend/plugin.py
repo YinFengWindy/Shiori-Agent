@@ -46,6 +46,9 @@ async def setup(ctx: "PluginRuntimeContext") -> None:
     ctx.require(RPC).register(
         "accounts.verify", verify, concurrency=Concurrency.INTEGRATION
     )
+    ctx.require(RPC).register(
+        "account.credential", accounts.credential, concurrency=Concurrency.READ_ONLY
+    )
     ctx.require(RPC).register("accounts.save", accounts.save)
     ctx.require(RPC).register("accounts.disconnect", accounts.disconnect)
     ctx.require(ACCOUNTS).on_delete(accounts.delete_plan)

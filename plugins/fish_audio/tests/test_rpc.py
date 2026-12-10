@@ -40,3 +40,14 @@ async def test_staged_file_cleanup_on_success_and_failure_and_path_isolation(
     with pytest.raises(ValueError):
         await handler({"source": str(outside)})
     assert outside.read_bytes() == audio
+
+
+async def test_only_private_editor_reads_the_stored_key_reference(context, monkeypatch):
+    monkeypatch.setenv("FISH_TEST_KEY", "expanded-canary")
+    await plugin.setup(context)
+    rpc = context.fake_rpc.handlers
+    settings = {"api_key": "${FISH_TEST_KEY}", "tts_model": "s2-pro"}
+    summary = {"has_api_key": True, "tts_model": "s2-pro"}
+    assert await rpc["settings.set"](settings) == summary
+    assert await rpc["settings.get"]({}) == summary
+    assert await rpc["settings.edit"]({}) == settings

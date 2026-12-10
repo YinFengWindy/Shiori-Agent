@@ -61,6 +61,7 @@ def test_dedicated_handlers_cover_exactly_the_settings_and_role_task_methods():
         "settings.read",
         "settings.apply",
         "settings.operation",
+        "models.credential.readLocal",
         "models.removalPlan",
         "models.test",
     }
@@ -68,10 +69,7 @@ def test_dedicated_handlers_cover_exactly_the_settings_and_role_task_methods():
     assert plugin_config == {
         "plugin.config.get",
         "plugin.config.set",
-        "plugin.config.read",
-        "plugin.config.patch",
         "plugin.config.patchLocal",
-        "plugin.config.operation",
     }
     assert method_policy("runtime.apply").concurrency is Concurrency.SETTINGS_APPLY
     assert method_policy("plugin.config.set").concurrency is Concurrency.SETTINGS_APPLY

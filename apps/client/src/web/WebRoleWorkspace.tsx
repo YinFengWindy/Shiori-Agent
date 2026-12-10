@@ -91,7 +91,7 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
         roleCardImport={creation.imported} onPreviewRoleCard={() => void creation.previewRoleCard()}
         onCancelRoleCardImport={() => void creation.cancelRoleCardImport().catch(failure => setError(errorMessage(failure)))} /> : null}
       {view.kind === "role-detail" ? <DetailPage activeRole={role} activeRoleId={view.roleId} bridgeReady={ready}
-        mobilePage={view.mobilePage}
+        mobilePage={view.mobilePage} onBack={routes.goBack}
         onOpenPage={page => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", mobilePage: page }); }}
         onExport={() => void exporting.open(view.roleId)} onDelete={() => setPendingDelete(view.roleId)}
         activeTab={view.account ? "accounts" : view.roleTab ?? "profile"}
@@ -102,11 +102,13 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
         roleForm={form} roleFormDirty={editor.dirty} savingRole={editor.saving} onBackToList={routes.backToRoles}
         onGoToChat={() => void open("chat", view.roleId)} onOpenAssetsPage={() => void open("role-assets", view.roleId)}
         onRoleModelChanged={() => void services.sessions.refreshRoles()} onUpdateRoleForm={editor.updateForm}
-        onRequestTabChange={(tab, commit) => routes.requestRetained(() => { routes.setRoleTab(tab); commit(); })}
+        onRequestTabChange={(tab, commit) => mobile
+          ? routes.openView({ ...view, mobilePage: undefined, roleTab: tab })
+          : routes.requestRetained(() => { routes.setRoleTab(tab); commit(); })}
         onResetRoleForm={editor.reset} onSaveRole={() => void editor.save()} /> : null}
       {view.kind === "role-assets" ? <AssetsPage activeRole={role} bridgeReady={ready} savingSelection={assets.saving}
         roleForm={form} selectedAvatarAsset={role?.avatar ?? ""} selectedChatBackground={role?.chat_background ?? ""}
-        onBackToDetail={() => void open("role-detail", view.roleId)} onPickAssets={category => void assets.pick(category)}
+        onBackToDetail={mobile ? routes.goBack : () => void open("role-detail", view.roleId)} onPickAssets={category => void assets.pick(category)}
         onRemoveAsset={key => void assets.remove(key)} onUpdateAssetOrganization={assets.organize}
         onSaveSelections={selection => void assets.select(selection ?? {})} /> : null}
     </> : null}

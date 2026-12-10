@@ -26,7 +26,7 @@ function CommittedBoot({ children }: { children: ReactNode }) {
       firstFrame = window.requestAnimationFrame(() => {
         secondFrame = window.requestAnimationFrame(() => {
           if (!active) return;
-          void androidRequest("bundleReady", { bootToken, runtime, clientApi: CLIENT_API_VERSION, storageEpoch })
+          void androidRequest("bundleReady", { bootToken, runtime, clientApi: CLIENT_API_VERSION, storageEpoch, drawsBehindBars: true })
             .then(result => { if (!result.accepted) throw new Error("界面启动确认已失效，请重新打开应用"); })
             .catch(fail);
         });

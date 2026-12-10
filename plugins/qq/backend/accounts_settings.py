@@ -79,6 +79,10 @@ class QQAccountSettings:
 
     async def _discard_config(self, ref: str) -> None:
         """Forgets a reference's saved settings, live state, intake, and lock."""
+        intake = self._intakes.get(ref)
+        if intake is not None:
+            await intake.close()
+            del self._intakes[ref]
         if ref in self._configs:
             if self._store.path.exists():
                 self._store.save(
@@ -86,9 +90,7 @@ class QQAccountSettings:
                 )
             del self._configs[ref]
         self._states.pop(ref, None)
-        intake = self._intakes.pop(ref, None)
-        if intake is not None:
-            await intake.close()
+        self._ids.pop(ref, None)
         self._locks.pop(ref, None)
 
     async def _cancel_avatar(self, ref: str) -> None:
@@ -101,22 +103,32 @@ class QQAccountSettings:
     async def disconnect_account(self, ref: str) -> None:
         """Stops a deleted account's socket and NapCat, keeping its saved data.
 
-        Idempotent; the host account is forgotten first so teardown never
-        reports it again.
+        Keep its identity readable until purge commits. Retire the live account
+        first so a failed purge can be retried without reopening its files.
         """
-        self._ids.pop(ref, None)
-        await self._cancel_avatar(ref)
+        config = self._configs.get(ref)
+        if config is not None:
+            if not config.deletion_pending:
+                pending = replace(config, deletion_pending=True, auto_connect=False)
+                self._store.save({**self._configs, ref: pending})
+                self._configs[ref] = pending
+            if ref in self._ids:
+                self._accounts.unregister(self._ids[ref])
+            self._states[ref] = ("offline", "")
         task = self._tasks.pop(ref, None)
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        await self._cancel_avatar(ref)
         async with self._locks.setdefault(ref, asyncio.Lock()):
             socket = self._sockets.pop(ref, None)
             if socket is not None:
                 await socket.close()
             await self._managed.stop(ref)
-            if ref in self._configs:
-                self._states[ref] = ("offline", "")
+
+    def _require_available(self, ref: str) -> None:
+        if self._configs[ref].deletion_pending:
+            raise ValueError("QQ 账号删除尚未完成，请重试删除")
 
     def save_rules(self, ref: str, rules: AccountResponseRules) -> None:
         """Persists host-edited response rules with the account's private config."""

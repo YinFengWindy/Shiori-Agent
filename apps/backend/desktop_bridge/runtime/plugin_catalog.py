@@ -175,9 +175,7 @@ class PluginCatalog:
                         else []
                     ),
                     "dependencies": dependencies,
-                    "has_config_schema": bool(row.get("has_config_schema")),
                     "has_custom_entry": bool(record and record.manifest.frontend_entry),
-                    "account_managed_schema": "accounts" in row.get("inject", []),
                     "can_uninstall": bool(
                         unique
                         and record

@@ -1,5 +1,5 @@
-/** Global connection settings, with no returned API secret. */
-export type FishSettings = { tts_model: "s2.1-pro-free" | "s2.1-pro" | "s2-pro"; has_api_key: boolean };
+/** Stored global settings returned only to the private Fish editor. */
+export type FishSettings = { tts_model: "s2.1-pro-free" | "s2.1-pro" | "s2-pro"; api_key: string };
 /** Fish text normalization language; auto leaves per-chunk detection to the API. */
 export type TextLanguage = "auto" | "zh-CN" | "zh-TW" | "en" | "ja" | "ko" | "es-ES" | "es-MX" | "fr" | "de" | "it" | "pt-BR" | "ru" | "ar" | "tr" | "fil";
 /** A role's private voice mapping. */

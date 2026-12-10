@@ -5,10 +5,10 @@ import { compactGhostButtonClass, cx, SettingsToggleCard, sidebarNavItemClass } 
 import type { ClientPluginCatalogEntry } from "../api/responses.generated";
 import { pluginDisplayName, pluginProblem, pluginStateLabel } from "./pluginPresentation";
 
-/** One exact candidate with native and generic settings exposed as separate real entries. */
-export function PluginRow({ plugin, pending, unknown, onToggle, onTrust, onOpenDetails, onOpenConfig, nativeSettings, onRecover }: {
+/** Management actions for one candidate and its registered settings entry. */
+export function PluginRow({ plugin, pending, unknown, onToggle, onTrust, onOpenDetails, nativeSettings, onRecover }: {
   plugin: ClientPluginCatalogEntry; pending: boolean; unknown: boolean;
-  onToggle(enabled: boolean): void; onTrust(): void; onOpenDetails(): void; onOpenConfig?: () => void;
+  onToggle(enabled: boolean): void; onTrust(): void; onOpenDetails(): void;
   nativeSettings?: { onOpen(): void; label?: string } | null; onRecover(): void;
 }) {
   const name = pluginDisplayName(plugin), state = pluginStateLabel(plugin), problem = pluginProblem(plugin);
@@ -28,7 +28,6 @@ export function PluginRow({ plugin, pending, unknown, onToggle, onTrust, onOpenD
     <div className="flex shrink-0 flex-wrap items-center gap-2">
       {plugin.can_trust ? <button type="button" className={compactGhostButtonClass} disabled={pending || unknown} onClick={onTrust}>信任…</button> : null}
       {nativeSettings ? <button type="button" className={compactGhostButtonClass} aria-label={`${name} 设置`} onClick={nativeSettings.onOpen}><GearSix aria-hidden="true" />{nativeSettings.label ?? "设置"}</button> : null}
-      {onOpenConfig ? <button type="button" className={compactGhostButtonClass} aria-label={`${name} 通用配置`} onClick={onOpenConfig}>{nativeSettings ? "通用配置" : "配置"}</button> : null}
       {unknown ? <button type="button" className={compactGhostButtonClass} disabled={pending} onClick={onRecover}>查询原操作</button> : null}
       <SettingsToggleCard checked={plugin.enabled && (plugin.can_toggle || Boolean(plugin.pending))} disabled={pending || unknown || !plugin.can_toggle && !plugin.can_trust}
         ariaLabel={`启用 ${name}`} onChange={onToggle} />

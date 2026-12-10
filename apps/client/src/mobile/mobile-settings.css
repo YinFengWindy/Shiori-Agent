@@ -9,6 +9,7 @@ html[data-client="android"] .mobile-settings-group h2 { margin: 0 0 6px; padding
 .mobile-settings-rows .mobile-row { min-height: 50px; padding-block: 8px; }
 .mobile-settings-rows .mobile-row:last-child { border-bottom: 0; }
 .mobile-settings-login .mobile-row { min-height: 70px; padding: 12px 14px; border-color: var(--color-accent-soft); }
+.mobile-settings-index .mobile-row-icon { width: 36px; height: 36px; background: transparent; }
 .mobile-settings-login .mobile-row-icon { width: 42px; height: 42px; }
 .mobile-settings-login .mobile-row-text { font-weight: 700; }
 html[data-client="android"] .mobile-settings-feature { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; background: var(--color-paper); }
@@ -50,9 +51,6 @@ html[data-client="android"] .mobile-settings-feature [aria-label="配对码"] { 
 .mobile-settings-feature [data-plugin-row] > :last-child { max-width: 100%; margin-inline-start: auto; justify-content: flex-end; }
 .mobile-settings-feature [data-plugin-row] [aria-haspopup="dialog"] { white-space: normal; overflow-wrap: anywhere; }
 .mobile-settings-feature [data-plugin-row] p[title] { white-space: normal; overflow-wrap: anywhere; }
-.mobile-settings-disclosure { border-block: 1px solid var(--color-line); }
-.mobile-settings-disclosure > summary { padding-block: 14px; color: var(--color-ink); cursor: pointer; font-weight: 600; }
-.mobile-settings-disclosure > summary::marker { color: var(--color-accent); }
 /* Native OTA state remains separate from the connected Windows host updater. */
 .mobile-update-card { display: grid; justify-items: start; gap: 14px; padding: 16px 0; font-size: 13px; }
 .mobile-update-card p { margin: 0; }

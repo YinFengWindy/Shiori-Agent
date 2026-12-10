@@ -51,10 +51,9 @@ export type EditorSettingsSectionEntry = {
 };
 
 /**
- * A settings section that owns its own data end to end (schema-driven
- * plugin forms, custom plugin React components, and the built-in About
- * page). It never touches the shared settings draft, so it can render
- * before that draft has loaded and never blocks on it. SettingsPage owns
+ * A settings section that owns its own data end to end, such as a plugin
+ * component or the built-in About page. It can render before the shared settings draft loads.
+ * SettingsPage owns
  * the surrounding surface, padding and scroll area; components render content.
  */
 export type StandaloneSettingsSectionEntry = {
@@ -187,12 +186,7 @@ class PluginUiRegistry {
   /**
    * Registers a settings.subsection entry under a parent settings.section
    * (issue #230). A duplicate `(parentId, id)` pair is warned about and
-   * skipped rather than overwritten — this is the mechanism that makes a
-   * hand-written plugin settings.section win over the config-schema
-   * auto-registration in `pluginSettingsAutoRegistration.ts` (AC 6): the
-   * hand-written one is always registered first (build-time glob / runtime
-   * synchronizeUi both run before the roster refresh that drives
-   * auto-registration), so the later attempt hits this guard.
+   * skipped so the first registration keeps its identity.
    */
   registerSettingsSubsection(entry: SettingsSubsectionEntry, origin: Origin = "plugin"): void {
     let group = this.settingsSubsections.get(entry.parentId);
@@ -207,7 +201,7 @@ class PluginUiRegistry {
     group.set(entry.id, { origin, entry });
   }
 
-  /** Removes one settings.subsection entry (used when a plugin loses its config schema or leaves the roster). */
+  /** Removes one settings.subsection entry. */
   unregisterSettingsSubsection(parentId: string, id: string): void {
     this.settingsSubsections.get(parentId)?.delete(id);
   }

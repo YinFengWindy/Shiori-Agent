@@ -1,3 +1,4 @@
+import { matchesClientSchema, type ModelCredentialReadLocal } from "./clientResources.generated.js";
 import { registerClientFiles, resolveDesktopClientResource } from "./clientFiles.js";
 import { createPluginCommunicationLifecycle } from "../plugins/communicationLifecycle.js";
 import { randomUUID } from "node:crypto";
@@ -52,6 +53,8 @@ export type DesktopIpcHost = {
 
 export type RegisterDesktopIpcOptions = {
   bridge: DesktopBridgeClient;
+  /** Resolve the current main settings window when the request arrives. */
+  isMainWindowSender: (sender: WebContents) => boolean;
   /** Main-process grants attached to the same authoritative plugins.list response. */
   pluginUiResources?: PluginUiResources;
   localAssets: LocalAssetRegistry;
@@ -104,6 +107,7 @@ export function registerDesktopIpcHandlers(
   host: DesktopIpcHost,
   {
     bridge,
+    isMainWindowSender,
     pluginUiResources,
     localAssets,
     localAssetImportsRoot,
@@ -123,11 +127,23 @@ export function registerDesktopIpcHandlers(
   // that were already inactive last time.
   let previouslyActivePluginIds = new Set<string>();
   host.handle("desktop:application-session-id", () => applicationSessionId);
+  host.handle("desktop:model-credential", async (event, request: ModelCredentialReadLocal) => {
+    if (!isMainWindowSender(event.sender) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error("仅桌面主窗口可读取模型密钥");
+    }
+    if (!matchesClientSchema("ModelCredentialReadLocal", request)) throw new Error("模型注册参数无效");
+    const response = await bridge.invoke({ method: "models.credential.readLocal", payload: request });
+    if (response.error || !matchesClientSchema("ModelCredentialLocalValue", response.payload) || typeof response.payload.credential !== "string") {
+      throw new Error("读取模型密钥失败");
+    }
+    return response.payload.credential;
+  });
   host.handle("desktop:invoke", async (_event, request: { method: string; payload: Record<string, unknown> }) => {
     // Check the same method spelling that the backend will dispatch, before any authority guard.
     if (typeof request?.method !== "string" || !request.method || request.method !== request.method.trim()) {
       throw new Error("请求方法无效");
     }
+    if (request.method === "models.credential.readLocal") throw new Error("仅限专用设置接口");
     if (request.method === "files.importLocal" || request.method === "resources.resolveLocal" || request.method === "resources.borrowLocal" || request.method === "resources.releaseLocal") throw new Error("此操作仅限原生文件适配器");
     // Host TOML access remains main-only. A plugin's scoped `<id>.runtime.status`
     // is a different contract and continues through its existing RPC owner.

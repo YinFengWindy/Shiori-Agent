@@ -2,6 +2,7 @@
   "plugin_id": "telegram",
   "dependencies": [],
   "methods": [
+    "account.credential",
     "account.resolve",
     "account.send",
     "account.targets",
@@ -14,6 +15,11 @@
     "token.verify"
   ],
   "registrations": [
+    {
+      "name": "account.credential",
+      "path": "plugins/telegram/backend/plugin.py",
+      "line": 24
+    },
     {
       "name": "account.resolve",
       "path": "plugins/telegram/backend/account_api.py",
@@ -32,12 +38,12 @@
     {
       "name": "bot.disconnect",
       "path": "plugins/telegram/backend/plugin.py",
-      "line": 24
+      "line": 28
     },
     {
       "name": "bot.save",
       "path": "plugins/telegram/backend/plugin.py",
-      "line": 23
+      "line": 27
     },
     {
       "name": "identity.get",

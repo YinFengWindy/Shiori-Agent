@@ -19,6 +19,7 @@ class McpManagement:
         """Declare finite names for generated RPC contracts."""
         rpc = ctx.require(RPC)
         rpc.register("servers.list", self.list, concurrency=Concurrency.READ_ONLY)
+        rpc.register("servers.edit", self.edit, concurrency=Concurrency.READ_ONLY)
         for method in (
             "save",
             "delete",
@@ -37,6 +38,13 @@ class McpManagement:
     async def list(self, _payload: dict[str, object]) -> dict[str, object]:
         """Read public status even while an operation waits for a peer."""
         return self.registry.snapshot()
+
+    async def edit(self, payload: dict[str, Any]) -> dict[str, object]:
+        """Read private editor fields without adding them to management snapshots."""
+        try:
+            return self.registry.editor_credentials(payload)
+        except McpConfigError as error:
+            raise PluginRpcError("mcp_invalid_operation", str(error)) from None
 
     async def mutate(self, method: str, payload: dict[str, Any]) -> dict[str, object]:
         """Never expose validation inputs, OS command lines or exception chains."""

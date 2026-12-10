@@ -8,7 +8,7 @@ type NativeMethods={
  info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;capabilities?:{connectionReady?:boolean};ota?:AndroidUpdateSnapshot}};
  connectionReady:{input:Record<string,never>;output:{accepted:boolean}};
  otaCheck:{input:Record<string,never>;output:AndroidUpdateSnapshot};
- bundleReady:{input:{bootToken:string;runtime:number;clientApi:number;storageEpoch:number};output:{accepted:boolean}};
+ bundleReady:{input:{bootToken:string;runtime:number;clientApi:number;storageEpoch:number;drawsBehindBars?:boolean};output:{accepted:boolean}};
  bundleFailed:{input:{bootToken:string};output:{accepted:boolean}};
  saveFile:{input:{name:string;mime:string;base64:string};output:{status:'saved'|'cancelled'}};
  shareFile:{input:{name:string;mime:string;base64:string};output:{status:'shared'|'cancelled'}};

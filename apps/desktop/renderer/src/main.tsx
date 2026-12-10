@@ -4,7 +4,6 @@ import { useRemoteAccessController } from "../../../client/src/access/useRemoteA
 import { DesktopAccessProvider } from "./settings/DesktopAccessContext";
 import { DesktopInstanceProvider } from "./settings/DesktopInstanceContext";
 import { useInstanceController } from "../../../client/src/instance/useInstance";
-import { useDiagnosticsController } from "../../../client/src/diagnostics/useDiagnostics";
 import { DesktopHostActionConfirmation } from "./settings/DesktopHostActionConfirmation";
 import { useRoleTasksController } from "../../../client/src/tasks/useRoleTasks";
 import { usePhoneWorkspace } from "../../../client/src/phone/usePhoneWorkspace";
@@ -67,9 +66,6 @@ import { PluginTrustHost } from "./plugins/PluginTrustHost";
 import { usePluginCatalogController, usePluginTrustController } from "../../../client/src/plugins/usePluginCatalog";
 import { DesktopPluginManagementProvider } from "./plugins/DesktopPluginManagementContext";
 import { usePluginPackageController } from "../../../client/src/plugins/usePluginPackage";
-import { usePluginConfigController } from "../../../client/src/plugins/usePluginConfig";
-import type { ClientPluginCatalogEntry } from "../../../client/src/api/responses.generated";
-import { prepareNativePluginConfig } from "./plugins/prepareNativePluginConfig";
 import { DesktopPluginPackageDialogs } from "./plugins/DesktopPluginPackageDialogs";
 import { closeRoleDetailWithTransition, openRoleDetailWithTransition } from "./roles/roleViewTransition";
 import { type RoleWorkspaceSectionId } from "./roles/RoleWorkspaceSidebar";
@@ -91,7 +87,7 @@ import "./onboarding/onboarding.css";
 import { useOnboardingController } from "../../../client/src/onboarding/useOnboardingController";
 import { useDesktopOnboardingHost } from "./client/onboarding/useDesktopOnboardingHost";
 import { SettingsControllerProvider } from "../../../client/src/settings/SettingsContext";
-import { StartupSplash } from "./app/StartupSplash";
+import { PlainStartupWait, StartupSplash } from "./app/StartupSplash";
 import { useStartupSplash } from "./app/useStartupSplash";
 import { useMascotEnabled } from "./shared/mascot/useMascotEnabled";
 import { OnboardingPage } from "./onboarding/OnboardingPage";
@@ -181,7 +177,6 @@ function App(): React.ReactElement {
   const {
     canGoBack,
     canGoForward,
-    pluginConfigTarget,
     pluginEntryRef,
     buildNavigationEntry,
     replaceNavigationEntry,
@@ -350,12 +345,9 @@ function App(): React.ReactElement {
   const accounts = useAccountsController(services, bridgeReady);
   const accessOwner = useRemoteAccessController(services, bridgeReady);
   const instanceOwner = useInstanceController(services, bridgeReady);
-  const diagnosticsOwner = useDiagnosticsController(services, desktopClientHost, instanceOwner);
   const pluginCatalog = usePluginCatalogController(services, bridgeReady);
   const pluginTrust = usePluginTrustController(services, pluginCatalog);
   const pluginPackages = usePluginPackageController(services, desktopClientHost, pluginCatalog);
-  const pluginConfig = usePluginConfigController(services, pluginCatalog);
-  const settingsIntent = useRef(0);
   const tasksOwner = useRoleTasksController(services);
   const phoneOwner = usePhoneWorkspace(services, bridgeReady);
   const [phoneTarget, setPhoneTarget] = useState({ roleId: "", lifetime });
@@ -366,11 +358,10 @@ function App(): React.ReactElement {
     if (next.kind === "role-detail" || next.kind === "role-assets") accounts.openRole(next.roleId);
     openRoleWorkspaceRoute(...args);
   }
-  const editorSources = useMemo(() => [roleEditor.editorSource, roleCreation.editorSource, accounts.editorSource, phoneOwner.editorSource, accessOwner.editorSource, pluginPackages.editorSource, pluginConfig.editorSource], [roleEditor.editorSource, roleCreation.editorSource, accounts, phoneOwner, accessOwner, pluginPackages, pluginConfig]);
+  const editorSources = useMemo(() => [roleEditor.editorSource, roleCreation.editorSource, accounts.editorSource, phoneOwner.editorSource, accessOwner.editorSource, pluginPackages.editorSource], [roleEditor.editorSource, roleCreation.editorSource, accounts, phoneOwner, accessOwner, pluginPackages]);
   const navigation = useClientNavigation({ lifetime, editorSources });
   const retainedPhonePeers = () => editorSources.filter(source => source !== phoneOwner.editorSource).flatMap(source => source.getSnapshot().map(editor => editor.identity));
   function togglePhone(): void {
-    settingsIntent.current++;
     const closing = phoneRoleId === activeRoleId;
     void navigation.request({ retainedEditors: retainedPhonePeers(), commit() {
       if (closing) phoneOwner.close(); else phoneOwner.openRole(activeRoleId);
@@ -383,60 +374,37 @@ function App(): React.ReactElement {
   ];
   const retainedCreationEditors = () => roleCreation.editorSource.getSnapshot().map(item => item.identity);
   function guardLeave(commit: () => void | Promise<void>, retainedEditors: readonly ClientEditorIdentity[] = []): Promise<boolean> {
-    settingsIntent.current++;
     return navigation.request({ retainedEditors, commit: async () => {
       phoneOwner.close(); setPhoneRoleId("");
       for (const roleId of new Set(accounts.getSnapshot().editors.filter(editor => !retainedEditors.includes(editor.identity)).map(editor => editor.account.role_id))) accounts.closeRole(roleId);
-      for (const editor of pluginConfig.getSnapshot().editors) if (!retainedEditors.includes(editor.identity)) pluginConfig.closeTarget(editor.target);
       await commit();
     } }).catch(error => { feedback.error(String(error)); return false; });
   }
-  async function openPluginConfig(entry: ClientPluginCatalogEntry): Promise<void> {
-    const intent = ++settingsIntent.current;
-    const target = await pluginConfig.prepareCandidate(entry);
-    if (!target || intent !== settingsIntent.current) return;
-    await guardLeave(() => {
-      pluginConfig.openTarget(target);
-      openSettingsWorkspace("plugins", { subsectionId: "list", pluginConfig: target });
-    }, pluginConfig.retainedEditors(target));
-  }
   async function selectPluginEntry(entryRef: string | null): Promise<void> {
-    await guardLeave(() => updateSettingsSubsection("plugins", "list", null, entryRef), pluginPackages.retainedEditors());
+    await guardLeave(() => updateSettingsSubsection("plugins", "list", entryRef), pluginPackages.retainedEditors());
   }
   async function requestSettings(section: SettingsSectionId = "models", subsection?: string, replace = false): Promise<void> {
-    const intent = ++settingsIntent.current;
-    try {
-      const destination = subsection ?? settingsSubsectionMemory.resolve(section) ?? "";
-      const target = section === "plugins" ? await prepareNativePluginConfig(destination, pluginCatalog, pluginConfig) : undefined;
-      if (intent !== settingsIntent.current) return;
-      const retained = target ? pluginConfig.retainedEditors(target) : section === "mobile-access" ? accessOwner.retainedEditors()
-        : section === "plugins" && destination === "list" ? pluginPackages.retainedEditors() : [];
-      await guardLeave(() => {
-        if (target) pluginConfig.openTarget(target);
-        if (replace) updateSettingsSubsection(section, destination, target ?? null);
-        else openSettingsWorkspace(section, { subsectionId: destination, ...(target ? { pluginConfig: target } : {}) });
-      }, retained);
-    } catch (error) { feedback.error(String(error)); }
+    const destination = subsection ?? settingsSubsectionMemory.resolve(section) ?? "";
+    const retained = section === "mobile-access" ? accessOwner.retainedEditors()
+      : section === "plugins" && destination === "list" ? pluginPackages.retainedEditors() : [];
+    await guardLeave(() => {
+      if (replace) updateSettingsSubsection(section, destination);
+      else openSettingsWorkspace(section, { subsectionId: destination });
+    }, retained);
   }
   function navigateShellHistory(direction: "back" | "forward"): void {
-    settingsIntent.current++;
     const target = peekHistory(direction);
     const targetView = target?.view;
     const intent = target ? {
       retainedEditors: targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? retainedRoleEditors(targetView.roleId)
         : targetView?.kind === "role-create" ? retainedCreationEditors()
           : targetView?.kind === "settings" && target.settingsSection === "mobile-access" ? accessOwner.retainedEditors()
-            : targetView?.kind === "settings" && target.settingsSection === "plugins" ? target.pluginConfig ? pluginConfig.retainedEditors(target.pluginConfig)
-              : target.settingsSubsection === "list" ? pluginPackages.retainedEditors() : [] : [],
+            : targetView?.kind === "settings" && target.settingsSection === "plugins" && target.settingsSubsection === "list" ? pluginPackages.retainedEditors() : [],
       commit: () => {
         phoneOwner.close(); setPhoneRoleId("");
         const keepRoleId = targetView?.kind === "role-detail" || targetView?.kind === "role-assets" ? targetView.roleId : "";
         for (const roleId of new Set(accounts.getSnapshot().editors.map(editor => editor.account.role_id))) if (roleId !== keepRoleId) accounts.closeRole(roleId);
         if (keepRoleId) accounts.openRole(keepRoleId);
-        const configTarget = targetView?.kind === "settings" && target.settingsSection === "plugins" ? target.pluginConfig : undefined;
-        const retained = configTarget ? pluginConfig.retainedEditors(configTarget) : [];
-        for (const editor of pluginConfig.getSnapshot().editors) if (!retained.includes(editor.identity)) pluginConfig.closeTarget(editor.target);
-        if (configTarget) pluginConfig.openTarget(configTarget);
         return navigateHistory(direction, openRole);
       },
     } : null;
@@ -492,16 +460,26 @@ function App(): React.ReactElement {
   const onboardingHost = useDesktopOnboardingHost({ scope: clientSnapshot.scope, lifetime, bridge: bridgeLifecycle, openRole });
   const onboarding = useOnboardingController({ services, settings: settingsController.owner, host: onboardingHost,
     ready: bridgeReady && Boolean(clientSnapshot.scope && onboardingHost.sessionId), lifetime });
-  // The startup splash is the workspace's; the first-run guide has its own scene.
-  const startupSplash = useStartupSplash(health, mascotEnabled && !onboarding.visible);
-  if (onboarding.visible) {
+  // Only a known step or a read error belongs in the guide while instance identification is asynchronous.
+  const showOnboarding = onboarding.visible && Boolean(onboarding.progress || onboarding.error);
+  const waitingForOnboarding = onboarding.visible && !showOnboarding;
+  const waitingError = clientSnapshot.errors[""];
+  // The bridge may answer before it identifies this instance and loads its first-run progress.
+  let startupHealth = health;
+  if (waitingForOnboarding && health === "online") startupHealth = waitingError ? "offline" : "connecting";
+  const startupSplash = useStartupSplash(startupHealth, mascotEnabled && !showOnboarding);
+  if (showOnboarding) {
     return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <OnboardingPage roleCreation={roleCreation} controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
     </ClientNavigationProvider></SettingsControllerProvider></ClientApplicationProvider>;
   }
 
   return (
-    <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}><DesktopAccessProvider owner={accessOwner}><DesktopInstanceProvider owner={instanceOwner} diagnostics={diagnosticsOwner}><DesktopPluginManagementProvider owners={{ catalog: pluginCatalog, trust: pluginTrust, packages: pluginPackages, config: pluginConfig, configTarget: pluginConfigTarget, selectedEntryRef: pluginEntryRef, selectEntry: selectPluginEntry, openConfig: openPluginConfig }}>
+    <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}><DesktopAccessProvider owner={accessOwner}><DesktopInstanceProvider owner={instanceOwner}><DesktopPluginManagementProvider owners={{ catalog: pluginCatalog, trust: pluginTrust, packages: pluginPackages, selectedEntryRef: pluginEntryRef, selectEntry: selectPluginEntry }}>
+      {waitingForOnboarding ? (
+        !startupSplash.phase && <PlainStartupWait health={startupHealth} error={waitingError || bridgeError}
+          windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
+      ) : <>
       <DesktopAppFrame
         accountsOwner={accounts}
         tasksOwner={tasksOwner}
@@ -674,12 +652,13 @@ function App(): React.ReactElement {
         onConfirmLeave={() => { void navigation.confirmLeave().catch(error => feedback.error(String(error))); }}
         onCancelLeave={navigation.cancelLeave}
       />
-      {startupSplash.phase ? (
-        <StartupSplash phase={startupSplash.phase} leaving={startupSplash.leaving} windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
-      ) : null}
       <PluginTrustHost ready={health === "online" && !startupSplash.phase} owner={pluginTrust} />
       <DesktopHostActionConfirmation />
       <DesktopPluginPackageDialogs />
+      </>}
+      {startupSplash.phase ? (
+        <StartupSplash phase={startupSplash.phase} leaving={startupSplash.leaving} windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
+      ) : null}
     </DesktopPluginManagementProvider></DesktopInstanceProvider></DesktopAccessProvider></ClientNavigationProvider></SettingsControllerProvider></ClientApplicationProvider>
   );
 }

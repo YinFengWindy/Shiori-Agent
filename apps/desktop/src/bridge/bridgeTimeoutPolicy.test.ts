@@ -11,7 +11,6 @@ test("bridge timeout policy keeps command classes explicit", () => {
   assert.equal(bridgeRequestTimeoutMs("accounts.list"), bridgeTimeoutPolicy.defaultRequest);
   assert.equal(bridgeRequestTimeoutMs("plugin.config.set"), null);
   assert.equal(bridgeRequestTimeoutMs("plugin.config.patchLocal"), null);
-  assert.equal(bridgeRequestTimeoutMs("plugin.config.patch", 1), null);
   assert.equal(bridgeRequestTimeoutMs("plugins.trust.confirm"), null);
   assert.equal(bridgeRequestTimeoutMs("plugins.packages.uninstall"), null);
   assert.equal(bridgeRequestTimeoutMs("plugins.trust"), null);

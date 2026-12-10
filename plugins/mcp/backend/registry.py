@@ -66,6 +66,7 @@ class McpServerRegistry:
         self._changed, self._active = changed, active
         self._states: dict[str, ServerState] = {}
         self._operations: dict[str, asyncio.Task[None]] = {}
+        self._deleted_revisions: dict[str, int] = {}
         self._closed = False
         self._loaded = False
         self.load_error: str | None = None
@@ -100,6 +101,25 @@ class McpServerRegistry:
         if revision is not None and revision != config.revision:
             raise McpConfigError("配置已更新，请重新载入后编辑")
         return config
+
+    def editor_credentials(self, payload: dict[str, Any]) -> dict[str, object]:
+        """Read editable fields for one selected server at the displayed revision."""
+        revision = payload.get("expected_revision")
+        if payload.get("instance_id") != self.instance_id or type(revision) is not int:
+            raise McpConfigError("请重新选择服务器")
+        server = payload.get("server_id")
+        if not isinstance(server, str):
+            raise McpConfigError("请选择服务器")
+        config = self._config(server, revision)
+        credentials = self.store.credentials(config)
+        if not isinstance(config.transport, HttpTransport):
+            return {"env": credentials.env}
+        fields: dict[str, object] = {"headers": credentials.headers}
+        if config.transport.auth == "bearer":
+            fields["bearer"] = credentials.bearer
+        if config.transport.auth == "oauth" and credentials.oauth is not None:
+            fields["oauth"] = credentials.oauth.model_dump()
+        return fields
 
     def snapshot(self) -> dict[str, object]:
         """Project public settings without argv, env values or credential references."""
@@ -153,11 +173,15 @@ class McpServerRegistry:
         """Atomically save intent before starting a connection; preserve omitted secrets."""
         self._ready()
         server = str(payload.get("server_id", ""))
+        if "instance_id" in payload and payload["instance_id"] != self.instance_id:
+            raise McpConfigError("请重新选择服务器")
         previous = self.store.servers.get(server)
         if previous:
             self._config(server, payload.get("expected_revision"))
             if payload.get("expected_revision") is None:
                 raise McpConfigError("编辑需要配置修订")
+        elif payload.get("expected_revision") is not None:
+            raise McpConfigError("MCP 服务器不存在")
         elif not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", server):
             raise McpConfigError("服务器 ID 需为 1–40 个字母、数字、下划线或短横线")
         raw = payload.get("config", {})
@@ -185,7 +209,12 @@ class McpServerRegistry:
             )
             config = ServerConfig(
                 label=label.strip(),
-                revision=previous.revision + 1 if previous else 1,
+                revision=(
+                    previous.revision
+                    if previous
+                    else self._deleted_revisions.get(server, 0)
+                )
+                + 1,
                 enabled=raw.get("enabled", True),
                 transport=transport,
                 tools=selection,
@@ -198,6 +227,7 @@ class McpServerRegistry:
                 "服务器设置无效，请检查连接参数、凭据与工具选择"
             ) from None
         self.store.commit({**self.store.servers, server: config})
+        _ = self._deleted_revisions.pop(server, None)
         state = self._states.setdefault(server, ServerState())
         reconnect = (
             previous is None
@@ -242,10 +272,12 @@ class McpServerRegistry:
 
     def delete(self, server: str, revision: object) -> dict[str, object]:
         """Delete offline servers too; close admission before asynchronous cleanup."""
-        self._config(server, revision)
+        config = self._config(server, revision)
         remaining = dict(self.store.servers)
         del remaining[server]
         self.store.commit(remaining)
+        # Old editor requests must not match a new server reusing this ID.
+        self._deleted_revisions[server] = config.revision
         self.start_operation(server, "delete")
         return self.snapshot()
 

@@ -109,7 +109,6 @@ function StandaloneSettingsPage({ entry, currentSubsectionId, onSelect }: {
           onSelect={onSelect}
           back={home ? { label: entry.label, onBack: () => onSelect(home) } : undefined}
         />
-        {/* Schema-generated plugin pages load on first open (see pluginSchemaSettingsSectionFactory). */}
         <Suspense fallback={null}>
           <NestedComponent key={nested.id} subsectionId={nested.id} onSelectSubsection={onSelect} />
         </Suspense>

@@ -128,18 +128,18 @@ pnpm run desktop:test --file RoleDetailPage.test.tsx
 
 ### 插件 SDK
 
-**SDK 4.1.0 已发布到 npm 和 PyPI。** 前端包为 [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk)，后端包为 [shiori-sdk](https://pypi.org/project/shiori-sdk/)（Python 3.12+）。仓库内开发使用同版本的 workspace 包。
+**当前源码对应 SDK 4.2.0。** 前端包为 [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk)，后端包为 [shiori-sdk](https://pypi.org/project/shiori-sdk/)（Python 3.12+）。仓库内开发使用 workspace 包。外部开发可使用同版本的本地构建产物，或在该版本发布后按下列范围安装。
 
 ```sh
-pnpm add -D "@yinfengwindy/shiori-sdk@>=4.1.0 <4.2.0"
-uv add "shiori-sdk>=4.1.0,<4.2.0"
+pnpm add -D "@yinfengwindy/shiori-sdk@>=4.2.0 <4.3.0"
+uv add "shiori-sdk>=4.2.0,<4.3.0"
 ```
 
-插件位于 `plugins/<id>/`：`manifest.yaml` 写 `api: 4` 和 `sdk: ">=4.1.0 <4.2.0"`，`backend/` 放 Python 后端，`tests/` 放插件测试。前端由一个 `frontend.entry` 具名导出 `ui`、`background`、`surface`；SDK、React 和 React DOM 保留为 external，依赖范围写在 `package.json` 的 `peerDependencies`，构建时生成 `frontend.peers`。
+插件位于 `plugins/<id>/`：`manifest.yaml` 写 `api: 4` 和 `sdk: ">=4.2.0 <4.3.0"`，`backend/` 放 Python 后端，`tests/` 放插件测试。前端由一个 `frontend.entry` 具名导出 `ui`、`background`、`surface`；SDK、React 和 React DOM 保留为 external，依赖范围写在 `package.json` 的 `peerDependencies`，构建时生成 `frontend.peers`。
 
 在仓库根目录运行 `pnpm new-plugin example --ui` 可生成插件模板。后端 RPC 变更后运行 `pnpm rpc:generate`、`pnpm rpc:check`；`pnpm plugins:contract` 验证真实宿主下的插件生命周期。
 
-**SDK 使用自定义 A.B.C 规则：A 表示整体代际，B 允许破坏性 API 变更，C 用于同一 A.B 内的兼容更新。** SDK 4.1 移除了 `PROCESSES.mcp()` 及 MCP 专用类型；外部插件需要检查调用者、声明明确兼容范围并验证。同一 A.B 内不增加已有 Key/Protocol 的必需方法；兼容扩展仍遵守当前扩展面冻结，不设 Unreleased 批次。旧 capability、phase 等接口的迁移说明见 [SDK 兼容说明](./packages/sdk/README.md#compatibility)。
+**SDK 使用自定义 A.B.C 规则：A 表示整体代际，B 允许破坏性 API 变更，C 用于同一 A.B 内的兼容更新。** SDK 4.2 移除了 `settingsSection.kind: "schema"` 设置页注册；外部插件需要检查调用者、声明明确兼容范围并验证。同一 A.B 内不增加已有 Key/Protocol 的必需方法；兼容扩展仍遵守当前扩展面冻结，不设 Unreleased 批次。旧 capability、phase 等接口的迁移说明见 [SDK 兼容说明](./packages/sdk/README.md#compatibility)。
 
 桌面版本、SDK 版本和插件自身版本各自独立。有包内容变化的已有插件在正式发版前只升一次 patch，新插件保留初始版本，未变插件不升号。插件 `version` 与 Python 包元数据保持一致。
 

@@ -64,6 +64,23 @@ async def test_saved_applications_register_separate_accounts_and_channels() -> N
             "feishu:lark:cli_b": "login_required",
             "feishu:feishu:cli_c": "offline",
         }
+        read = ctx.fake_rpc.handlers["account.credential"]
+        selected = {"account_id": "feishu:lark:cli_b"}
+        assert await read({**selected, "role_id": "other"}) == {
+            "app_secret": "${MISSING_SECRET}"
+        }
+        for owner in ({}, {"role_id": "mira"}):
+            with pytest.raises(ValueError):
+                await read({**selected, **owner})
+        with pytest.raises(ValueError, match="App Secret"):
+            await ctx.fake_rpc.handlers["accounts.save"](
+                {
+                    "role_id": "other",
+                    "domain": "lark",
+                    "app_id": "cli_b",
+                    "app_secret": "",
+                }
+            )
         # Only the application that can connect runs as a member channel.
         [group] = ctx.fake_channels.channels
         assert group.member("feishu:cli_a") is not None

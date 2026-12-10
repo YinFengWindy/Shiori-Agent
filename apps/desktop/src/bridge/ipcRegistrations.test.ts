@@ -19,7 +19,7 @@ type WindowCall = { window: string; method: string };
 /** A window double that records which window each handler acted on. */
 class FakeWindow {
   private static nextId = 1;
-  readonly webContents = Object.assign(new EventEmitter(), { id: FakeWindow.nextId++ }) as unknown as WebContents;
+  readonly webContents = Object.assign(new EventEmitter(), { id: FakeWindow.nextId++, mainFrame: {} }) as unknown as WebContents;
   constructor(readonly label: string, private readonly calls: WindowCall[], private readonly maximized = false) {}
   minimize() { this.calls.push({ window: this.label, method: "minimize" }); }
   maximize() { this.calls.push({ window: this.label, method: "maximize" }); }
@@ -78,6 +78,7 @@ function setup(overrides: {
 
 
   registerDesktopIpcHandlers(host, {
+    isMainWindowSender: (sender: WebContents) => main.webContents === sender,
     pluginUiResources: overrides.pluginUiResources,
     bridge: Object.assign(new EventEmitter(), {
       invoke: overrides.invoke ?? (async () => ({ payload: {} })),
@@ -105,7 +106,11 @@ function setup(overrides: {
     async invokeHandler(channel: string, sender: WebContents, ...args: unknown[]) {
       const handler = handlers.get(channel);
       assert.ok(handler, `${channel} should be registered as an invoke handler`);
-      return await (handler as (event: unknown, ...rest: unknown[]) => unknown)({ sender }, ...args);
+      return await (handler as (event: unknown, ...rest: unknown[]) => unknown)({ sender, senderFrame: sender.mainFrame }, ...args);
+    },
+    async invokeFromSubframe(channel: string, sender: WebContents, request: unknown) {
+      const handler = handlers.get(channel)!;
+      return (handler as (event: unknown, request: unknown) => unknown)({ sender, senderFrame: {} }, request);
     },
     sendMessage(channel: string, sender: WebContents, ...args: unknown[]) {
       const listener = listeners.get(channel);
@@ -116,6 +121,23 @@ function setup(overrides: {
 }
 
 describe("desktop ipc window boundaries", () => {
+  it("returns one credential only to the main window top frame through its dedicated channel", async () => {
+    const calls: string[] = [];
+    const ipc = setup({ invoke: async ({ method }) => {
+      calls.push(method);
+      return { id: "one", type: "response", method, error: null, payload: { credential: "synthetic-value" } };
+    } });
+    const channel = "desktop:model-credential", method = "models.credential.readLocal";
+    const request = { id: "model", expected_epoch: "epoch", expected_generation: 1 };
+    const { main, other, pet } = ipc.windows;
+    for (const window of [other, pet]) await assert.rejects(ipc.invokeHandler(channel, window.webContents, request), /仅桌面主窗口/);
+    await assert.rejects(ipc.invokeFromSubframe(channel, main.webContents, request), /仅桌面主窗口/);
+    await assert.rejects(ipc.invokeHandler("desktop:invoke", main.webContents, { method, payload: request }), /专用设置接口/);
+    await assert.rejects(ipc.invokeHandler(channel, main.webContents, { ...request, id: ["one", "two"] }), /参数无效/);
+    assert.equal(await ipc.invokeHandler(channel, main.webContents, request), "synthetic-value");
+    assert.deepEqual(calls, [method]);
+  });
+
   it("renderer configuration access cannot bypass the safe API while plugin-scoped managed status remains available", async () => {
     const forwarded: string[] = [];
     const ipc = setup({ invoke: async ({ method }) => {

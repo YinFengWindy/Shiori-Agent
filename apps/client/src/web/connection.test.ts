@@ -45,7 +45,7 @@ test("long settings, compaction and deletion keep waiting while reads expire and
     const deletingAccount = connection.request("accounts.delete", { role_id: "role", account_id: "account", account_version: "version" }).then(value => { deleted++; return value; });
     const deletingRole = connection.request("roles.delete", { role_id: "role" }).then(value => { deleted++; return value; });
     let pluginSettled = false;
-    const patching = connection.request("plugin.config.patch", { operation_id: "plugin-save", expected_epoch: "epoch", candidate_ref: "candidate", schema_revision: "schema", base_config_revision: "config", changes: [{ kind: "set", path: ["timeout"], value: 10 }] }).then(value => { pluginSettled = true; return value; });
+    const enabling = connection.request("plugins.enable", { operation_id: "enable", expected_epoch: "epoch", candidate_ref: "candidate", expected_generation: 1, enabled: true }).then(value => { pluginSettled = true; return value; });
     let hostSettled = false;
     const restarting = connection.request("instance.host.backend.restart", { operation_id: "restart", expected_epoch: "epoch", host_ref: "host", expected_host_epoch: "main", confirmation_ref: "confirmation", activity_revision: "activity", approval: "current_and_handoff" }).finally(() => { hostSettled = true; }).catch(error => error);
     const reading = api.request("settings.read", {}).catch(error => error);
@@ -59,8 +59,8 @@ test("long settings, compaction and deletion keep waiting while reads expire and
     t.mock.timers.tick(30_000);
     assert.equal(pluginSettled, false, "accepted plugin drain is still pending after sixty seconds");
     assert.equal(hostSettled, false, "accepted host work waits for acknowledgement or actual disconnect");
-    socket.emit({ type: "response", id: sent[4].id, method: "plugin.config.patch", payload: { operation_id: "plugin-save", epoch: "epoch", generation: 2, changed: true }, error: null });
-    await patching;
+    socket.emit({ type: "response", id: sent[4].id, method: "plugins.enable", payload: { operation_id: "enable", epoch: "epoch", generation: 2, changed: true }, error: null });
+    await enabling;
     socket.emit({ type: "response", id: sent[2].id, method: "accounts.delete", payload: { deleted: true }, error: null });
     socket.emit({ type: "response", id: sent[3].id, method: "roles.delete", payload: { deleted: true }, error: null });
     assert.deepEqual((await deletingAccount).payload, { deleted: true });
@@ -84,7 +84,7 @@ test("long settings, compaction and deletion keep waiting while reads expire and
       assert.ok(failure instanceof ClientApiError);
       assert.equal(failure.outcome, "unknown");
     }
-    assert.deepEqual(sent.map(item => item.method), ["settings.apply", "chat.context.compact", "accounts.delete", "roles.delete", "plugin.config.patch", "instance.host.backend.restart", "settings.read", "settings.apply", "chat.context.compact", "accounts.delete", "roles.delete"], "transport never resends the accepted operation");
+    assert.deepEqual(sent.map(item => item.method), ["settings.apply", "chat.context.compact", "accounts.delete", "roles.delete", "plugins.enable", "instance.host.backend.restart", "settings.read", "settings.apply", "chat.context.compact", "accounts.delete", "roles.delete"], "transport never resends the accepted operation");
   } finally {
     connection.close();
     if (previousSocket) Object.defineProperty(globalThis, "WebSocket", previousSocket); else Reflect.deleteProperty(globalThis, "WebSocket");

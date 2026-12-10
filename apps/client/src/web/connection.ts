@@ -8,7 +8,7 @@ export type PublicEvent = ClientEvent;
 // retain the ordinary deadline; socket closure still yields unknown, never replay.
 const acceptedOperations = new Set<ClientMethod>([
   "settings.apply", "chat.context.compact", "accounts.delete", "roles.delete",
-  "plugin.config.patch", "plugins.enable", "plugins.trust.confirm", "plugins.packages.preview",
+  "plugins.enable", "plugins.trust.confirm", "plugins.packages.preview",
   "plugins.packages.confirm", "plugins.packages.cancel", "plugins.packages.uninstall",
   "remote.configure", "remote.devices.revoke", "diagnostics.export",
   "instance.host.update.check", "instance.host.update.install", "instance.host.backend.restart", "instance.host.application.relaunch",

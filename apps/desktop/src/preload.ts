@@ -139,6 +139,7 @@ const api: DesktopApi = {
       return () => ipcRenderer.off("desktop:update-state", wrapped);
     },
   },
+  readModelCredential: request => ipcRenderer.invoke("desktop:model-credential", request),
   applicationSessionId() {
     return ipcRenderer.invoke("desktop:application-session-id") as Promise<string>;
   },

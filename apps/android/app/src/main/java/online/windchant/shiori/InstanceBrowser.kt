@@ -51,6 +51,25 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         bootTicket?.let { failBundle(it) }
     }
     private var authenticated = false
+    private var drawsBehindBars = false
+    private var pageInsets: Pair<Int, Int>? = null
+
+    /** Old OTA bundles use native padding. Opted-in documents paint their own bar surfaces. */
+    fun applySafeArea(top: Int, bottom: Int) {
+        if (!drawsBehindBars) {
+            root.setPadding(0, top, 0, bottom)
+            return
+        }
+        root.setPadding(0, 0, 0, 0)
+        val next = top to bottom
+        if (pageInsets == next) return
+        pageInsets = next
+        browser?.evaluateJavascript("""(() => {
+            const style = document.documentElement.style;
+            style.setProperty('--mobile-safe-top', ($top / devicePixelRatio) + 'px');
+            style.setProperty('--mobile-safe-bottom', ($bottom / devicePixelRatio) + 'px');
+        })()""", null)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(target: ConnectionTarget, selected: BundleSession) {
@@ -198,6 +217,8 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         ota.ready(ticket, token) { accepted ->
             if (accepted && bootTicket === ticket) {
                 bootAcknowledged = true
+                drawsBehindBars = payload.opt("drawsBehindBars") == true
+                activity.refreshSafeArea()
                 stopBootClock()
                 if (authenticated) activity.confirmLogin(this)
                 bootCover?.let { root.removeView(it) }; bootCover = null
@@ -216,6 +237,9 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
 
     private fun beginDocumentBoot(selected: BundleSession) {
         closeDocumentBoot()
+        drawsBehindBars = false
+        pageInsets = null
+        activity.refreshSafeArea()
         authenticated = false
         bootSession = selected
         bootTicket = OtaBootTicket(selected.id)

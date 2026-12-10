@@ -126,6 +126,13 @@ class FeishuAccounts:
             raise ValueError("应用凭据指向不同的机器人，请新建账号")
         return identity
 
+    async def credential(self, payload: dict[str, object]) -> dict[str, object]:
+        """Read only the selected owner's original Feishu/Lark App Secret."""
+        app = self._store.get(self.ref_for_account(payload))
+        if app is None or not app.role_id or app.role_id != payload.get("role_id"):
+            raise ValueError("飞书账号与角色不匹配")
+        return {"app_secret": app.app_secret}
+
     async def save(self, payload: dict[str, object]) -> dict[str, object]:
         """Saves (after verification) and connects an application for its role."""
         role_id = str(payload.get("role_id") or "").strip()
@@ -133,7 +140,11 @@ class FeishuAccounts:
         existing = self._store.get(draft.ref)
         if existing is not None and existing.role_id != role_id:
             raise ValueError("这个飞书应用已属于另一个角色")
-        secret = draft.app_secret or (existing.app_secret if existing else "")
+        secret = (
+            existing.app_secret
+            if existing and "app_secret" not in payload
+            else draft.app_secret
+        )
         if not secret:
             raise ValueError("请输入 App Secret")
         candidate = draft.model_copy(update={"app_secret": secret})

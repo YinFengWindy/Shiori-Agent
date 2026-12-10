@@ -43,7 +43,7 @@ UTF-8 YAML。字段在 `apps/backend/agent/plugin_host/manifest.py` 解析；外
 
 ### `sdk` 与 `frontend.peers` 的比较语法
 
-两者用同一套小语法（`agent/plugin_host/versions.py`）：空格分隔的 `=`、`>`、`>=`、`<`、`<=` 比较，逻辑与；不带运算符的 SemVer 表示相等。例如 `>=4.1.0 <4.2.0`、`>=4.0.0 <4.2.0`。**不支持** caret（`^`）、tilde（`~`）、通配、逗号、`||` 和连字符范围，`4` 这种不完整版本也不行。build 元数据不参与比较。宿主是预发布版本时，必须有一条比较项写的是同一 `主.次.补丁` 的预发布版本才算满足。
+两者用同一套小语法（`agent/plugin_host/versions.py`）：空格分隔的 `=`、`>`、`>=`、`<`、`<=` 比较，逻辑与；不带运算符的 SemVer 表示相等。例如 `>=4.2.0 <4.3.0`、`>=4.0.0 <4.3.0`。**不支持** caret（`^`）、tilde（`~`）、通配、逗号、`||` 和连字符范围，`4` 这种不完整版本也不行。build 元数据不参与比较。宿主是预发布版本时，必须有一条比较项写的是同一 `主.次.补丁` 的预发布版本才算满足。
 
 `sdk` 写错语法：安装和发现都是 `invalid_manifest`。语法对但不包含当前 SDK：安装被拒（`incompatible_sdk`），已装的包和内置包在名册里是 `BLOCKED` / `incompatible_sdk`，不中断启动。`frontend.peers` 写错语法是 `invalid_version_range`，宿主的 React 不满足是 `incompatible_runtime`，缺少 `react`、`react-dom` 或 `@yinfengwindy/shiori-sdk` 是 `missing_dependency`。
 
@@ -177,11 +177,11 @@ UTF-8 YAML。字段在 `apps/backend/agent/plugin_host/manifest.py` 解析；外
 
 SDK 的自定义 `A.B.C` 中，A 是整体代际，B 允许破坏性 API 变更，C 用于同一 A.B 线内的兼容修复、功能与迁移。数值排序和区间语法保持原样，这不是标准 SemVer 的兼容承诺。源码版本只在 `packages/sdk/python/shiori_sdk/_version.py`。同一 A.B 线不能增加已有 Key/Protocol 的必需方法或删改既有调用契约；破坏性整理提升 B，可在新兼容线合并此前拆开的接口。详见 [版本规则](../decisions/2026-11-05-sdk-version-policy.md)。
 
-新插件使用显式 `sdk: ">=4.1.0 <4.2.0"`、Python `>=4.1.0,<4.2.0` 和 frontend peer `>=4.1.0 <4.2.0`，不使用 caret 代替上限。既有外部包的宽范围不会被宿主自动改写；作者需按实际测试的兼容线重发声明。
+新插件使用显式 `sdk: ">=4.2.0 <4.3.0"`、Python `>=4.2.0,<4.3.0` 和 frontend peer `>=4.2.0 <4.3.0`，不使用 caret 代替上限。既有外部包的宽范围不会被宿主自动改写；作者需按实际测试的兼容线重发声明。
 
 npm 包、宿主 `setup.py` 和 host-testing 的精确 pin 必须等于这个版本。`node scripts/check_sdk_release.mjs --align` 只核对这三处。正式 tag 再跑完整检查：`plugin-changelog.md` 要有当前版本的 `## X.Y.Z` 条目，拒绝回退，也拒绝已发布 tag 上的同版本源码被改掉。没有 Unreleased 批次，也没有 `sync_sdk_version.mjs`。
 
-插件自己的 `version` 独立。SDK 变更兼容线不因此给每个插件升 patch。插件的 `shiori-sdk` 依赖要承认它实际要跑的 SDK；MCP、Browser Use、Computer Use 使用 `>=4.1.0,<4.2.0`，其余只用未变接口的插件保留最低 4.0 并允许 `>=4.0.0,<4.2.0`。
+插件自己的 `version` 独立。SDK 变更兼容线不因此给每个插件升 patch。插件的 `shiori-sdk` 依赖要承认它实际要跑的 SDK；核对调用者后可保留原下限并允许 4.2，例如仍只用 4.1 API 的插件可声明 `>=4.1.0,<4.3.0`。使用 `CredentialInput` 的插件须把 manifest、Python 运行及测试依赖、已声明的 frontend peer 下限一起升至 `4.2.1`。旧的 `settingsSection.kind: "schema"` 注册需先迁移，见 [4.2.0 变更说明](plugin-changelog.md#420)。
 
 ## SDK 4.1 的 MCP 迁移
 

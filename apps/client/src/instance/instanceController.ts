@@ -14,15 +14,16 @@ export function createInstanceController(services: ClientApplicationServices) {
     const expected = state.info?.host;
     if (!expected || host.host_epoch !== expected.host_epoch || host.host_ref !== expected.host_ref) throw new Error("Windows 状态身份不匹配");
     if (host.update && host.update.host_epoch !== host.host_epoch) throw new Error("Windows 更新状态身份不匹配");
-    if (host.update && state.host?.host_epoch === host.host_epoch && state.host.update
-      && state.host.update.revision > host.update.revision) return;
-    publish({ ...state, host, hostLoading: false, hostError: "" });
+    // An older revision still completes the read. Keep the newer snapshot actionable.
+    const older = host.update && state.host?.host_epoch === host.host_epoch && state.host.update
+      && state.host.update.revision > host.update.revision;
+    publish({ ...state, host: older ? state.host : host, hostLoading: false, hostError: "" });
   }
   async function refreshHost() {
     const target = state.info?.host;
     if (!state.connected || !target?.available) return false;
     const ticket = life, version = ++hostRead;
-    publish({ ...state, hostLoading: true, hostError: "" });
+    publish({ ...state, hostLoading: true });
     try {
       const host = await services.request("instance.host.status", { host_ref: target.host_ref, expected_host_epoch: target.host_epoch });
       if (ticket !== life || version !== hostRead) return false;
@@ -70,7 +71,11 @@ export function createInstanceController(services: ClientApplicationServices) {
     else if (notification.type === "resync") {
       publish({ ...state, connected: true });
       if (notification.reason === "connection") retire(false);
-      else { read++; hostRead++; }
+      else {
+        read++; hostRead++;
+        // The invalidated host request can no longer clear its own loading state.
+        publish({ ...state, hostLoading: false });
+      }
       void refresh();
     } else if (notification.event.method === "instance.host.updated") {
       const event = notification.event.payload;

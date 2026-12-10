@@ -4,7 +4,7 @@ import { test } from "node:test";
 import React, { act } from "react";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
-import type { ClientAccount, ClientDiagnosticExport, ClientPluginCatalogEntry, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
+import type { ClientAccount, ClientInstanceInfo, ClientPluginCatalogEntry, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
 import { WebApp } from "./WebApp";
 import { testSettings } from "../settings/settingsTestHarness";
 import { pluginEntry } from "../plugins/pluginTestHarness";
@@ -19,17 +19,13 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
-async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false) {
+async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false,
+  { pairing, host = null }: { pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"] } = {}) {
   let connections = 0;
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
   let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
-  let schemaRevision = "schema-one";
-  const report: ClientDiagnosticExport = { export_id: "report", epoch: "epoch", created_at: new Date().toISOString(),
-    expires_at: new Date(Date.now() + 600000).toISOString(), truncated: false, host_status: "omitted",
-    resource: { id: "report-resource", version: "one", kind: "file", name: "diagnostics.json", mime_type: "application/json",
-      size_bytes: 13, availability: "available", source_id: null, url: "https://shiori.example/api/resource/report" } };
   class Socket {
     static OPEN = 1;
     readyState = 1;
@@ -58,17 +54,14 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
       const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
         : request.method === "settings.read" ? testSettings()
         : request.method === "remote.status" ? { epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true, public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: "device", devices: [] }
-        : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host: null }
+        : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host }
+        : request.method === "instance.host.status" && host ? { available: true, host_ref: host.host_ref, host_epoch: host.host_epoch, update: null }
         : request.method === "plugins.catalog" ? { epoch: "epoch", generation: 1, revision: "revision", plugins }
-        : request.method === "plugin.config.read" ? { epoch: "epoch", generation: 1, candidate_ref: plugins[0]?.candidate_ref, plugin_id: plugins[0]?.plugin_id,
-          schema_revision: schemaRevision, config_revision: "config", status: "editable", reason: "", schema: { type: "object", properties: { retry: { type: "integer", title: "Retry" } } },
-          values: { retry: 10 }, protected_fields: [], atomic_fields: [] }
-        : request.method === "diagnostics.export" ? report
-        : request.method === "diagnostics.release" ? { released: true }
-        : request.method === "resources.describe" ? { resources: [report.resource] }
         : request.method === "roles.modelOptions" ? { registrations: [] }
         : request.method === "accounts.list" ? { accounts }
         : request.method === "accounts.delete" ? { account_id: account.id, account_version: account.account_version }
+        : request.method === "session.imageHistory" ? { role_id: "joye", session_key: "role:joye", epoch: "epoch", revision: 1,
+          media_items: [{ message_id: "msg", seq: 1, timestamp: null, media_items: [{ id: "image", version: "1", name: "photo.png", kind: "image", mime_type: "image/png", size_bytes: 40, availability: "available", source_id: null, url: "/api/resource/image", index: 0 }] }] }
         : request.method === "roles.tasks.list" ? { tasks: [] }
         : request.method === "memory.provider" ? { plugin_id: null, provider_revision: null, status: "disabled", error: "" }
         : request.method === "phone.conversations.list" ? { conversations: [] }
@@ -82,7 +75,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   const previous = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, PropertyDescriptor> = {
     location: { get: () => window.location }, history: { get: () => window.history }, WebSocket: { value: Socket },
-    fetch: { value: async (url: string) => url.includes("/api/resource/") ? new Response("{\"safe\":true}") : Response.json({ instance_id: "instance", device: { id: "device" } }) },
+    fetch: { value: pairing?.fetch ?? (async () => Response.json({ instance_id: "instance", device: { id: "device" } })) },
   };
   for (const [name, descriptor] of Object.entries(globals)) {
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -90,8 +83,8 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   }
   let installedHistory = false;
   function Browser() {
-    window.location.href = "https://shiori.example/";
     if (!installedHistory) {
+      window.location.href = `https://shiori.example/${pairing ? `#ticket=${pairing.ticket}` : ""}`;
       installedHistory = true;
       if (mobile) {
         // The selected native session is committed only after the candidate is authorized.
@@ -125,10 +118,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     return <WebApp />;
   }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, get connections() { return connections; }, changePluginSchema() {
-    schemaRevision = "replacement-schema";
-    deliverEvent({ type: "event", method: "plugin.config.updated", payload: { epoch: "epoch", candidate_ref: plugins[0]?.candidate_ref, schema_revision: schemaRevision, config_revision: "changed" }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
-  }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
+  return { view, methods, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
     accounts = next;
     deliverEvent({ type: "event", method: "accounts.updated", payload: { account_id: account.id }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
   }, async cleanup() {
@@ -174,7 +164,7 @@ test("the actual Web shell preserves chat and failed settings drafts across brow
   } finally { await h.cleanup(); }
 });
 
-test("Android presentation keeps the shared connection and chat draft through its native menu and role pages", async () => {
+test("Android presentation keeps the shared connection and chat draft through its native menu and role pages", async t => {
   const h = await mountWebShell([role], [], true);
   const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
@@ -185,24 +175,105 @@ test("Android presentation keeps the shared connection and chat draft through it
     assert.ok(document.querySelector('[aria-label="主要导航"]'));
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
     await changeInputValue(h.view.container.querySelector("textarea")!, "手机端保留的草稿");
-    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
-    assert.equal(window.history.state.tool, "menu");
-    assert.ok(document.querySelector("dialog[open]"));
-    await act(async () => { named("搜索消息").click(); await pause(); });
-    const searchInput = document.querySelector('dialog[open] input[aria-label="搜索角色或消息"]');
-    assert.ok(searchInput);
-    assert.equal(document.activeElement, searchInput);
-    await act(async () => { window.history.back(); await pause(); });
-    assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
-    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
-    await act(async () => named("模型与思考").click());
-    assert.equal(window.history.state.mobilePage, "role-model");
-    assert.ok(document.querySelector('[data-testid="role-model-section"]'));
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="返回角色详情"]')!.click());
+    const openFromDrawer = async (label: string) => {
+      await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
+      assert.equal(window.history.state.tool, "menu");
+      await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>("dialog[open] button")).find(button => button.textContent?.startsWith(label))!.click(); });
+    };
+    const back = async () => act(async () => { document.querySelector<HTMLButtonElement>('.client-chat [aria-label="返回"]')!.click(); await pause(); });
+    const systemBack = async () => {
+      await act(async () => { window.history.back(); await pause(); });
+      // Closing a registered overlay traverses its entry after the React effect cleanup.
+      await act(pause);
+    };
+    const sameChat = () => {
+      assert.equal(window.history.state.kind, "chat");
+      assert.equal(window.history.state.mobilePage, undefined);
+      assert.equal(window.history.state.roleId, "joye");
+      assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
+    };
+    // HappyDOM has no layout. Model a list taller than its viewport across real route remounts.
+    const list = () => h.view.container.querySelector<HTMLDivElement>(".conversation-list")!;
+    const proto = Object.getPrototypeOf(list());
+    t.mock.getter(proto, "scrollHeight", function (this: HTMLElement) { return this.matches(".conversation-list") ? 2000 : 0; });
+    t.mock.getter(proto, "clientHeight", function (this: HTMLElement) { return this.matches(".conversation-list") ? 500 : 0; });
+    await act(async () => { list().scrollTop = 300; list().dispatchEvent(new Event("scroll")); });
+    await openFromDrawer("角色详情");
+    await act(async () => named("模型").click());
+    await back();
     assert.equal(window.history.state.mobilePage, "role-overview");
-    await act(async () => named("和 Joye 聊聊").click());
-    assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
+    await back(); sameChat();
+    await openFromDrawer("模型");
+    assert.ok(document.querySelector('[data-testid="role-model-section"]'));
+    await back(); sameChat();
+    await openFromDrawer("搜索消息");
+    const searchInput = document.querySelector('.mobile-chat-tool-page input[aria-label="搜索角色或消息"]');
+    assert.ok(searchInput); assert.equal(document.activeElement, searchInput);
+    await systemBack(); sameChat();
+    await openFromDrawer("聊天相册");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="查看第 1 张图片"]')!.click());
+    assert.ok(document.querySelector('[aria-label="聊天图片放大预览"]'));
+    await systemBack();
+    assert.equal(window.history.state.mobilePage, "chat-gallery");
+    await back(); sameChat();
+    await openFromDrawer("当前状态");
+    assert.ok(document.querySelector('.mobile-chat-tool-page [aria-label="当下想法"]'));
+    await back(); sameChat();
+    assert.equal(list().scrollTop, 300, "returning from a tool restores the reading position");
+    await openFromDrawer("后台任务");
+    assert.ok(h.methods.includes("roles.tasks.list"));
+    await back(); sameChat();
+    await openFromDrawer("外部会话");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="旁听设置"]')!.click());
+    await systemBack();
+    assert.equal(window.history.state.mobilePage, "chat-phone");
+    assert.ok(document.querySelector('[aria-label="旁听设置"]'));
+    await back(); sameChat();
     assert.equal(h.connections, 1, "mobile navigation must not replace the shared connection or session owner");
+  } finally { await h.cleanup(); }
+});
+
+test("Android pairing keeps a rejected link available for retry and offers the native scanner", async () => {
+  const ticket = "expired-pairing-ticket";
+  const submissions: unknown[] = [];
+  const h = await mountWebShell([], [], true, { pairing: { ticket, fetch: async (url, options) => {
+    if (url === "/api/session") return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
+    assert.equal(url, "/api/pair");
+    submissions.push(JSON.parse(String(options?.body)));
+    return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
+  } } });
+  const submit = () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]');
+  try {
+    assert.ok(submit());
+    await changeInputValue(h.view.container.querySelector("input")!, "像素");
+    await act(async () => submit()!.click());
+    assert.ok(submit(), "the pairing form stays available when the session lookup is also offline");
+    assert.equal(document.querySelector('[aria-label="主要导航"]'), null);
+    await act(async () => submit()!.click());
+    assert.deepEqual(submissions, Array(2).fill({ name: "像素", ticket }));
+    assert.ok(submit(), "a rejected origin does not invalidate the link");
+    assert.equal(h.view.container.querySelector("input")?.value, "像素");
+    assert.ok(h.view.container.querySelector('[role="alert"]'));
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    assert.ok(h.methods.includes("openConnection"));
+  } finally { await h.cleanup(); }
+});
+
+test("Android recovers an issued device cookie when reading the pairing response fails", async () => {
+  let paired = false;
+  const h = await mountWebShell([role], [], true, { pairing: { ticket: "response-interrupted-ticket", fetch: async url => {
+    if (url === "/api/session") return paired
+      ? Response.json({ instance_id: "instance", device: { id: "device" } })
+      : new Response(null, { status: 401 });
+    assert.equal(url, "/api/pair");
+    assert.equal(paired, false, "a committed pairing is never submitted twice");
+    paired = true;
+    return new Response("{"); // Successful headers (including the cookie), incomplete JSON body.
+  } } });
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    assert.ok(h.methods.includes("connectionReady"));
+    assert.ok(document.querySelector('[aria-label="主要导航"]'));
   } finally { await h.cleanup(); }
 });
 
@@ -218,7 +289,7 @@ test("Android instance changes protect an unfinished model while ordinary settin
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
   const model = () => document.querySelector<HTMLInputElement>('[aria-label="模型"]');
   const home = async () => act(async () => { document.querySelector<HTMLButtonElement>('.mobile-settings-header [aria-label="返回"]')!.click(); await pause(); });
-  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("登录与切换实例"))!.click(); });
+  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.querySelector(".mobile-row-text > span")?.textContent === "账号")!.click(); });
   try {
     await act(async () => named("设置").click());
     await act(async () => named("模型与服务").click());
@@ -420,34 +491,23 @@ test("the browser exposes every shared domain and guards account and nested phon
   } finally { await h.cleanup(); }
 });
 
-test("Web About keeps the same diagnostic report across route changes and saves through this browser", async () => {
-  const h = await mountWebShell(), downloads: Array<{ name: string; href: string }> = [];
-  const prototype = h.view.window.HTMLAnchorElement.prototype, originalClick = prototype.click;
-  prototype.click = function () { downloads.push({ name: this.download, href: this.href }); };
-  const button = (text: string) => {
-    const item = Array.from(h.view.container.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === text);
-    assert.ok(item, `missing button ${text}`); return item;
-  };
+test("Web About keeps the Windows update card and contacts without instance management", async () => {
+  const h = await mountWebShell();
   try {
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
-    await act(async () => button("关于").click());
-    await act(async () => button("收集诊断报告").click());
-    assert.equal(h.methods.filter(method => method === "diagnostics.export").length, 1);
-    await act(async () => button("模型").click());
-    await act(async () => button("关于").click());
-    assert.ok(button("保存到当前设备"));
-    await act(async () => button("保存到当前设备").click());
-    assert.equal(downloads.length, 1);
-    assert.equal(downloads[0].name, "diagnostics.json");
-    assert.match(downloads[0].href, /^blob:/);
-    assert.match(h.view.container.textContent ?? "", /已发起浏览器下载/);
-    assert.equal(h.methods.filter(method => method === "diagnostics.export").length, 1);
-    assert.equal("miraDesktop" in h.view.window, false);
-  } finally { prototype.click = originalClick; await h.cleanup(); }
+    const route = Array.from(h.view.container.querySelectorAll("button")).find(item => item.textContent === "关于");
+    assert.ok(route);
+    await act(async () => route.click());
+    const about = h.view.container.querySelector('[data-testid="about-settings"]');
+    assert.ok(about);
+    assert.ok(about.querySelector('[aria-label="Windows 应用更新"]'));
+    assert.ok(about.querySelector('[aria-label="联系"]'));
+    assert.equal(about.querySelector('[aria-label="版本"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
+  } finally { await h.cleanup(); }
 });
 
-test("Web plugin details and exact config history share one overlay stack and preserve invalid drafts", async () => {
-  const plugin = { ...pluginEntry(), name: "Phone plugin", account_managed_schema: true };
+test("Web plugin management has no generic config action and preserves details and package confirmation history", async () => {
+  const plugin = { ...pluginEntry(), name: "Phone plugin" };
   const h = await mountWebShell([role], [plugin]);
   const named = (text: string) => { const item = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === text); assert.ok(item, text); return item; };
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
@@ -455,6 +515,7 @@ test("Web plugin details and exact config history share one overlay stack and pr
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
     await act(async () => named("插件").click());
     const row = h.view.container.querySelector('[data-plugin-row="candidate-a"]'); assert.ok(row);
+    assert.equal(row.querySelector('[aria-label="Phone plugin 通用配置"]'), null);
     await act(async () => row.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
     assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
     const detailHistoryLength = window.history.length;
@@ -475,56 +536,31 @@ test("Web plugin details and exact config history share one overlay stack and pr
     assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "browser Back consumes only the package confirmation entry");
     assert.equal(h.methods.includes("plugins.uninstall"), false);
     await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭插件详情"]')!.click(); await pause(); });
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Phone plugin 通用配置"]')!.click());
-    const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Retry"]');
-    assert.equal(input()?.value, "10", "account-managed actual schemas remain available in the browser");
-    assert.deepEqual(window.history.state.pluginConfig, { epoch: "epoch", candidateRef: "candidate-a", schemaRevision: "schema-one" });
-    await changeInputValue(input()!, "18.");
-    await act(async () => { window.history.back(); await pause(); });
-    assert.match(document.body.textContent ?? "", /未保存修改会被丢弃/);
-    await act(async () => named("取消").click());
-    assert.equal(input()?.value, "18.");
-    assert.equal(JSON.stringify(window.history.state).includes("18."), false);
-    await act(async () => { window.history.back(); await pause(); });
-    await act(async () => { named("放弃修改并离开").click(); await pause(); });
-    assert.equal(input(), null);
-    await act(async () => { window.history.forward(); await pause(); });
-    assert.equal(input()?.value, "10");
-    await act(async () => { window.history.back(); await pause(); });
-    await act(async () => h.changePluginSchema());
-    await act(async () => { window.history.forward(); await pause(); });
-    assert.equal(window.history.state.pluginConfig.schemaRevision, "schema-one");
-    assert.match(document.body.textContent ?? "", /配置结构已变化/);
-    assert.equal(h.methods.includes("plugin.config.patch"), false);
-    assert.equal("miraDesktop" in h.view.window, false);
+    assert.equal(window.history.state.settingsSection, "plugins");
+    assert.equal(window.history.state.pluginEntryRef, undefined);
   } finally { await h.cleanup(); }
 });
 
-test("Android plugin configuration returns one level for toolbar and system Back", async () => {
+test("Android plugin management keeps details, system Back and toolbar Back without a generic config action", async () => {
   const h = await mountWebShell([role], [{ ...pluginEntry(), name: "Phone plugin" }], true);
   const named = (text: string) => {
     const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text);
     assert.ok(button, text);
     return button;
   };
-  const clickConfig = () => document.querySelector<HTMLButtonElement>('[aria-label="Phone plugin 通用配置"]')!.click();
   const toolbarBack = () => document.querySelector<HTMLButtonElement>(".mobile-settings-header button")!.click();
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
   try {
     await act(async () => named("设置").click());
     await act(async () => named("插件管理").click());
     const list = window.history.state;
-    await act(async () => clickConfig());
-    await act(async () => { toolbarBack(); await pause(); });
-    assert.deepEqual(window.history.state, list, "toolbar Back restores the original plugin list entry");
-    await act(async () => clickConfig());
-    await changeInputValue(document.querySelector<HTMLInputElement>('[aria-label="Retry"]')!, "18.");
+    const row = document.querySelector('[data-plugin-row="candidate-a"]'); assert.ok(row);
+    assert.equal(row.querySelector('[aria-label="Phone plugin 通用配置"]'), null);
+    await act(async () => named("Phone plugin").click());
+    assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
     await act(async () => { window.history.back(); await pause(); });
-    await act(async () => { named("取消").click(); await pause(); });
-    assert.equal(document.querySelector<HTMLInputElement>('[aria-label="Retry"]')?.value, "18.");
-    await act(async () => { window.history.back(); await pause(); });
-    await act(async () => { named("放弃修改并离开").click(); await pause(); });
-    assert.deepEqual(window.history.state, list, "system Back restores the same list after guarded discard");
+    assert.deepEqual(window.history.state, list);
+    assert.equal(document.querySelector('[aria-label="关闭插件详情"]'), null);
     await act(async () => { toolbarBack(); await pause(); });
     assert.equal(window.history.state.mobilePage, "settings-home");
   } finally { await h.cleanup(); }
@@ -550,8 +586,36 @@ test("Android About checks the local UI bundle through the native updater", asyn
     await act(async () => named("关于 Shiori").click());
     const client = document.querySelector('[aria-label="Android 客户端"]');
     assert.match(client?.textContent ?? "", /1\.2\.3/);
+    assert.ok(document.querySelector('[aria-label="联系"]'));
+    assert.equal(document.querySelector('[aria-label="连接的实例"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
     assert.equal(document.querySelector('[aria-label="Windows 应用更新"]'), null, "there is no Windows host in this connection");
     await act(async () => named("检查界面更新").click());
     assert.match(client?.textContent ?? "", /下次启动 · bbbbbbbb/);
+  } finally { await h.cleanup(); }
+});
+
+test("Android About keeps remote update controls inert until their disclosure is opened", async () => {
+  const h = await mountWebShell([role], [], true, { host: { host_ref: "windows", host_epoch: "main", platform: "win32",
+    version: "0.8.0", available: true, capabilities: ["update.check"] } });
+  const button = (name: string) => {
+    const found = Array.from(h.view.container.querySelectorAll("button")).find(item => item.textContent?.trim() === name);
+    assert.ok(found, name);
+    return found;
+  };
+  try {
+    await act(() => button("设置").click());
+    await act(() => button("关于 Shiori").click());
+    const toggle = button("远程 Windows 应用更新");
+    const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    const update = panel?.querySelector('[aria-label="Windows 应用更新"]');
+    assert.ok(update);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(update.closest("[inert]"));
+    await act(() => toggle.click());
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(update.closest("[inert]"), null);
+    await act(() => toggle.click());
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(update.closest("[inert]"));
   } finally { await h.cleanup(); }
 });

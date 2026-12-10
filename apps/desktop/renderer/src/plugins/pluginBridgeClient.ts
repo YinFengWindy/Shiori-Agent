@@ -137,7 +137,6 @@ export type PluginSummary = {
   /** Resource grant for the plugin's single frontend entry. */
   frontend?: RuntimePluginFrontend;
   diagnostic: PluginDiagnostic | null;
-  hasConfigSchema: boolean;
   /** Services the plugin takes with `ctx.require`. Account plugins list `accounts`. */
   inject: string[];
   /** Static channel declarations, present even while the plugin is inactive. */
@@ -286,7 +285,7 @@ export function createPluginBridgeClient(invoke?: DesktopInvoke): PluginBridgeCl
         can_toggle: boolean; diagnostic: PluginDiagnostic | null;
         frontend_grant?: RuntimePluginFrontend;
         can_trust?: boolean; trusted?: boolean; trust_fingerprint?: string | null; content_fingerprint?: string | null; trust_directory?: string; trust_pending_restart?: boolean;
-        enabled: boolean; state: string; error: string; has_config_schema: boolean; supports_hot_unload: boolean;
+        enabled: boolean; state: string; error: string; supports_hot_unload: boolean;
         pending_renderer_kinds?: string[];
         inject?: string[]; channels: PluginChannelDeclarationPayload[]; category: PluginCategory;
         package_installed?: boolean; pending_operation?: PluginSummary["pendingOperation"]; pending_version?: string; package_operation_error?: string;
@@ -319,7 +318,6 @@ export function createPluginBridgeClient(invoke?: DesktopInvoke): PluginBridgeCl
         packageInstalled: item.package_installed,
         packageOperationError: item.package_operation_error,
         accountErrors: item.account_errors ?? [],
-        hasConfigSchema: item.has_config_schema,
         inject: item.inject ?? [],
         channels: item.channels.map(mapChannelDeclaration),
         category: item.category,

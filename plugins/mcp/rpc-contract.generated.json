@@ -4,6 +4,7 @@
   "methods": [
     "operations.cancel",
     "servers.delete",
+    "servers.edit",
     "servers.list",
     "servers.login",
     "servers.logout",
@@ -17,12 +18,17 @@
     {
       "name": "operations.cancel",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 33
+      "line": 34
     },
     {
       "name": "servers.delete",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
+    },
+    {
+      "name": "servers.edit",
+      "path": "plugins/mcp/backend/rpc.py",
+      "line": 22
     },
     {
       "name": "servers.list",
@@ -32,37 +38,37 @@
     {
       "name": "servers.login",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     },
     {
       "name": "servers.logout",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     },
     {
       "name": "servers.reconnect",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     },
     {
       "name": "servers.refresh",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     },
     {
       "name": "servers.save",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     },
     {
       "name": "servers.set_enabled",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     },
     {
       "name": "servers.test",
       "path": "plugins/mcp/backend/rpc.py",
-      "line": 32
+      "line": 33
     }
   ],
   "services": []

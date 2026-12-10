@@ -34,6 +34,14 @@ async def test_save_disconnect_and_delete_preserve_bot_owned_record(
                 "role_id": "mira",
             }
         ]
+        selected = {"account_id": "telegram:123", "role_id": "mira"}
+        assert await bots.credential(selected) == {"token": "123:secret"}
+        for owner in ({}, {"role_id": "other"}):
+            with pytest.raises(ValueError):
+                await bots.credential({"account_id": selected["account_id"], **owner})
+        with pytest.raises(ValueError, match="Token"):
+            await bots.save({**selected, "token": ""})
+        assert store.get("123")["token"] == "123:secret"
         with pytest.raises(ValueError, match="已添加"):
             await bots.save({"role_id": "mira", "token": "123:other"})
         await bots.disconnect({"account_id": "telegram:123", "role_id": "mira"})

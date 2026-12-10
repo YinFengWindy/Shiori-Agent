@@ -35,6 +35,7 @@ it("shows activation and routine setup without message monitoring or reset contr
   const routine = "本机配置 C:/plugin/client.ps1 C:/workspace/client.json";
   const client = createFakePluginClient({ call: async <T,>(method: string) => {
     requests.push(method);
+    if (method === "account.credential") return { webhook_key: "${GROK_TEST}" } as T;
     return { webhook_url: "https://example.test/hook", has_key: true, enabled: true, max_messages: 12, routine_config: routine,
       last_status: "Grok 已接收，等待回复", exchange_count: 12, verified: true } as T;
   } });
@@ -48,8 +49,12 @@ it("shows activation and routine setup without message monitoring or reset contr
     assert.match(document.body.textContent ?? "", /单次交流消息上限/);
     assert.doesNotMatch(document.body.textContent ?? "", /回程已验证|等待回程|等待回复|继续新一轮|12 \/ 12/);
     assert.equal(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Routine 配置内容"]')?.value, routine);
-    assert.equal(document.querySelector<HTMLInputElement>('input[type="password"]')?.value, "");
-    assert.deepEqual(requests, ["account.detail"]);
+    const key = document.querySelector<HTMLInputElement>('input[type="password"]');
+    assert.equal(key?.value, "${GROK_TEST}");
+    await act(async () => view.container.querySelector<HTMLButtonElement>('button[aria-label="显示密钥"]')?.click());
+    assert.equal(key?.type, "text");
+    assert.equal(key.value, "${GROK_TEST}");
+    assert.deepEqual(requests, ["account.detail", "account.credential"]);
   } finally {
     await view.cleanup();
     await client.dispose();

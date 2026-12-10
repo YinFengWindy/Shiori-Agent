@@ -2,6 +2,7 @@
   "plugin_id": "qqbot",
   "dependencies": [],
   "methods": [
+    "account.credential",
     "account.detail",
     "account.disconnect",
     "account.resolve",
@@ -11,6 +12,11 @@
   ],
   "registrations": [
     {
+      "name": "account.credential",
+      "path": "plugins/qqbot/backend/plugin.py",
+      "line": 52
+    },
+    {
       "name": "account.detail",
       "path": "plugins/qqbot/backend/plugin.py",
       "line": 46
@@ -18,22 +24,22 @@
     {
       "name": "account.disconnect",
       "path": "plugins/qqbot/backend/plugin.py",
-      "line": 53
+      "line": 56
     },
     {
       "name": "account.resolve",
       "path": "plugins/qqbot/backend/plugin.py",
-      "line": 55
+      "line": 58
     },
     {
       "name": "account.save",
       "path": "plugins/qqbot/backend/plugin.py",
-      "line": 52
+      "line": 55
     },
     {
       "name": "account.send",
       "path": "plugins/qqbot/backend/plugin.py",
-      "line": 54
+      "line": 57
     },
     {
       "name": "account.targets",

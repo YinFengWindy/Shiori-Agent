@@ -47,9 +47,8 @@ export function SettingsSavedIndicator({ phase, showPending = false }: {
 }
 
 /**
- * The 「已保存」 mark of a page that owns its autosave (the schema plugin
- * config page, a plugin's own settings section through
- * `host.ui.SettingsSavedStatus`), published in the settings page corner with
+ * The 「已保存」 mark for a plugin settings section using
+ * `host.ui.SettingsSavedStatus`, published in the settings page corner with
  * its queued/in-flight state, so every autosaved page reports alike.
  */
 export function SettingsSavedStatus({ phase }: HostSettingsSavedStatusProps) {

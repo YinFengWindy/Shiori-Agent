@@ -11,6 +11,7 @@ from desktop_bridge.runtime.apply import RuntimeApplyError, RuntimeApplyRejected
 from .settings_projection import (
     model_probe_payload,
     settings_snapshot,
+    stored_model_credential,
     structured_settings_write,
 )
 
@@ -43,6 +44,16 @@ async def handle_settings_request(
             return settings_snapshot(
                 owner.app.config, owner.settings.config_text, owner.app.generation
             )
+        if method == "models.credential.readLocal":
+            if payload["expected_epoch"] != PROCESS_EPOCH:
+                raise RuntimeApplyRejected("runtime_epoch_conflict", "后端已变化")
+            if payload["expected_generation"] != owner.app.generation:
+                raise RuntimeApplyRejected("runtime_generation_conflict", "配置已变化")
+            return {
+                "credential": stored_model_credential(
+                    owner.settings.config_text, payload["id"]
+                )
+            }
         if method == "settings.operation":
             return owner.settings.operation(
                 payload["operation_id"], payload["expected_epoch"]

@@ -623,3 +623,81 @@ async def test_manual_reconnect_supersedes_pending_source_retry(tmp_path, monkey
         release_retry.set()
         await asyncio.gather(retry, return_exceptions=True)
         await registry.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_private_editor_reads_only_selected_revision_and_manual_credentials(
+    tmp_path,
+):
+    from plugins.mcp.backend.models import McpConfigError
+
+    registry = McpServerRegistry(
+        tmp_path / "mcp.json", processes=_Processes(), registration=_Registration()
+    )
+    await registry.load_and_connect_all()
+    try:
+        await registry.add(
+            "local", ["program", "private-arg"], env={"KEY": "private-env"}
+        )
+        oauth = {
+            "client_id": "manual",
+            "client_secret": "${MCP_SECRET}",
+            "auth_method": "client_secret_basic",
+            "redirect_port": 43819,
+        }
+        snapshot = registry.save(
+            {
+                "server_id": "http",
+                "config": {
+                    "enabled": False,
+                    "transport": {"kind": "streamable_http", "auth": "oauth"},
+                },
+                "credentials": {
+                    "url": {
+                        "op": "replace",
+                        "value": "https://example.test/private-url",
+                    },
+                    "headers": {"op": "replace", "value": {"X-Key": "private-header"}},
+                    "oauth": {"op": "replace", "value": oauth},
+                },
+            }
+        )
+        selected = {
+            "instance_id": registry.instance_id,
+            "server_id": "http",
+            "expected_revision": 1,
+        }
+        assert registry.editor_credentials(selected) == {
+            "headers": {"X-Key": "private-header"},
+            "oauth": oauth,
+        }
+        assert registry.editor_credentials({**selected, "server_id": "local"}) == {
+            "env": {"KEY": "private-env"}
+        }
+        for value in (
+            "private-url",
+            "private-header",
+            "private-env",
+            "private-arg",
+            "${MCP_SECRET}",
+        ):
+            assert value not in json.dumps(snapshot)
+        for stale in (
+            {"instance_id": "old"},
+            {"expected_revision": 9},
+            {"expected_revision": None},
+            {"server_id": "absent"},
+        ):
+            with pytest.raises(McpConfigError):
+                registry.editor_credentials({**selected, **stale})
+        registry.delete("http", 1)
+        await registry.wait_operations()
+        with pytest.raises(McpConfigError):
+            registry.save(selected)
+        await registry.add("http", ["other-program"], env={"NEW": "other-private-env"})
+        with pytest.raises(McpConfigError):
+            registry.editor_credentials(selected)
+        with pytest.raises(McpConfigError):
+            registry.save(selected)
+    finally:
+        await registry.shutdown()

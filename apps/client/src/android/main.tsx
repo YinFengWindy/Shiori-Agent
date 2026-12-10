@@ -11,6 +11,8 @@ import '../mobile/mobile.css';
 import '../mobile/mobile-chat.css';
 import '../mobile/mobile-roles.css';
 import '../mobile/mobile-settings.css';
+import '../mobile/mobile-chat-tool-page.css';
+import '../mobile/mobile-chat-panels.css';
 
 document.documentElement.dataset.client='android';
 document.documentElement.dataset.style='cel';

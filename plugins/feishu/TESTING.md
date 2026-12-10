@@ -1,6 +1,6 @@
 # 独立运行 Python 测试
 
-将插件复制到 Shiori 仓库外；wheelhouse 放入当前构建的 `shiori_sdk-4.1.0` wheel。插件显式声明 `shiori-sdk>=4.0.0,<4.2.0` 与 lark-oapi、httpx、pydantic；测试依赖 `shiori-sdk[testing]>=4.0.0,<4.2.0` 与 Pillow，不安装宿主或旧 testkit。
+将插件复制到 Shiori 仓库外，并在 wheelhouse 中准备满足本插件版本约束的 `shiori_sdk` wheel。插件依赖 lark-oapi、httpx 和 pydantic，测试还使用 `shiori-sdk[testing]` 与 Pillow，不安装宿主或旧 testkit。
 
 在插件副本目录执行（将 `/path/to/wheelhouse` 替换为实际绝对路径）：
 

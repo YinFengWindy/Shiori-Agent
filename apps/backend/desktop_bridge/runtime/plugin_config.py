@@ -1,6 +1,6 @@
 """Plugin config schema channel: validate, merge into TOML, and hot-apply.
 
-Owns the ``plugin.config.get``/``plugin.config.set`` request bodies so
+Owns private get, set and patchLocal request bodies so
 ``ReloadableDesktopService`` only has to dispatch to it, not implement
 validation, TOML merging and the round-trip guard itself.
 """
@@ -134,11 +134,9 @@ class RuntimePluginConfig:
         publish_service,
     ):
         plugin_id = payload["plugin_id"]
-        persisted = {}
         private_result = {}
 
         def derive(current_text):
-            nonlocal persisted
             kernel = self._plugin_kernel()
             model = kernel.config_schemas.model_for(plugin_id) if kernel else None
             if model is None:
@@ -181,9 +179,6 @@ class RuntimePluginConfig:
         model_cls: type[BaseModel],
         plugin_id: str,
         values: dict[str, Any],
-        *,
-        preserve_raw: bool = False,
-        after_validation: Callable | None = None,
     ) -> tuple[dict[str, Any], Callable[[str], str]]:
         """Validates a table; returns what to persist and its guarded text merge."""
         try:
@@ -199,11 +194,7 @@ class RuntimePluginConfig:
                     include_url=False, include_context=False, include_input=False
                 ),
             ) from exc
-        if after_validation is not None:
-            after_validation(normalized)
-        # Public changes already derive from committed raw values. Preserve
-        # untouched fields exactly, including older opaque plugin-owned keys.
-        persisted = values if preserve_raw else _persisted_values(values, normalized)
+        persisted = _persisted_values(values, normalized)
 
         # 复用设置事务：定位-替换式合并 TOML 文本后走既有事务化落盘 + 热更新路径，
         # 不另起一套写盘逻辑（见 core/common/plugin_config_text.py）。

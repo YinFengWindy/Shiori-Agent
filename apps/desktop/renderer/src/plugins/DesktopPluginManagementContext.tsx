@@ -2,15 +2,11 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { PluginCatalogController } from "../../../../client/src/plugins/pluginCatalogController";
 import type { PluginTrustController } from "../../../../client/src/plugins/pluginTrustController";
 import type { PluginPackageController } from "../../../../client/src/plugins/pluginPackageController";
-import type { PluginConfigController, PluginConfigTarget } from "../../../../client/src/plugins/pluginConfigController";
-import type { ClientPluginCatalogEntry } from "../../../../client/src/api/responses.generated";
 
 type DesktopPluginOwners = {
   catalog: PluginCatalogController; trust: PluginTrustController; packages: PluginPackageController;
-  config: PluginConfigController; configTarget: PluginConfigTarget | null;
   selectedEntryRef: string | null;
   selectEntry(entryRef: string | null): Promise<void>;
-  openConfig(entry: ClientPluginCatalogEntry): Promise<void>;
 };
 const DesktopPluginManagementContext = createContext<DesktopPluginOwners | null>(null);
 

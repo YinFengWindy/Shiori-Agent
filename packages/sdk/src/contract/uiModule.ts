@@ -43,14 +43,13 @@ export type PluginNavPageSidebarComponentProps = PluginNavPageSidebarProps & Plu
 export type PluginSettingsSectionComponentProps = StandaloneSettingsSectionProps & PluginInjectedProps;
 
 /**
- * One plugin's settings.section contribution: either a schema auto-form or
- * a custom component. Registers as a single subtab under the built-in
- * 「插件」 section (issue #230) — nesting is exactly one level, so this
- * carries no `subsections` of its own.
+ * A plugin-authored settings page opened from the built-in plugin list.
  */
-export type PluginSettingsSectionContribution =
-  | { kind: "schema"; label: string }
-  | { kind: "component"; label: string; component: React.ComponentType<PluginSettingsSectionComponentProps> };
+export type PluginSettingsSectionContribution = {
+  kind: "component";
+  label: string;
+  component: React.ComponentType<PluginSettingsSectionComponentProps>;
+};
 
 /**
  * Props a plugin-authored role.assets panel receives: the base slot props plus
@@ -127,8 +126,7 @@ export type PluginNavPageContribution = {
  * The shape a plugin's `ui/index.tsx` default-exports to participate in
  * `settings.section`, `nav.page` and/or `role.assets`. A plugin id is required
  * (it scopes both its own RPC namespace and hot enable/disable filtering);
- * every slot is optional since a plugin may only need one, or a config-only
- * plugin may only need the schema form.
+ * each slot is optional.
  */
 export type PluginUiModule = {
   pluginId: string;

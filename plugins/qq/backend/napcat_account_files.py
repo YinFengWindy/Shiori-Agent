@@ -3,13 +3,49 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
+import stat
+import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from shiori_sdk.files.json import atomic_save_json
+
+
+def _remove_readonly(remove, name: str, error: BaseException) -> None:
+    # Windows marks the private profile's Documents folder read-only.
+    if getattr(error, "winerror", None) != 5 or remove not in (os.unlink, os.rmdir):
+        raise error
+    path = Path(name)
+    attrs = path.lstat().st_file_attributes
+    if (
+        not attrs & stat.FILE_ATTRIBUTE_READONLY
+        or attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise error
+    path.chmod(stat.S_IWRITE)
+    remove(name)
+
+
+def _remove_directory(directory: Path) -> None:
+    if not directory.exists():
+        return
+    # QQNT's mapped login logs can stay locked briefly after its job exits.
+    deadline = time.monotonic() + 3.0
+    while True:
+        try:
+            shutil.rmtree(directory, onexc=_remove_readonly)
+            return
+        except OSError as exc:
+            if (
+                getattr(exc, "winerror", None) not in {32, 33}
+                or time.monotonic() >= deadline
+            ):
+                raise
+            time.sleep(0.1)
 
 
 def _free_port() -> int:
@@ -144,12 +180,8 @@ class NapCatAccountFiles:
             Path("AppData/Local/QQ"),
             Path(".config/QQ"),
         ):
-            directory = profile / relative
-            if directory.exists():
-                shutil.rmtree(directory)
+            _remove_directory(profile / relative)
 
     def remove(self, ref: str) -> None:
         """Deletes the account's ports, NapCat config, login profile, and logs."""
-        directory = self.account_dir(ref)
-        if directory.exists():
-            shutil.rmtree(directory)
+        _remove_directory(self.account_dir(ref))

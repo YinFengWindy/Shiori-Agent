@@ -90,6 +90,8 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
                 )
                 if snapshot is not None:
                     self._ids[ref] = snapshot.record.id
+                    if config.deletion_pending:
+                        self._accounts.unregister(snapshot.record.id)
 
     @property
     def configuration_key(self) -> tuple[str, str]:
@@ -139,7 +141,9 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
     def _servable(self, ref: str) -> bool:
         """A registered account or a role-owned temporary login."""
         config = self._configs[ref]
-        return ref in self._ids or (not config.verified and bool(config.role_id))
+        return not config.deletion_pending and (
+            ref in self._ids or (not config.verified and bool(config.role_id))
+        )
 
     def _ref_for(self, account_id: str) -> str:
         try:
@@ -307,7 +311,12 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
             return
         config = self._configs.get(ref)
         # The account may have been deleted while fetching.
-        if config is None or ref not in self._ids or config.avatar == avatar:
+        if (
+            config is None
+            or ref not in self._ids
+            or config.deletion_pending
+            or config.avatar == avatar
+        ):
             return
         saved = replace(config, avatar=avatar)
         self._store.save({**self._configs, ref: saved})
@@ -326,6 +335,7 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
             raise KeyError("QQ 配置引用不存在")
         config = self._configs[ref]
         ensure_config_owner(config, role_id)
+        self._require_available(ref)
         return config
 
     async def start_login(self, ref: str, role_id: str) -> dict[str, str]:
@@ -342,6 +352,7 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
     async def disconnect(self, account_id: str) -> None:
         """Stops one socket and retains its saved QQ identity and credentials."""
         ref = self._ref_for(account_id)
+        self._require_available(ref)
         config = replace(self._configs[ref], auto_connect=False)
         self._store.save({**self._configs, ref: config})
         self._configs[ref] = config
@@ -399,7 +410,11 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
             raise KeyError("托管 QQ 配置引用不存在")
         return {
             "preparation": self._managed.preparation(),
-            "login": await self._managed.login_status(ref),
+            "login": (
+                {"phase": "stopped", "qrcode": "", "error": ""}
+                if self._configs[ref].deletion_pending
+                else await self._managed.login_status(ref)
+            ),
             "connection": self._states.get(ref, ("offline", ""))[0],
             "error": self._states.get(ref, ("offline", ""))[1],
             "account_id": self._ids.get(ref, ""),
@@ -409,6 +424,7 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
         """Refreshes the official NapCat login QR for this account."""
         if ref not in self._configs:
             raise KeyError("托管 QQ 配置引用不存在")
+        self._require_available(ref)
         return await self._managed.refresh_qrcode(ref)
 
     def _socket_for(self, account_id: str) -> OneBotSocket:
@@ -433,6 +449,12 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
         await self._check_online(ref, socket)
 
     async def _check_online(self, ref: str, socket: OneBotSocket) -> None:
+        def owns_live_socket() -> bool:
+            return (
+                self._sockets.get(ref) is socket
+                and not self._configs[ref].deletion_pending
+            )
+
         try:
             status = await socket.call("get_status")
             if not isinstance(status, dict) or status.get("online") is not True:
@@ -441,6 +463,8 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
                 identity = await socket.call("get_login_info")
             except OneBotError as exc:
                 raise OneBotAuthError(f"NapCat 登录身份查询失败: {exc}") from exc
+            if not owns_live_socket():
+                raise OneBotError("QQ 账号不在线")
             if (
                 not isinstance(identity, dict)
                 or qq_number(identity.get("user_id"), "登录 QQ 号")
@@ -448,12 +472,12 @@ class QQAccountsRuntime(QQAccountSettings, QQInboundAdapter, QQOutboundAdapter):
             ):
                 raise OneBotError("NapCat 当前 QQ 身份与账号记录不匹配")
         except Exception as exc:
-            if self._sockets.get(ref) is socket:
+            if owns_live_socket():
                 state = "login_required" if _is_auth_failure(exc) else "error"
                 self._states[ref] = (state, str(exc))
                 self._accounts.report(self._ids[ref], connection=state, error=str(exc))
             raise
-        if self._sockets.get(ref) is socket and self._states[ref][0] != "online":
+        if self._states[ref][0] != "online":
             self._states[ref] = ("online", "")
             self._accounts.report(
                 self._ids[ref], connection="online", capabilities=_CAPABILITIES
