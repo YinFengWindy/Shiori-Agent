@@ -3,7 +3,7 @@ import { siteText } from "../i18n";
 import { type Locale, type PageVersions, languageSwitchHref, localeHome } from "../i18n/locales";
 import SiteLayout from "../layouts/SiteLayout.astro";
 import { getPublishedPosts } from "../lib/blog";
-import { loadLatestRelease } from "../lib/changelog";
+import { latestDesktopRelease, loadChangelog } from "../lib/changelog";
 import { latestDate } from "../lib/pageUpdated";
 import { loaderImage } from "../lib/displayImage";
 import { appIconImage, loaderArtwork, socialPreviewImage } from "../lib/siteAssets";
@@ -33,7 +33,7 @@ import "../styles/showcase.css";
  * top bar shows, the pair in the bar takes over (header.css).
  *
  * The head describes the site, its publisher and the app as structured data
- * (#799), the app's version being the newest release this build read. The
+ * (#799), the app's version being the newest desktop release this build read. The
  * page is dated by the newer of that release and the newest post, the
  * changes a visitor would notice here.
  */
@@ -46,7 +46,7 @@ if (!Astro.site) throw new Error("astro.config.ts must set `site`: the home page
 const text = siteText(locale);
 const versions: PageVersions = { zh: localeHome("zh"), en: localeHome("en") };
 const languageHref = languageSwitchHref(locale, versions);
-const release = await loadLatestRelease();
+const release = latestDesktopRelease(await loadChangelog());
 const posts = await getPublishedPosts(locale);
 const updated = latestDate([release.publishedAt, ...posts.map((post) => post.data.date)]);
 const structuredDataJson = inlineJson(

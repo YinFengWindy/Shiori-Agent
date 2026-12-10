@@ -1,0 +1,66 @@
+name: Android APK release
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/android-release.yml
+      - apps/android/published-apk.json
+      - scripts/android-release/**
+  push:
+    tags: ["android-v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test scripts/android-release/prepare.test.mjs
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && !github.event.deleted && github.repository == 'YinFengWindy/Shiori-Agent'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '14742923'
+          packages: 'build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Verify published APK bytes, signer and package identity
+        run: node scripts/android-release/prepare.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/android-release" "$ANDROID_HOME/build-tools/36.0.0"
+      - name: Publish stable Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#android-v}"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
+            --title "Shiori Android $version" --notes "Android 安装包版本 $version。文件校验值见 SHA256SUMS.txt。" \
+            "$RUNNER_TEMP/android-release/Shiori-$version-release.apk" "$RUNNER_TEMP/android-release/SHA256SUMS.txt"
+
+  # Releases made with GITHUB_TOKEN do not trigger the site's release: published workflow.
+  redeploy-site:
+    needs: publish
+    permissions: {}
+    uses: ./.github/workflows/site-redeploy-on-release.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}

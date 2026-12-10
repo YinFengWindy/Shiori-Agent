@@ -319,13 +319,9 @@ export function loadChangelog(): Promise<ChangelogEntry[]> {
   return loaded;
 }
 
-/**
- * The newest published release of this build (`loadChangelog`, the same
- * fetch): the home page's structured data names its version, and pages date
- * themselves by it (#799).
- */
-export async function loadLatestRelease(): Promise<ChangelogEntry> {
-  const [latest] = await loadChangelog();
-  if (!latest) throw new Error(`no published release of ${CHANGELOG_REPOSITORY}`);
+/** Select the newest Windows release from the chronological, cross-platform changelog. */
+export function latestDesktopRelease(entries: readonly ChangelogEntry[]): ChangelogEntry {
+  const latest = entries.find((entry) => /^v\d+\.\d+\.\d+$/.test(entry.version));
+  if (!latest) throw new Error(`no published desktop release of ${CHANGELOG_REPOSITORY}`);
   return latest;
 }
