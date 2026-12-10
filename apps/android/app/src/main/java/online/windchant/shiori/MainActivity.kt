@@ -197,7 +197,7 @@ class MainActivity : Activity() {
                 instance.open(target, selected)
                 if (resumed) instance.resume()
             } catch (_: RuntimeException) {
-                browserFailed(instance, "无法打开此实例，请检查 Android System WebView 后重试。")
+                browserFailed(instance, "无法打开此实例，请检查 Android System WebView 后重试。", needsWebViewUpdate = true)
             }
         }
     }
@@ -216,7 +216,7 @@ class MainActivity : Activity() {
         cancelBar = null
     }
 
-    internal fun browserFailed(instance: InstanceBrowser, error: String) {
+    internal fun browserFailed(instance: InstanceBrowser, error: String, needsWebViewUpdate: Boolean = false) {
         if (instance !== sessions.visible) {
             if (instance === sessions.current) deferredOrigin = ConnectionTarget(instance.origin)
             sessions.forget(instance)
@@ -224,7 +224,7 @@ class MainActivity : Activity() {
         }
         cancelFileOperations()
         sessions.forget(instance)
-        showConnection(error)
+        showConnection(error, needsWebViewUpdate)
     }
 
     fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {

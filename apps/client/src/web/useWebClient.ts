@@ -21,7 +21,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
   const [identity, setIdentity] = useState({ instanceId: "", deviceId: "" });
   const authorization = useMemo(() => createWebAuthorization(), []);
   const media = authorization.media;
-  const [pairToken, setPairToken] = useState(() => {
+  const [pairToken] = useState(() => {
     const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket") ?? location.hash.slice(1);
     if (location.hash) history.replaceState(null, "", location.pathname);
     return ticket;
@@ -55,7 +55,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     return () => { off(); store.disconnect(); connection.close(); };
   }, [connection, store]);
   useEffect(() => () => files.dispose(), [files]);
-  async function connect() {
+  async function connect(pairingMessage = "") {
     const generation = authorization.advance();
     store.disconnect(); connection.close(); setStatus("connecting"); setAuthError("");
     try {
@@ -93,7 +93,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
       if (error instanceof ClientApiError && error.code === "unauthorized") {
         const previouslyAuthorized = Boolean(authorization.scope);
         clearAuthorization(); setStatus("pairing");
-        if (!previouslyAuthorized) { setAuthError(""); return; }
+        if (!previouslyAuthorized) { setAuthError(pairingMessage); return; }
       } else setStatus("offline");
       report(error);
     }
@@ -110,13 +110,16 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     setAuthError("");
     try {
       await publicJson("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: pairToken, name }) });
-      await connect();
     } catch (error) {
-      if (error instanceof ClientApiError && error.code === "unauthorized") {
-        setPairToken("");
-        setAuthError("配对链接已失效，请使用电脑端新生成的二维码。");
-      } else report(error);
+      // A cookie may already have been issued. Read the session before asking for another scan.
+      // The pairing endpoint also returns 401 for a rejected origin, so keep the ticket for retry.
+      const message = error instanceof ClientApiError && error.code === "unauthorized"
+        ? "配对未获授权。请确认电脑地址，或在电脑端生成新的配对二维码。"
+        : error instanceof Error ? error.message : String(error);
+      await connect(message);
+      return;
     }
+    await connect();
   }
   return {
     status, authError, services, files, ...identity, media, pairToken, pair, connect, lifetime,

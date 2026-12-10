@@ -20,7 +20,7 @@ export function MobilePairingPage({ host, hasTicket, name, busy, error, onName, 
     </header>
     <div className="mobile-pairing-content">
       <p className="mobile-pairing-host">电脑地址 <strong>{host}</strong></p>
-      <ClientNotice tone="error" message={error} />
+      <ClientNotice tone="error" message={error} action={hasTicket ? { label: "重新扫码", busy, run: onChooseInstance } : undefined} />
       {hasTicket ? <form onSubmit={event => {
         event.preventDefault();
         if (!busy && name.trim()) onLogin();

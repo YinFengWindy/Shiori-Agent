@@ -207,7 +207,7 @@ test("Android presentation keeps the shared connection and chat draft through it
   } finally { await h.cleanup(); }
 });
 
-test("Android pairing retries a temporary failure but discards a rejected link and returns to native login", async () => {
+test("Android pairing keeps a rejected link available for retry and offers the native scanner", async () => {
   const ticket = "expired-pairing-ticket";
   const submissions: unknown[] = [];
   const h = await mountWebShell([], [], true, { ticket, fetch: async (url, options) => {
@@ -223,10 +223,28 @@ test("Android pairing retries a temporary failure but discards a rejected link a
     assert.ok(submit(), "a temporary network failure keeps the name and ticket for retry");
     await act(async () => submit()!.click());
     assert.deepEqual(submissions, Array(2).fill({ name: "我的手机", ticket }));
-    assert.equal(submit(), null, "an invalid ticket cannot be resubmitted");
+    assert.ok(submit(), "a rejected origin does not invalidate the link");
     assert.ok(h.view.container.querySelector('[role="alert"]'));
-    await act(async () => h.view.container.querySelector<HTMLButtonElement>(".mobile-pairing-content button")!.click());
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     assert.ok(h.methods.includes("openConnection"));
+  } finally { await h.cleanup(); }
+});
+
+test("Android recovers an issued device cookie when reading the pairing response fails", async () => {
+  let paired = false;
+  const h = await mountWebShell([role], [], true, { ticket: "response-interrupted-ticket", fetch: async url => {
+    if (url === "/api/session") return paired
+      ? Response.json({ instance_id: "instance", device: { id: "device" } })
+      : new Response(null, { status: 401 });
+    assert.equal(url, "/api/pair");
+    assert.equal(paired, false, "a committed pairing is never submitted twice");
+    paired = true;
+    return new Response("{"); // Successful headers (including the cookie), incomplete JSON body.
+  } });
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    assert.ok(h.methods.includes("connectionReady"));
+    assert.ok(document.querySelector('[aria-label="主要导航"]'));
   } finally { await h.cleanup(); }
 });
 
