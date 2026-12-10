@@ -6,7 +6,6 @@ import { ClientNavigationProvider, useClientNavigation } from "../../../../clien
 import { createPluginTrustController } from "../../../../client/src/plugins/pluginTrustController";
 import { createPluginPackageController } from "../../../../client/src/plugins/pluginPackageController";
 import { createInstanceController } from "../../../../client/src/instance/instanceController";
-import { createDiagnosticsController } from "../../../../client/src/diagnostics/diagnosticsController";
 import { pluginEntry, pluginHarness, testCatalog } from "../../../../client/src/plugins/pluginTestHarness";
 import { testHost } from "../../../../client/src/roles/roleTestHarness";
 import { DesktopInstanceProvider } from "../settings/DesktopInstanceContext";
@@ -36,7 +35,6 @@ async function fixture(untrusted = false) {
   const harness = await pluginHarness([row(), other]);
   const trust = createPluginTrustController(harness.services, harness.catalog);
   const host = testHost(), packages = createPluginPackageController(harness.services, host, harness.catalog), instance = createInstanceController(harness.services);
-  const diagnostics = createDiagnosticsController(harness.services, host, instance);
   const view = await mountTestComponent(null, { windowGlobals: { miraDesktop: {
     applicationSessionId: async () => "native-management", onEvent: () => () => undefined,
     invoke: async ({ method }: { method: string }) => {
@@ -54,7 +52,7 @@ async function fixture(untrusted = false) {
   function Root() {
     const [selectedEntryRef, select] = useState<string | null>(null);
     const navigation = useClientNavigation({ lifetime: "test", editorSources: sources });
-    return <ClientNavigationProvider navigation={navigation}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}>
+    return <ClientNavigationProvider navigation={navigation}><DesktopInstanceProvider owner={instance}>
       <DesktopPluginManagementProvider owners={{ catalog: harness.catalog, trust, packages, selectedEntryRef,
         selectEntry: async entryRef => { await navigation.request({ retainedEditors: packages.retainedEditors(), commit() { select(entryRef); } }); },
       }}>
@@ -64,7 +62,7 @@ async function fixture(untrusted = false) {
     </DesktopInstanceProvider></ClientNavigationProvider>;
   }
   return { ...harness, view, row, other, nativeOpens, render: () => view.render(<Root />), grant: () => { trusted = true; },
-    cleanup: async () => { await view.cleanup(); trust.dispose(); packages.dispose(); diagnostics.dispose(); instance.dispose(); harness.catalog.dispose(); resetPluginEnabledStateForTests(); pluginUiRegistry.unregisterSettingsSubsection("plugins", "demo"); } };
+    cleanup: async () => { await view.cleanup(); trust.dispose(); packages.dispose(); instance.dispose(); harness.catalog.dispose(); resetPluginEnabledStateForTests(); pluginUiRegistry.unregisterSettingsSubsection("plugins", "demo"); } };
 }
 
 test("only the matching candidate opens the plugin-owned settings", async () => {

@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useId, useState } from "react";
 import { AndroidUpdateCard } from "../android/AndroidUpdateCard";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
+import { SettingsDisclosure, SettingsDisclosureToggle } from "../settings/SettingsDisclosure";
 import { SettingsPage } from "../settings/SettingsPage";
 import type { SettingsPageController } from "../settings/useSettingsPageController";
 import { IdentityPage } from "../identities/IdentityPage";
@@ -9,9 +10,10 @@ import { SettingsPageLayout } from "../settings/SettingsPageLayout";
 import { RemoteAccessPage } from "../access/RemoteAccessPage";
 import type { RemoteAccessController } from "../access/remoteAccessController";
 import type { WebSettingsSection } from "./webHistory";
+import { HostUpdateCard } from "../about/HostUpdateCard";
+import { useInstanceState } from "../instance/useInstance";
 import { AboutSettingsPage } from "../about/AboutSettingsPage";
 import type { InstanceController } from "../instance/instanceController";
-import type { DiagnosticsController } from "../diagnostics/diagnosticsController";
 import { PluginManagementPage } from "../plugins/PluginManagementPage";
 import type { PluginCatalogController } from "../plugins/pluginCatalogController";
 import type { PluginPackageController } from "../plugins/pluginPackageController";
@@ -20,11 +22,10 @@ import { isMobileClient } from "../mobile/MobileUI";
 import { MobileSettingsHeader, MobileSettingsWorkspace } from "../mobile/MobileSettingsWorkspace";
 
 /** Browser navigation surrounds the same complete settings sections as Windows. */
-export function WebSettingsWorkspace({ controller, access, instance, diagnostics, catalog, packages, trust, selectedEntryRef, onSelectEntry, section, onSection, onBack, mobileHome, onOpenConnection }: {
+export function WebSettingsWorkspace({ controller, access, instance, catalog, packages, trust, selectedEntryRef, onSelectEntry, section, onSection, onBack, mobileHome, onOpenConnection }: {
   controller: SettingsPageController;
   access: RemoteAccessController;
   instance: InstanceController;
-  diagnostics: DiagnosticsController;
   catalog: PluginCatalogController;
   packages: PluginPackageController;
   trust: PluginTrustController;
@@ -48,7 +49,9 @@ export function WebSettingsWorkspace({ controller, access, instance, diagnostics
   );
   const content = section === "identities" ? <SettingsPageLayout>{header}<IdentityPage /></SettingsPageLayout>
     : section === "access" ? <SettingsPageLayout>{header}<RemoteAccessPage owner={access} deviceFirst={mobile} /></SettingsPageLayout>
-    : section === "about" ? <SettingsPageLayout>{header}<AboutSettingsPage instance={instance} diagnostics={diagnostics} clientVersion={null} deviceUpdate={mobile ? <AndroidUpdateCard /> : undefined} /></SettingsPageLayout>
+    : section === "about" ? <SettingsPageLayout>{header}<AboutSettingsPage>
+      {mobile ? <MobileAboutUpdates instance={instance} /> : <HostUpdateCard owner={instance} />}
+    </AboutSettingsPage></SettingsPageLayout>
     : section === "plugins" ? <SettingsPageLayout>{header}
       <PluginManagementPage catalog={catalog} packages={packages} instance={instance} selectedEntryRef={selectedEntryRef}
         onSelectEntry={onSelectEntry}
@@ -56,4 +59,25 @@ export function WebSettingsWorkspace({ controller, access, instance, diagnostics
     </SettingsPageLayout>
     : <SettingsPage controller={controller} section={section} header={header} />;
   return mobile ? <div className="mobile-settings-feature">{content}</div> : content;
+}
+
+function MobileAboutUpdates({ instance }: { instance: InstanceController }) {
+  const { info } = useInstanceState(instance);
+  return <>
+    <AndroidUpdateCard />
+    {info?.host?.available && <RemoteUpdateDisclosure instance={instance} />}
+  </>;
+}
+
+function RemoteUpdateDisclosure({ instance }: { instance: InstanceController }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <div className="grid gap-2.5">
+    <SettingsDisclosureToggle open={open} controls={id} onToggle={() => setOpen(current => !current)}>
+      远程 Windows 应用更新
+    </SettingsDisclosureToggle>
+    <SettingsDisclosure open={open} id={id}>
+      <HostUpdateCard owner={instance} />
+    </SettingsDisclosure>
+  </div>;
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import React, { act } from "react";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
-import type { ClientAccount, ClientDiagnosticExport, ClientPluginCatalogEntry, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
+import type { ClientAccount, ClientInstanceInfo, ClientPluginCatalogEntry, ClientRole, ClientSessionSnapshot } from "../api/responses.generated";
 import { WebApp } from "./WebApp";
 import { testSettings } from "../settings/settingsTestHarness";
 import { pluginEntry } from "../plugins/pluginTestHarness";
@@ -20,16 +20,12 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
 async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false,
-  pairing?: { ticket: string; fetch: typeof fetch }) {
+  { pairing, host = null }: { pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"] } = {}) {
   let connections = 0;
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
   let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
-  const report: ClientDiagnosticExport = { export_id: "report", epoch: "epoch", created_at: new Date().toISOString(),
-    expires_at: new Date(Date.now() + 600000).toISOString(), truncated: false, host_status: "omitted",
-    resource: { id: "report-resource", version: "one", kind: "file", name: "diagnostics.json", mime_type: "application/json",
-      size_bytes: 13, availability: "available", source_id: null, url: "https://shiori.example/api/resource/report" } };
   class Socket {
     static OPEN = 1;
     readyState = 1;
@@ -58,11 +54,9 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
       const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
         : request.method === "settings.read" ? testSettings()
         : request.method === "remote.status" ? { epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true, public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: "device", devices: [] }
-        : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host: null }
+        : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host }
+        : request.method === "instance.host.status" && host ? { available: true, host_ref: host.host_ref, host_epoch: host.host_epoch, update: null }
         : request.method === "plugins.catalog" ? { epoch: "epoch", generation: 1, revision: "revision", plugins }
-        : request.method === "diagnostics.export" ? report
-        : request.method === "diagnostics.release" ? { released: true }
-        : request.method === "resources.describe" ? { resources: [report.resource] }
         : request.method === "roles.modelOptions" ? { registrations: [] }
         : request.method === "accounts.list" ? { accounts }
         : request.method === "accounts.delete" ? { account_id: account.id, account_version: account.account_version }
@@ -81,7 +75,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   const previous = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, PropertyDescriptor> = {
     location: { get: () => window.location }, history: { get: () => window.history }, WebSocket: { value: Socket },
-    fetch: { value: pairing?.fetch ?? (async (url: string) => url.includes("/api/resource/") ? new Response("{\"safe\":true}") : Response.json({ instance_id: "instance", device: { id: "device" } })) },
+    fetch: { value: pairing?.fetch ?? (async () => Response.json({ instance_id: "instance", device: { id: "device" } })) },
   };
   for (const [name, descriptor] of Object.entries(globals)) {
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -242,12 +236,12 @@ test("Android presentation keeps the shared connection and chat draft through it
 test("Android pairing keeps a rejected link available for retry and offers the native scanner", async () => {
   const ticket = "expired-pairing-ticket";
   const submissions: unknown[] = [];
-  const h = await mountWebShell([], [], true, { ticket, fetch: async (url, options) => {
+  const h = await mountWebShell([], [], true, { pairing: { ticket, fetch: async (url, options) => {
     if (url === "/api/session") return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
     assert.equal(url, "/api/pair");
     submissions.push(JSON.parse(String(options?.body)));
     return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
-  } });
+  } } });
   const submit = () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]');
   try {
     assert.ok(submit());
@@ -267,7 +261,7 @@ test("Android pairing keeps a rejected link available for retry and offers the n
 
 test("Android recovers an issued device cookie when reading the pairing response fails", async () => {
   let paired = false;
-  const h = await mountWebShell([role], [], true, { ticket: "response-interrupted-ticket", fetch: async url => {
+  const h = await mountWebShell([role], [], true, { pairing: { ticket: "response-interrupted-ticket", fetch: async url => {
     if (url === "/api/session") return paired
       ? Response.json({ instance_id: "instance", device: { id: "device" } })
       : new Response(null, { status: 401 });
@@ -275,7 +269,7 @@ test("Android recovers an issued device cookie when reading the pairing response
     assert.equal(paired, false, "a committed pairing is never submitted twice");
     paired = true;
     return new Response("{"); // Successful headers (including the cookie), incomplete JSON body.
-  } });
+  } } });
   try {
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     assert.ok(h.methods.includes("connectionReady"));
@@ -497,30 +491,19 @@ test("the browser exposes every shared domain and guards account and nested phon
   } finally { await h.cleanup(); }
 });
 
-test("Web About keeps the same diagnostic report across route changes and saves through this browser", async () => {
-  const h = await mountWebShell(), downloads: Array<{ name: string; href: string }> = [];
-  const prototype = h.view.window.HTMLAnchorElement.prototype, originalClick = prototype.click;
-  prototype.click = function () { downloads.push({ name: this.download, href: this.href }); };
-  const button = (text: string) => {
-    const item = Array.from(h.view.container.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === text);
-    assert.ok(item, `missing button ${text}`); return item;
-  };
+test("Web About keeps the Windows update card and contacts without instance management", async () => {
+  const h = await mountWebShell();
   try {
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
-    await act(async () => button("关于").click());
-    await act(async () => button("收集诊断报告").click());
-    assert.equal(h.methods.filter(method => method === "diagnostics.export").length, 1);
-    await act(async () => button("模型").click());
-    await act(async () => button("关于").click());
-    assert.ok(button("保存到当前设备"));
-    await act(async () => button("保存到当前设备").click());
-    assert.equal(downloads.length, 1);
-    assert.equal(downloads[0].name, "diagnostics.json");
-    assert.match(downloads[0].href, /^blob:/);
-    assert.match(h.view.container.textContent ?? "", /已发起浏览器下载/);
-    assert.equal(h.methods.filter(method => method === "diagnostics.export").length, 1);
-    assert.equal("miraDesktop" in h.view.window, false);
-  } finally { prototype.click = originalClick; await h.cleanup(); }
+    const route = Array.from(h.view.container.querySelectorAll("button")).find(item => item.textContent === "关于");
+    assert.ok(route);
+    await act(async () => route.click());
+    const about = h.view.container.querySelector('[data-testid="about-settings"]');
+    assert.ok(about);
+    assert.ok(about.querySelector('[aria-label="Windows 应用更新"]'));
+    assert.ok(about.querySelector('[aria-label="联系"]'));
+    assert.equal(about.querySelector('[aria-label="版本"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
+  } finally { await h.cleanup(); }
 });
 
 test("Web plugin management has no generic config action and preserves details and package confirmation history", async () => {
@@ -603,8 +586,36 @@ test("Android About checks the local UI bundle through the native updater", asyn
     await act(async () => named("关于 Shiori").click());
     const client = document.querySelector('[aria-label="Android 客户端"]');
     assert.match(client?.textContent ?? "", /1\.2\.3/);
+    assert.ok(document.querySelector('[aria-label="联系"]'));
+    assert.equal(document.querySelector('[aria-label="连接的实例"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
     assert.equal(document.querySelector('[aria-label="Windows 应用更新"]'), null, "there is no Windows host in this connection");
     await act(async () => named("检查界面更新").click());
     assert.match(client?.textContent ?? "", /下次启动 · bbbbbbbb/);
+  } finally { await h.cleanup(); }
+});
+
+test("Android About keeps remote update controls inert until their disclosure is opened", async () => {
+  const h = await mountWebShell([role], [], true, { host: { host_ref: "windows", host_epoch: "main", platform: "win32",
+    version: "0.8.0", available: true, capabilities: ["update.check"] } });
+  const button = (name: string) => {
+    const found = Array.from(h.view.container.querySelectorAll("button")).find(item => item.textContent?.trim() === name);
+    assert.ok(found, name);
+    return found;
+  };
+  try {
+    await act(() => button("设置").click());
+    await act(() => button("关于 Shiori").click());
+    const toggle = button("远程 Windows 应用更新");
+    const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    const update = panel?.querySelector('[aria-label="Windows 应用更新"]');
+    assert.ok(update);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(update.closest("[inert]"));
+    await act(() => toggle.click());
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(update.closest("[inert]"), null);
+    await act(() => toggle.click());
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(update.closest("[inert]"));
   } finally { await h.cleanup(); }
 });

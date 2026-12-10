@@ -79,7 +79,7 @@ HTTP origin 必须与配置匹配；代理头只说明传输方式，不代表�
 
 Web build 位于源码树 `apps/client/dist`；源码开发运行 `pnpm --filter shiori-client build`，完整桌面 `build` 也包含这一步。PyInstaller 将其放入 `client-web`，安装包校验路径为 `resources/runtime/_internal/client-web/index.html` 和 `assets/`。缺失构建明确返回 503，不退回旧配对页。Windows 本地 renderer 随安装包加载，不依赖 Tunnel。这些路径说明构建方式，不代表已经检查过当前安装包或真人设备。
 
-当前业务 API 版本为 7，普通 WebSocket transport 为 1；后端与 Web build 不兼容时会明确报错，应更新/重建匹配页面。Electron 与后端之间的私有 native protocol 1 是另一条主进程能力通道，不交给手机或普通 renderer。手机“关于”中的版本和更新状态来自实际连接的 Windows 宿主；重启与安装更新需要页面中的明确确认，不表示手机浏览器能调用任意本机 IPC。
+当前业务 API 版本为 7，普通 WebSocket transport 为 1；后端与 Web build 不兼容时会明确报错，应更新/重建匹配页面。Electron 与后端之间的私有 native protocol 1 是另一条主进程能力通道，不交给手机或普通 renderer。手机浏览器的“关于”页展示 Windows 宿主的更新卡和联系方式。Android 客户端优先展示本机界面更新，连接到 Windows 宿主时可展开其更新卡。安装 Windows 更新需要确认目标版本和活动中断。
 
 ## 发送确认与恢复
 

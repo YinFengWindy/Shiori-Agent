@@ -33,6 +33,12 @@ async function setup() {
 test("instance reads accept a lower updater revision only when its actual main epoch changed", async () => {
   const { owner, next, services } = await setup();
   try {
+    const stale = owner.refreshHost();
+    (await next("instance.host.status")).ok(hostStatus("main-1", 7));
+    await stale;
+    assert.equal(owner.getSnapshot().host?.update?.revision, 8);
+    assert.equal(owner.getSnapshot().hostLoading, false);
+
     const old = owner.refreshHost(), oldRead = await next("instance.host.status");
     const fresh = owner.refresh();
     (await next("instance.info")).ok(info("epoch", "main-2"));
@@ -114,5 +120,21 @@ test("unknown main operations cannot be recovered from another Windows applicati
     assert.equal(freshCheck.payload.expected_host_epoch, "main-2");
     freshCheck.ok(hostStatus("main-2", 2));
     assert.equal(await checkingNewHost, true);
+  } finally { owner.dispose(); }
+});
+
+test("resync releases an invalidated host read even if the replacement instance read fails", async () => {
+  const { owner, next, services } = await setup();
+  try {
+    const stale = owner.refreshHost(), status = await next("instance.host.status");
+    services.sessions.receive({ method: "runtime.applied", connection_id: "connection", epoch: "epoch", watermark: 2,
+      payload: { epoch: "epoch", generation: 2, changed: true } });
+    (await next("instance.info")).reject(new Error("timeout"));
+    status.ok(hostStatus());
+    assert.equal(await stale, false);
+    assert.equal(owner.getSnapshot().hostLoading, false);
+    const retry = owner.refreshHost();
+    (await next("instance.host.status")).ok(hostStatus());
+    assert.equal(await retry, true);
   } finally { owner.dispose(); }
 });

@@ -46,7 +46,6 @@ import { useAccountsController } from "../accounts/useAccounts";
 import { useRemoteAccessController } from "../access/useRemoteAccess";
 import { useInstanceController } from "../instance/useInstance";
 import { HostActionConfirmation } from "../instance/HostActionConfirmation";
-import { useDiagnosticsController } from "../diagnostics/useDiagnostics";
 import { usePluginCatalogController, usePluginTrustController } from "../plugins/usePluginCatalog";
 import { PluginTrustDialog } from "../plugins/PluginTrustDialog";
 import { usePluginPackageController } from "../plugins/usePluginPackage";
@@ -83,7 +82,6 @@ export function WebApp() {
   const accounts = useAccountsController(client.services, client.status === "ready");
   const access = useRemoteAccessController(client.services, client.status === "ready");
   const instance = useInstanceController(client.services, client.status === "ready");
-  const diagnostics = useDiagnosticsController(client.services, host, instance);
   const catalog = usePluginCatalogController(client.services, client.status === "ready");
   const trust = usePluginTrustController(client.services, catalog);
   const packages = usePluginPackageController(client.services, host, catalog);
@@ -140,7 +138,7 @@ export function WebApp() {
         <PluginTrustDialog owner={trust} />
         <PluginPackageDialogs owner={packages} />
         <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
-          settings={settings} access={access} instance={instance} diagnostics={diagnostics} catalog={catalog} packages={packages} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} onOpenConnection={openConnection} />
+          settings={settings} access={access} instance={instance} catalog={catalog} packages={packages} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} onOpenConnection={openConnection} />
         <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前页面"
           description={`${navigation.confirmation?.label ?? ""}的未保存修改会被丢弃。${navigation.confirmation?.unknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`} confirmLabel="放弃修改并离开"
           busy={navigation.confirmation?.busy} confirmDisabled={navigation.confirmation?.pending} onClose={navigation.cancelLeave}
@@ -152,14 +150,13 @@ export function WebApp() {
   </ClientApplicationProvider>;
 }
 
-function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, access, instance, diagnostics, catalog, packages, trust, rememberedSettingsSection, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors, onOpenConnection }: {
+function WebWorkspace({ client, view, routes, editor, creation, assets, exporting, settings, access, instance, catalog, packages, trust, rememberedSettingsSection, onboarding, accounts, tasksOwner, phoneOwner, retainedPhonePeers, retainedEditors, onOpenConnection }: {
   client: WebClient; view: WebViewState; routes: ReturnType<typeof useWebNavigation>;
   editor: ReturnType<typeof useRoleEditor>; creation: ReturnType<typeof useRoleCreation>;
   assets: ReturnType<typeof useRoleAssets>; exporting: ReturnType<typeof useRoleCardExport>;
   settings: ReturnType<typeof useSettingsPageController>;
   access: ReturnType<typeof useRemoteAccessController>;
   instance: ReturnType<typeof useInstanceController>;
-  diagnostics: ReturnType<typeof useDiagnosticsController>;
   catalog: ReturnType<typeof usePluginCatalogController>;
   packages: ReturnType<typeof usePluginPackageController>;
   trust: ReturnType<typeof usePluginTrustController>;
@@ -293,7 +290,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                 <button type="button" className={iconButtonClass} aria-label="打开设置" onClick={openSettings}><Gear /></button>
                 <button type="button" className={iconButtonClass} aria-label="重新连接后端" onClick={() => void chat.connect()}><ArrowClockwise /></button>
               </nav> : null}
-              {view.kind === "settings" ? <WebSettingsWorkspace controller={settings} access={access} instance={instance} diagnostics={diagnostics}
+              {view.kind === "settings" ? <WebSettingsWorkspace controller={settings} access={access} instance={instance}
                 catalog={catalog} packages={packages} trust={trust} selectedEntryRef={view.pluginEntryRef ?? null}
                 onSelectEntry={entryRef => { if (entryRef) routes.openPluginEntry(entryRef); else routes.closePluginEntry(); }}
                 section={view.settingsSection ?? "models"} onSection={settingsSection => { void routes.openView({ ...view, mobilePage: undefined, settingsSection, pluginEntryRef: undefined }); }}
