@@ -104,3 +104,57 @@ async def test_deleted_managed_account_disconnects_and_purges_only_its_data(tmp_
     assert "token-aa" not in store.path.read_text(encoding="utf-8")
     assert store.load()["bb"].expected_uin == "202"
     assert accounts.reports == []
+
+
+@pytest.mark.asyncio
+async def test_listed_qq_account_stays_readable_while_purge_runs_and_after_failure(
+    monkeypatch, tmp_path
+):
+    store = QQAccountsStore(tmp_path)
+    store.save(
+        {
+            "aa": QQConnectionConfig(
+                "aa",
+                "ws://127.0.0.1:3001",
+                "secret",
+                expected_uin="101",
+                role_id="mira",
+                verified=True,
+            )
+        }
+    )
+    accounts = FakeAccounts("qq")
+    runtime = QQAccountsRuntime(
+        store, accounts, processes=FakeProcesses(), http=FakeHttp()
+    )
+    await runtime.load()
+    account_id = next(iter(accounts.records))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def locked_profile(ref):
+        entered.set()
+        await release.wait()
+        raise PermissionError("profile in use")
+
+    await runtime.disconnect_account("aa")
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime._managed, "delete", locked_profile)
+        purge = asyncio.create_task(runtime.purge_account("aa"))
+        try:
+            await entered.wait()
+            assert runtime.settings(account_id)["account"]["connection"] == "offline"
+        finally:
+            release.set()
+            with pytest.raises(PermissionError, match="profile in use"):
+                await purge
+
+    assert runtime.settings(account_id)["account"]["ref"] == "aa"
+    assert "aa" in store.load()
+    assert not accounts.records[account_id].runtime_active
+    with pytest.raises(ValueError, match="重试删除"):
+        await runtime.start_login("aa", "mira")
+    await runtime.disconnect_account("aa")
+    await runtime.purge_account("aa")
+    assert not store.load()
+    with pytest.raises(KeyError, match="QQ 账号不存在"):
+        runtime.settings(account_id)
