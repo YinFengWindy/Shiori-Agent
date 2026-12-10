@@ -25,7 +25,7 @@ const row: ClientAccount = {
   response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: true },
 };
 function button(text: string) {
-  const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text);
+  const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text || item.getAttribute("aria-label") === text);
   assert.ok(found, `Missing button: ${text}`); return found;
 }
 async function setup(accounts: ClientAccount[] = [row]) {
@@ -125,6 +125,6 @@ test("account deletion preserves confirmation after a known rejection and refres
     await act(async () => success.ok({ account_id: row.id, account_version: row.account_version }));
     await act(async () => (await h.next("accounts.list")).ok({ accounts: [] }));
     assert.equal(h.owner.getSnapshot().selected, null);
-    assert.match(h.view.container.textContent ?? "", /暂无账号/);
+    assert.match(h.view.container.textContent ?? "", /暂无可用渠道/);
   } finally { await h.cleanup(); }
 });
