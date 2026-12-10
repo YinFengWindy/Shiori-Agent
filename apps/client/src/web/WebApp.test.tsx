@@ -26,7 +26,6 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   let deliverEvent: (event: unknown) => void;
   let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
-  let schemaRevision = "schema-one";
   const report: ClientDiagnosticExport = { export_id: "report", epoch: "epoch", created_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 600000).toISOString(), truncated: false, host_status: "omitted",
     resource: { id: "report-resource", version: "one", kind: "file", name: "diagnostics.json", mime_type: "application/json",
@@ -61,9 +60,6 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
         : request.method === "remote.status" ? { epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true, public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: "device", devices: [] }
         : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host: null }
         : request.method === "plugins.catalog" ? { epoch: "epoch", generation: 1, revision: "revision", plugins }
-        : request.method === "plugin.config.read" ? { epoch: "epoch", generation: 1, candidate_ref: plugins[0]?.candidate_ref, plugin_id: plugins[0]?.plugin_id,
-          schema_revision: schemaRevision, config_revision: "config", status: "editable", reason: "", schema: { type: "object", properties: { retry: { type: "integer", title: "Retry" } } },
-          values: { retry: 10 }, protected_fields: [], atomic_fields: [] }
         : request.method === "diagnostics.export" ? report
         : request.method === "diagnostics.release" ? { released: true }
         : request.method === "resources.describe" ? { resources: [report.resource] }
@@ -128,10 +124,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     return <WebApp />;
   }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, get connections() { return connections; }, changePluginSchema() {
-    schemaRevision = "replacement-schema";
-    deliverEvent({ type: "event", method: "plugin.config.updated", payload: { epoch: "epoch", candidate_ref: plugins[0]?.candidate_ref, schema_revision: schemaRevision, config_revision: "changed" }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
-  }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
+  return { view, methods, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
     accounts = next;
     deliverEvent({ type: "event", method: "accounts.updated", payload: { account_id: account.id }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
   }, async cleanup() {
@@ -530,8 +523,8 @@ test("Web About keeps the same diagnostic report across route changes and saves 
   } finally { prototype.click = originalClick; await h.cleanup(); }
 });
 
-test("Web plugin details and exact config history share one overlay stack and preserve invalid drafts", async () => {
-  const plugin = { ...pluginEntry(), name: "Phone plugin", account_managed_schema: true };
+test("Web plugin management has no generic config action and preserves details and package confirmation history", async () => {
+  const plugin = { ...pluginEntry(), name: "Phone plugin" };
   const h = await mountWebShell([role], [plugin]);
   const named = (text: string) => { const item = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === text); assert.ok(item, text); return item; };
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
@@ -539,6 +532,7 @@ test("Web plugin details and exact config history share one overlay stack and pr
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开设置"]')!.click());
     await act(async () => named("插件").click());
     const row = h.view.container.querySelector('[data-plugin-row="candidate-a"]'); assert.ok(row);
+    assert.equal(row.querySelector('[aria-label="Phone plugin 通用配置"]'), null);
     await act(async () => row.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
     assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
     const detailHistoryLength = window.history.length;
@@ -559,56 +553,31 @@ test("Web plugin details and exact config history share one overlay stack and pr
     assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "browser Back consumes only the package confirmation entry");
     assert.equal(h.methods.includes("plugins.uninstall"), false);
     await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭插件详情"]')!.click(); await pause(); });
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Phone plugin 通用配置"]')!.click());
-    const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Retry"]');
-    assert.equal(input()?.value, "10", "account-managed actual schemas remain available in the browser");
-    assert.deepEqual(window.history.state.pluginConfig, { epoch: "epoch", candidateRef: "candidate-a", schemaRevision: "schema-one" });
-    await changeInputValue(input()!, "18.");
-    await act(async () => { window.history.back(); await pause(); });
-    assert.match(document.body.textContent ?? "", /未保存修改会被丢弃/);
-    await act(async () => named("取消").click());
-    assert.equal(input()?.value, "18.");
-    assert.equal(JSON.stringify(window.history.state).includes("18."), false);
-    await act(async () => { window.history.back(); await pause(); });
-    await act(async () => { named("放弃修改并离开").click(); await pause(); });
-    assert.equal(input(), null);
-    await act(async () => { window.history.forward(); await pause(); });
-    assert.equal(input()?.value, "10");
-    await act(async () => { window.history.back(); await pause(); });
-    await act(async () => h.changePluginSchema());
-    await act(async () => { window.history.forward(); await pause(); });
-    assert.equal(window.history.state.pluginConfig.schemaRevision, "schema-one");
-    assert.match(document.body.textContent ?? "", /配置结构已变化/);
-    assert.equal(h.methods.includes("plugin.config.patch"), false);
-    assert.equal("miraDesktop" in h.view.window, false);
+    assert.equal(window.history.state.settingsSection, "plugins");
+    assert.equal(window.history.state.pluginEntryRef, undefined);
   } finally { await h.cleanup(); }
 });
 
-test("Android plugin configuration returns one level for toolbar and system Back", async () => {
+test("Android plugin management keeps details, system Back and toolbar Back without a generic config action", async () => {
   const h = await mountWebShell([role], [{ ...pluginEntry(), name: "Phone plugin" }], true);
   const named = (text: string) => {
     const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text);
     assert.ok(button, text);
     return button;
   };
-  const clickConfig = () => document.querySelector<HTMLButtonElement>('[aria-label="Phone plugin 通用配置"]')!.click();
   const toolbarBack = () => document.querySelector<HTMLButtonElement>(".mobile-settings-header button")!.click();
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
   try {
     await act(async () => named("设置").click());
     await act(async () => named("插件管理").click());
     const list = window.history.state;
-    await act(async () => clickConfig());
-    await act(async () => { toolbarBack(); await pause(); });
-    assert.deepEqual(window.history.state, list, "toolbar Back restores the original plugin list entry");
-    await act(async () => clickConfig());
-    await changeInputValue(document.querySelector<HTMLInputElement>('[aria-label="Retry"]')!, "18.");
+    const row = document.querySelector('[data-plugin-row="candidate-a"]'); assert.ok(row);
+    assert.equal(row.querySelector('[aria-label="Phone plugin 通用配置"]'), null);
+    await act(async () => named("Phone plugin").click());
+    assert.ok(document.querySelector('[aria-label="关闭插件详情"]'));
     await act(async () => { window.history.back(); await pause(); });
-    await act(async () => { named("取消").click(); await pause(); });
-    assert.equal(document.querySelector<HTMLInputElement>('[aria-label="Retry"]')?.value, "18.");
-    await act(async () => { window.history.back(); await pause(); });
-    await act(async () => { named("放弃修改并离开").click(); await pause(); });
-    assert.deepEqual(window.history.state, list, "system Back restores the same list after guarded discard");
+    assert.deepEqual(window.history.state, list);
+    assert.equal(document.querySelector('[aria-label="关闭插件详情"]'), null);
     await act(async () => { toolbarBack(); await pause(); });
     assert.equal(window.history.state.mobilePage, "settings-home");
   } finally { await h.cleanup(); }

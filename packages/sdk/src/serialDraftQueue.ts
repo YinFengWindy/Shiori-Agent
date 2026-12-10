@@ -1,6 +1,6 @@
 /**
- * Status of one draft's save lifecycle, shared by the host settings pages,
- * the schema plugin config page and `usePrivateAutosave`, so every autosaved
+ * Status of one draft's save lifecycle, shared by host settings pages
+ * and `usePrivateAutosave`, so every autosaved
  * page drives the same 「已保存」 indicator (`host.ui.SettingsSavedStatus`).
  * The host's `settings/settingsPageTypes.ts` re-exports it under its
  * historical name, `SettingsSavePhase`.

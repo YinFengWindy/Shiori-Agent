@@ -90,22 +90,6 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
         method: MethodPolicy(
             concurrency=Concurrency.READ_ONLY,
             admission_exempt=True,
-            handler=Handler.PLUGIN_CONFIG,
-        )
-        for method in ("plugin.config.read", "plugin.config.operation")
-    },
-    **{
-        method: MethodPolicy(
-            concurrency=Concurrency.SETTINGS_APPLY,
-            admission_exempt=True,
-            handler=Handler.PLUGIN_CONFIG,
-        )
-        for method in ("plugin.config.patch", "plugin.config.patchLocal")
-    },
-    **{
-        method: MethodPolicy(
-            concurrency=Concurrency.READ_ONLY,
-            admission_exempt=True,
             handler=Handler.SETTINGS,
         )
         for method in ("settings.read", "settings.operation", "models.removalPlan")
@@ -162,12 +146,14 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
         admission_exempt=True,
         handler=Handler.PLUGIN_CONFIG,
     ),
-    "plugin.config.set": MethodPolicy(
-        # 写入复用设置事务自己的串行锁，语义与 runtime.apply 一致
-        concurrency=Concurrency.SETTINGS_APPLY,
-        admission_exempt=True,
-        handler=Handler.PLUGIN_CONFIG,
-    ),
+    **{
+        method: MethodPolicy(
+            concurrency=Concurrency.SETTINGS_APPLY,
+            admission_exempt=True,
+            handler=Handler.PLUGIN_CONFIG,
+        )
+        for method in ("plugin.config.set", "plugin.config.patchLocal")
+    },
     "plugins.list": MethodPolicy(
         concurrency=Concurrency.READ_ONLY,
         admission_exempt=True,

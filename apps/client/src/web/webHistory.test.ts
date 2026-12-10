@@ -239,17 +239,18 @@ test("account history accepts only scoped existing incarnations and strips desti
   again.unregister(); h.owner.dispose();
 });
 
-test("plugin history strips unrelated settings targets and rejects missing schema identity", async () => {
-  const h = harness(), pluginConfig = { epoch: "epoch", candidateRef: "candidate", schemaRevision: "schema" };
-  await h.owner.openView({ ...webRoleListView(), kind: "settings", settingsSection: "plugins", pluginConfig });
-  assert.deepEqual(h.history.state.pluginConfig, pluginConfig);
-  await h.owner.openView({ ...h.view, settingsSection: "about" });
-  assert.equal(h.view.pluginConfig, undefined);
-  assert.equal(Object.hasOwn(h.history.state, "pluginConfig"), false);
-  await h.owner.openView({ ...webRoleListView(), kind: "settings", settingsSection: "plugins", pluginConfig });
-  h.owner.pop({ ...h.history.state, pluginConfig: { ...pluginConfig, schemaRevision: "" } });
-  assert.deepEqual(h.view, webRoleListView());
-  assert.equal(Object.hasOwn(h.history.state, "pluginConfig"), false);
+test("Back restores a legacy plugin config entry as the plugin list and removes its obsolete target", async () => {
+  const h = harness();
+  const list: WebViewState = { ...webRoleListView(), kind: "settings", settingsSection: "plugins" };
+  await h.owner.openView(list);
+  const listEntry = h.history.state;
+  h.history.replaceState({ ...listEntry, pluginConfig: { epoch: "epoch", candidateRef: "candidate", schemaRevision: "old-schema" } }, "");
+  await h.owner.openView({ ...list, settingsSection: "about" });
+  h.history.back(); await h.pump();
+  assert.deepEqual(h.view, list);
+  assert.deepEqual(h.history.state, listEntry);
+  h.history.go(1); await h.pump();
+  assert.equal(h.view.settingsSection, "about");
   h.owner.dispose();
 });
 

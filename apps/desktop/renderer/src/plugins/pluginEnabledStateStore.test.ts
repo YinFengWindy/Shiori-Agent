@@ -81,7 +81,7 @@ describe("pluginEnabledStateStore", () => {
       events.push(`list ${calls}`);
       const plugin: PluginSummary = {
         id: "demo", candidateId: "workspace/demo", source: "workspace", directory: "workspace/demo", name: "demo", version: "1.0.0", description: "",
-        enabled: calls === 1, canToggle: true, state: calls === 1 ? "ACTIVE" : "DISABLED", error: "", diagnostic: null, hasConfigSchema: false, inject: [], channels: [], category: "feature", supportsHotUnload: true,
+        enabled: calls === 1, canToggle: true, state: calls === 1 ? "ACTIVE" : "DISABLED", error: "", diagnostic: null, inject: [], channels: [], category: "feature", supportsHotUnload: true,
         pendingRendererKinds: [],
         frontend: calls === 1 ? { pluginId: "demo", entry: "granted", css: [], exports: ["ui"] } : undefined,
       };
@@ -118,7 +118,7 @@ describe("pluginEnabledStateStore", () => {
   it("shares one stable full roster across equal host refreshes and publishes real changes", async () => {
     const plugin: PluginSummary = {
       id: "one", candidateId: "workspace/one", source: "workspace", directory: "workspace/one", name: "One", version: "1", description: "",
-      enabled: false, canToggle: true, state: "DISABLED", error: "", diagnostic: null, hasConfigSchema: false,
+      enabled: false, canToggle: true, state: "DISABLED", error: "", diagnostic: null,
       inject: [], channels: [], category: "feature", supportsHotUnload: true, pendingRendererKinds: [],
     };
     const client = { listPlugins: async () => [structuredClone(plugin)] };

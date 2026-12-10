@@ -81,9 +81,7 @@ class ClientPluginCatalogEntry(ClientPluginTarget):
     diagnostic: ClientPluginDiagnostic | None
     channels: list[ClientPluginChannel]
     dependencies: list[ClientPluginDependency]
-    has_config_schema: bool
     has_custom_entry: bool
-    account_managed_schema: bool
     can_uninstall: bool
     can_update: bool
     pending: ClientPluginPending | None

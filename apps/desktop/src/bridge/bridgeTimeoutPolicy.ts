@@ -18,7 +18,7 @@ export function bridgeRequestTimeoutMs(method: string, requestedTimeoutMs?: numb
   // Account cleanup may wait on a plugin's disconnect and purge. Role deletion
   // awaits the same cleanup before deleting the role and its session.
   if (method === "accounts.delete" || method === "roles.delete") return null;
-  if (method === "plugin.config.patchLocal" || method === "plugin.config.patch" || method === "plugins.enable" || method === "plugins.trust.confirm" || method === "plugins.packages.uninstall" || method === "plugins.packages.confirm") return null;
+  if (method === "plugin.config.patchLocal" || method === "plugins.enable" || method === "plugins.trust.confirm" || method === "plugins.packages.uninstall" || method === "plugins.packages.confirm") return null;
   if (method === "plugins.packages.preview" || method === "plugins.packages.cancel" || method === "remote.configure" || method === "remote.devices.revoke" || method === "diagnostics.export"
     || method === "instance.host.update.check" || method === "instance.host.update.install" || method === "instance.host.backend.restart" || method === "instance.host.application.relaunch") return null;
   if (method === "settings.apply" || method === "runtime.apply" || method === "plugin.config.set" || method === "plugins.trust" || method === "chat.context.compact" || method === "plugins.communication.services.call") return null;

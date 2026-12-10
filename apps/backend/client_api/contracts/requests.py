@@ -20,7 +20,7 @@ from pydantic.json_schema import SkipJsonSchema
 from .roles import ROLE_REQUEST_MODELS
 from .settings import SETTINGS_REQUEST_MODELS
 
-CLIENT_API_VERSION = 7
+CLIENT_API_VERSION = 8
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
 
 

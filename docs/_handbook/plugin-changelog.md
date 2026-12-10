@@ -2,6 +2,11 @@
 
 SDK 源版本是 `packages/sdk/python/shiori_sdk/_version.py`。现行自定义 A.B.C 规则中，A 是代际、B 可破坏、C 是同一 A.B 线内的兼容更新；详见 [版本规则](../decisions/2026-11-05-sdk-version-policy.md)。这里只记定版变更，不设 Unreleased 批次。4.0 及更早条目保留其发布时的历史约定。
 
+## 4.2.0
+
+- **破坏性变更**：`PluginUiModule.settingsSection` 仅接受 `{ kind: "component", label, component }`。原先注册 `kind: "schema"` 的插件若需要设置页，改为提供自己的组件；无需设置页则删除该注册。仅声明 `config_model` 不会创建设置入口。后端配置模型和插件的 `host.config` 读写契约不变。
+- manifest 保持 `api: 4`。新插件默认声明 `sdk: ">=4.2.0 <4.3.0"`，Python 与 frontend peer 使用对应的显式范围。现有插件先核对 UI 注册，再更新兼容声明。
+
 ## 4.1.3
 
 - 前端构建支持本地 `?url` 静态资源及 `?worker&url` 独立 Worker。内置构建资源由 `shiori-plugin://host/assets/` 的固定目录提供；外部插件继续按 token、路径与已批准内容快照校验。

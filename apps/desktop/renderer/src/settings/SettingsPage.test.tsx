@@ -21,7 +21,6 @@ import { useRemoteAccessController } from "../../../../client/src/access/useRemo
 import { DesktopAccessProvider } from "./DesktopAccessContext";
 import { usePluginCatalogController, usePluginTrustController } from "../../../../client/src/plugins/usePluginCatalog";
 import { usePluginPackageController } from "../../../../client/src/plugins/usePluginPackage";
-import { usePluginConfigController } from "../../../../client/src/plugins/usePluginConfig";
 import { DesktopPluginManagementProvider } from "../plugins/DesktopPluginManagementContext";
 import { pluginEntry, testCatalog } from "../../../../client/src/plugins/pluginTestHarness";
 import { refreshPluginEnabledState, resetPluginEnabledStateForTests } from "../plugins/pluginEnabledStateStore";
@@ -42,9 +41,9 @@ function SettingsPage({ bridgeReady, ...props }: Omit<ComponentProps<typeof Sett
   const diagnostics = useDiagnosticsController(services, host, instance);
   const access = useRemoteAccessController(services, bridgeReady && props.section === "mobile-access");
   const catalog = usePluginCatalogController(services, bridgeReady && props.section === "plugins"), trust = usePluginTrustController(services, catalog);
-  const packages = usePluginPackageController(services, host, catalog), config = usePluginConfigController(services, catalog);
-  return <ClientApplicationProvider services={services}><ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}><DesktopAccessProvider owner={access}><DesktopPluginManagementProvider owners={{ catalog, trust, packages, config, configTarget: null, selectedEntryRef: null,
-    selectEntry: async () => { throw new Error("unused details"); }, openConfig: async () => { throw new Error("unused generic config"); } }}><SettingsControllerProvider controller={controller}>
+  const packages = usePluginPackageController(services, host, catalog);
+  return <ClientApplicationProvider services={services}><ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}><DesktopAccessProvider owner={access}><DesktopPluginManagementProvider owners={{ catalog, trust, packages, selectedEntryRef: null,
+    selectEntry: async () => { throw new Error("unused details"); } }}><SettingsControllerProvider controller={controller}>
     <SettingsView {...props} controller={controller} />
   </SettingsControllerProvider></DesktopPluginManagementProvider></DesktopAccessProvider></DesktopInstanceProvider></ClientHostProvider></ClientApplicationProvider>;
 }
@@ -81,7 +80,7 @@ async function stubPluginsListBridge(plugins: Array<Record<string, unknown>> = o
       invoke: async ({ method }: { method: string }) => {
         assert.ok(method === "plugins.list" || method === "plugins.catalog");
         const payload = method === "plugins.list" ? { plugins: plugins.map(plugin => ({ ...plugin, candidate_ref: `candidate-${plugin.id}`, trust_ref: `trust-${plugin.id}` })) }
-          : testCatalog(plugins.map(plugin => ({ ...pluginEntry(`candidate-${plugin.id}`), trust_ref: `trust-${plugin.id}`, plugin_id: String(plugin.id), name: String(plugin.name), enabled: Boolean(plugin.enabled), state: String(plugin.state), trusted: true, can_trust: false, has_config_schema: Boolean(plugin.has_config_schema) })));
+          : testCatalog(plugins.map(plugin => ({ ...pluginEntry(`candidate-${plugin.id}`), trust_ref: `trust-${plugin.id}`, plugin_id: String(plugin.id), name: String(plugin.name), enabled: Boolean(plugin.enabled), state: String(plugin.state), trusted: true, can_trust: false })));
         return { id: "1", type: "response", method, error: null, payload };
       },
     },
@@ -142,7 +141,7 @@ test("the plugin route places every discovered row inside the settings scroll ar
         return {
           id: "1", type: "response", method, error: null,
           payload: testCatalog(Array.from({ length: 16 }, (_, index) => ({ ...pluginEntry(`candidate-${index}`),
-            plugin_id: `plugin-${index}`, name: `Plugin ${index}`, enabled: true, state: "ACTIVE", can_trust: false, has_config_schema: false }))),
+            plugin_id: `plugin-${index}`, name: `Plugin ${index}`, enabled: true, state: "ACTIVE", can_trust: false }))),
         };
       },
     },
@@ -183,7 +182,7 @@ test("issue #230 AC 2 (restyle #362): a nested plugin page opens from its row's 
     pluginId: "qqbot", Component: () => <div data-testid="qqbot-settings">QQBot 配置</div>,
   });
   const view = await mountTestComponent(null);
-  await stubPluginsListBridge([pluginRow("novelai", "NovelAI"), pluginRow("qqbot", "QQBot"), { ...pluginRow("plain", "Plain"), has_config_schema: false }]);
+  await stubPluginsListBridge([pluginRow("novelai", "NovelAI"), pluginRow("qqbot", "QQBot"), pluginRow("plain", "Plain")]);
   try {
     let selected: [string, string] | null = null;
     const render = (activeSubsections: Record<string, string>) => view.render(
@@ -202,9 +201,13 @@ test("issue #230 AC 2 (restyle #362): a nested plugin page opens from its row's 
     assert.ok(view.container.querySelector('[role="switch"]'), "default subsection (已安装) shows the plugin management list");
     const settingsButton = view.container.querySelector<HTMLButtonElement>('[aria-label="NovelAI 设置"]');
     assert.ok(settingsButton, "a plugin with a settings page gets a 设置 action on its row");
-    assert.equal(view.container.querySelector('[aria-label="Plain 设置"]'), null);
+    assert.equal(view.container.querySelector('[aria-label="Plain 设置"]'), null, "a schema alone cannot register a settings page");
     await act(async () => settingsButton.click());
     assert.deepEqual(selected, ["plugins", "novelai"]);
+
+    await render({ plugins: "plain" });
+    assert.ok(view.container.querySelector('[role="switch"]'), "a remembered schema-only subsection restores the list");
+    assert.deepEqual(selected, ["plugins", "list"]);
 
     await render({ plugins: "novelai" });
     assert.ok(view.container.querySelector('[data-testid="novelai-settings"]'), "expected the nested plugin's own component to render");

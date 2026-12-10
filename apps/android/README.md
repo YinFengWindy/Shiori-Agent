@@ -55,7 +55,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 ## 客户端资源更新
 
-`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。API 7 的客户端只接受 API 7 更新，破坏性 API、原生接口或存储变更需要新 APK。APK 0.1.2（code 3）使用 runtime 2，要求客户端提供登录成功确认。runtime 1 的已暂存资源和更新清单不能进入此兼容线。桥接协议版本仍为 1。
+`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。APK 0.1.3（code 4）使用 runtime 2 / API 8 / storage 1。API 7 客户端需安装新 APK 才能连接 API 8 后端。runtime 2 仍要求客户端确认登录成功。桥接协议版本仍为 1。
 
 原生端访问独立静态更新源的签名 `latest.json`，使用固定 RSA PKCS#1 v1.5 / SHA-256 验证原始 payload 字节。验证完整 ZIP 的长度、SHA-256、全部路径、文件数、实际解压字节数与 CRC 后，才把资源写为待应用状态。ZIP 直接按条目读取，绝不解压到文件系统。发布序号的最高记录不会因本地回退下降；相同序号只允许完全相同的签名 payload。网络请求不接受来自页面的 URL、不跟随重定向，也不使用业务配对凭据。
 

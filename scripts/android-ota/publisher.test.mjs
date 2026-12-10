@@ -6,18 +6,19 @@ import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {runArchiveTool, verifyArchive, ROOT} from './archive.mjs';
-import {archiveKey, discoveryKey, releaseKey, sealEnvelope, verifyEnvelope, sha256} from './protocol.mjs';
+import {archiveKey, discoveryKey, loadConfig, releaseKey, sealEnvelope, verifyEnvelope, sha256} from './protocol.mjs';
 import {publishRelease, republishRelease} from './publisher.mjs';
 
 const {privateKey, publicKey} = generateKeyPairSync('rsa', {modulusLength: 3072});
 const signingKey = privateKey.export({type: 'pkcs8', format: 'pem'});
-const config = {schema: 1, baseUrl: 'https://updates.example.test', runtime: 1, clientApi: 7, storageEpoch: 1,
-  minApkVersionCode: 2, keyId: 'test-only', publicKey: publicKey.export({type: 'spki', format: 'der'}).toString('base64')};
+const lane = await loadConfig(path.join(ROOT, 'apps/android/ota.json'));
+const config = {...lane, baseUrl: 'https://updates.example.test', keyId: 'test-only',
+  publicKey: publicKey.export({type: 'spki', format: 'der'}).toString('base64')};
 const scratch = await mkdtemp(path.join(tmpdir(), 'shiori-ota-test-'));
 after(() => rm(scratch, {recursive: true, force: true}));
 const source = path.join(scratch, 'source');
 await mkdir(source);
-const bundleInfo = {schema: 1, runtime: 1, clientApi: 7, storageEpoch: 1, sourceRevision: 'a'.repeat(40)};
+const bundleInfo = {schema: 1, runtime: lane.runtime, clientApi: lane.clientApi, storageEpoch: lane.storageEpoch, sourceRevision: 'a'.repeat(40)};
 await writeFile(path.join(source, 'index.html'), '<!doctype html><title>Real archive</title>');
 await writeFile(path.join(source, 'bundle-info.json'), JSON.stringify(bundleInfo));
 const archivePath = path.join(scratch, 'bundle.zip');
@@ -63,7 +64,7 @@ test('actual RSA payload bytes bind archive contents and compatibility lane', as
   tampered.archive.sha256 = '0'.repeat(64);
   envelope.payload = Buffer.from(JSON.stringify(tampered)).toString('base64url');
   assert.throws(() => verifyEnvelope(Buffer.from(JSON.stringify(envelope)), config), /signature/);
-  assert.throws(() => verifyEnvelope(bytes, {...config, clientApi: 8}), /lane/);
+  assert.throws(() => verifyEnvelope(bytes, {...config, clientApi: lane.clientApi - 1}), /lane/);
   assert.throws(() => verifyEnvelope(bytes, {...config, keyId: 'unknown'}), /identity/);
   const bad = path.join(scratch, 'broken.zip');
   const content = await readFile(archivePath);

@@ -26,7 +26,7 @@ test("same-ID details and nested package closure preserve the exact target and u
     const navigation = useClientNavigation({ lifetime: "auth", editorSources: [packages.editorSource] });
     return <ClientNavigationProvider navigation={navigation}>
       <PluginManagementPage catalog={catalog} packages={packages} instance={instance} selectedEntryRef={entry}
-        onSelectEntry={next => { selected = next; setEntry(next); }} onOpenConfig={() => {}} onRequestTrust={() => {}} />
+        onSelectEntry={next => { selected = next; setEntry(next); }} onRequestTrust={() => {}} />
       <PluginPackageDialogs owner={packages} />
     </ClientNavigationProvider>;
   }

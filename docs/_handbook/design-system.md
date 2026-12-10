@@ -176,6 +176,8 @@ restyle 之前的一批变量名仍然存在，它们都已指回语义层，渲
 不要复制粘贴整串再改。**只叠加不冲突的类**：同一属性的两个工具类（如 `px-[18px]` 和 `px-3.5`）都会落到元素上、由样式表顺序决定谁赢，
 要换尺寸就用上面的 `*SurfaceClass` 自己配尺寸。
 
+客户端的字段单选用 SDK `Select`，设置和详情里的折叠信息用 `SettingsDisclosureToggle` + `SettingsDisclosure`。原生 `<dialog>` 打开后，挂在 `body` 的选项无法接收点击或焦点，共享选择器会将弹层挂到触发器所属的 dialog。手机 Sheet 需要支持系统返回时，用 `host-internal` 的 `SelectControl` 将开合接入 `useClientOverlay`。验收时实际点选一项，并确认 Back 和 Escape 都先收起选项、还原字段焦点，再次操作才关闭外层。
+
 溢出菜单（「…」）用 `@yinfengwindy/shiori-sdk` 的 `ActionMenu`（Base UI Menu + SDK `menuStyles.ts` 的视觉词汇；宿主的 `shared/ui/Menu.tsx` 也用同一套）。
 聊天输入框上的弹层（模型菜单、常用表情面板）用 `chat/useChatComposerPopover`：渲染进 body portal、`position: fixed` 定位在按钮上方，
 高度不超过按钮到窗口顶部的空间、放不下就在面板内滚动。输入框卡片是 `overflow: hidden` 且带 `backdrop-filter`（会成为 fixed 后代的包含块），
@@ -263,7 +265,7 @@ restyle 之前的一批变量名仍然存在，它们都已指回语义层，渲
   手写弹层用 `motion-popover-enter` / `motion-dialog-enter` / `motion-fade-enter`（`@starting-style`），
   只做入场，关闭时直接消失，缩放原点用 Tailwind 的 `origin-*` 指定。右键菜单和命令面板（RoleSearchDialog）刻意不加动效
 - 侧栏开合用 `sidebarTrackMotionClass`（宿主 `shared/styles.ts`，轨道宽度）+ `sidebarContentMotionClass`（`@yinfengwindy/shiori-sdk`，内容淡入位移）
-- 展开/收起用 `grid-template-rows: 0fr → 1fr` 的写法（见 `.chat-thinking-content`），不要用 max-height 猜数值；设置页的折叠区（插件「系统组件」、schema 表单「高级」）用 `settings/SettingsDisclosure` 的 `SettingsDisclosure` + `SettingsDisclosureToggle`（样式 `.disclosure-content`，收起时内容 `inert`）；随状态出现 / 消失的块（账号详情里的二维码、准备进度、响应规则、底部危险区）用 `shared/ui/Reveal`（样式 `.reveal`，收起期间保留最后的内容，收完再卸载；一开始就显示的块不播入场），插件经 `host.ui.Reveal` 使用
+- 展开/收起用 `grid-template-rows: 0fr → 1fr` 的写法（见 `.chat-thinking-content`），不要用 max-height 猜数值；设置页的折叠区（如插件「系统组件」）用 `settings/SettingsDisclosure` 的 `SettingsDisclosure` + `SettingsDisclosureToggle`（样式 `.disclosure-content`，收起时内容 `inert`）；随状态出现 / 消失的块（账号详情里的二维码、准备进度、响应规则、底部危险区）用 `shared/ui/Reveal`（样式 `.reveal`，收起期间保留最后的内容，收完再卸载；一开始就显示的块不播入场），插件经 `host.ui.Reveal` 使用
 - 减弱动态效果下：`CrossfadeLayers` 的两个变体都只剩透明度淡入淡出（不模糊、不缩放）；心情变化不喷粒子、胶囊不弹，只换颜色；星芒打字静止；聊天背景不呼吸、无视差
 - **`styles.css` 末尾有统一的 `@media (prefers-reduced-motion: reduce)` 块**（这里不写行号，行号会漂）：新增循环动画或较大位移的过渡时，
   必须同时在这个块里给出降级（`animation: none` 或退化成 opacity 过渡）。

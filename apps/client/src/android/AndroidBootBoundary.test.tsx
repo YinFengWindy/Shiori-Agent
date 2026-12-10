@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import React, { act } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { CLIENT_API_VERSION } from "../api/requests.generated";
 import { AndroidBootBoundary } from "./AndroidBootBoundary";
 import type { AndroidUpdateSnapshot } from "./otaTypes";
 
@@ -10,7 +11,7 @@ function bootHarness() {
   let nextFrame = 0;
   let health: "trial" | "healthy" | "failed" = "trial";
   const ota: AndroidUpdateSnapshot = {
-    enabled: true, channel: "preview", runtime: 2, clientApi: 7, storageEpoch: 1,
+    enabled: true, channel: "preview", runtime: 2, clientApi: CLIENT_API_VERSION, storageEpoch: 1,
     current: { id: "candidate", sourceRevision: "a".repeat(40), sequence: 1, embedded: false },
     staged: null, phase: "idle", error: null, bootToken: "document-one", trial: true,
   };

@@ -1,4 +1,4 @@
-import type { AriaAttributes, ReactNode } from "react";
+import { useCallback, useRef, type AriaAttributes, type ReactNode } from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { CaretDown, Check } from "@phosphor-icons/react";
 import { cx, inputClass } from "../styles";
@@ -28,7 +28,20 @@ export interface SelectProps extends AriaAttributes {
 }
 
 /** Shared form picker; Base UI owns keyboard, focus, dismissal and portal positioning. */
-export function Select({ value, options, onValueChange, disabled, id, name, className, ...aria }: SelectProps) {
+export function Select(props: SelectProps) {
+  return <SelectControl {...props} />;
+}
+
+/** Host screens can give this same picker a Back entry by controlling its popup. */
+export function SelectControl({ value, options, onValueChange, disabled, id, name, className, open, onOpenChange, ...aria }: SelectProps & {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const dialogContainer = useRef<HTMLDialogElement | null>(null);
+  const attachTrigger = useCallback((trigger: HTMLButtonElement | null) => {
+    // A body portal is inert beneath showModal(). Keep the list in the trigger's own dialog.
+    dialogContainer.current = trigger?.closest("dialog") ?? null;
+  }, []);
   // Only icon-bearing option lists replace Base UI's default label rendering in the trigger.
   const renderValue = options.some((option) => option.icon)
     ? (current: string) => {
@@ -44,6 +57,8 @@ export function Select({ value, options, onValueChange, disabled, id, name, clas
     : undefined;
   return (
     <SelectPrimitive.Root
+      open={open}
+      onOpenChange={onOpenChange}
       value={value}
       // The trigger renders the item label; the list below always renders the full option label.
       items={options.map((option) => ({ value: option.value, label: option.triggerLabel ?? option.label }))}
@@ -57,6 +72,7 @@ export function Select({ value, options, onValueChange, disabled, id, name, clas
       modal={false}
     >
       <SelectPrimitive.Trigger
+        ref={attachTrigger}
         {...aria}
         className={cx(
           className ?? inputClass,
@@ -68,7 +84,7 @@ export function Select({ value, options, onValueChange, disabled, id, name, clas
           <CaretDown className="h-3.5 w-3.5" aria-hidden="true" />
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
-      <SelectPrimitive.Portal>
+      <SelectPrimitive.Portal container={dialogContainer}>
         <SelectPrimitive.Positioner
           align="start"
           alignItemWithTrigger={false}
