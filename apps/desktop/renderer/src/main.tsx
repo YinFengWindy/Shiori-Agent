@@ -495,7 +495,7 @@ function App(): React.ReactElement {
   // Only a known step or a read error belongs in the guide while instance identification is asynchronous.
   const showOnboarding = onboarding.visible && Boolean(onboarding.progress || onboarding.error);
   const waitingForOnboarding = onboarding.visible && !showOnboarding;
-  const waitingError = !bridgeReady ? clientSnapshot.errors[""] : undefined;
+  const waitingError = clientSnapshot.errors[""];
   // The bridge may answer before it identifies this instance and loads its first-run progress.
   let startupHealth = health;
   if (waitingForOnboarding && health === "online") startupHealth = waitingError ? "offline" : "connecting";
