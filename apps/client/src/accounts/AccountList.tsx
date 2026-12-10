@@ -32,7 +32,7 @@ export function AccountList({ accounts, platforms = [], error, onRefresh, onOpen
     const Icon = account ? CaretRight : Plus;
     return <button key={account ? `account:${account.account_version}` : `channel:${platform.pluginId}`} type="button" className={rowClass}
       aria-label={status ? `${title}，${status.label}，${detail}` : `添加 ${platform.label} 账号`}
-      disabled={!accounts || Boolean(error)} onClick={() => account ? onOpen(account) : onCreate?.(platform.pluginId)}>
+      disabled={!account && (!accounts || Boolean(error))} onClick={() => account ? onOpen(account) : onCreate?.(platform.pluginId)}>
       <AccountAvatar avatarUrl={account?.avatar_url ?? ""} Icon={platform.Icon} />
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="flex min-w-0 items-center gap-2">

@@ -85,6 +85,10 @@ test("Windows keeps SDK configRef and action portal while dirty/pending account 
     await act(async () => { assert.equal(await h.navigation().confirmLeave(), true); });
     assert.equal(h.owner.getSnapshot().selected, null);
     assert.equal(h.pending.filter(item => item.method === "accounts.rules.set").length, 0);
+    const retainedRow = h.view.container.querySelector<HTMLButtonElement>('button[aria-label^="Owned，"]')!;
+    assert.ok(retainedRow && !retainedRow.disabled, "loaded accounts stay selectable after refresh fails");
+    await act(async () => retainedRow.click());
+    assert.equal(h.owner.getSnapshot().selected?.kind, "existing");
   } finally { await h.cleanup(); }
 });
 
