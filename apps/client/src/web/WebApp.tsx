@@ -230,6 +230,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
       case "chat-phone": return <MobileChatPhonePage owner={phoneOwner} retainedEditors={retainedPhonePeers} onBack={routes.goBack} />;
     }
   }
+  const mobilePairing = mobile && chat.status === "pairing";
   async function pair() {
     if (pairing) return;
     setPairing(true);
@@ -238,15 +239,15 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
 
   return (
       <main className={cx("client-app bg-gradient-app text-ink", mobile && "mobile-client-app")}>
-        {client.authError || client.status === "offline" ? (
+        {!mobilePairing && (client.authError || client.status === "offline") ? (
           <ClientNotice tone="error" message={client.authError || "连接已断开"}
             action={{ label: "重新连接", busy: client.status === "connecting", run: client.connect }} />
         ) : null}
         <ClientNotice tone="error" message={conversation.error || snapshot.errors[""] || navigationError || ""} />
         <ClientNotice tone="error" message={mediaError} action={mediaError ? { label: "重新读取图片", busy: media.loading, run: media.refresh } : undefined} />
         <ClientNotice tone="info" message={mediaNotice} />
-        {chat.status === "pairing" && mobile ? (
-          <MobilePairingPage host={location.host} hasTicket={Boolean(chat.pairToken)} name={name} busy={pairing}
+        {mobilePairing ? (
+          <MobilePairingPage host={location.host} hasTicket={Boolean(chat.pairToken)} name={name} busy={pairing} error={client.authError}
             onName={setName} onLogin={() => { void pair(); }} onChooseInstance={onOpenConnection} />
         ) : chat.status === "pairing" ? (
           <form className={cx(cardClass, "m-auto grid w-full max-w-sm gap-4 p-6")}

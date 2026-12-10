@@ -13,6 +13,7 @@ type Props = {
   type?: 'text' | 'email' | 'password' | 'search' | 'tel' | 'url'
   placeholder?: string
   name?: string
+  maxLength?: number
   required?: boolean
   /** Marks the field invalid: the box shakes and hits with lettering. A string/node is shown as the message. */
   error?: ReactNode
@@ -57,7 +58,7 @@ const POP = 'cubic-bezier(.2,1.6,.4,1)'
  * charge up; typing jolts the box and throws sparks from the caret now and then. Turning
  * invalid shakes it with lettering; success pops a self-drawing check.
  */
-export function Field({ label, value, onChange, multiline, type = 'text', placeholder, name, required, error, success, errorSfx = 'ダメ!' }: Props) {
+export function Field({ label, value, onChange, multiline, type = 'text', placeholder, name, maxLength, required, error, success, errorSfx = 'ダメ!' }: Props) {
   const id = useId()
   const box = useRef<HTMLSpanElement>(null)
   const labelEl = useRef<HTMLLabelElement>(null)
@@ -168,6 +169,7 @@ export function Field({ label, value, onChange, multiline, type = 'text', placeh
     name,
     value,
     placeholder,
+    maxLength,
     required,
     onFocus,
     'aria-invalid': invalid || undefined,

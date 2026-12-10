@@ -19,6 +19,8 @@ check(Regex("CLIENT_API_VERSION = (\\d+)").find(apiSource)?.groupValues?.get(1)?
 android {
     namespace = "online.windchant.shiori"
     compileSdk = 36
+    // The pre-connection screen uses the same mascot asset as the mobile workspace.
+    sourceSets["main"].res.srcDir("../../client/src/mobile/assets/shared")
 
     defaultConfig {
         applicationId = "online.windchant.shiori"
