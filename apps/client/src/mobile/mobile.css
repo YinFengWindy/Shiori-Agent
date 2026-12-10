@@ -2,6 +2,7 @@
 html[data-client='android'] {
  /* Older Android shells fit the entire WebView. New shells supply the remaining insets in CSS pixels. */
  --mobile-safe-top: 0px;
+ --composer-popover-min-height: 0px;
  --mobile-safe-bottom: 0px;
  --mobile-dialog-max-height: calc(var(--client-height, 100dvh) - 24px - 2 * max(var(--mobile-safe-top), var(--mobile-safe-bottom)));
  /* Sasuga Lilac token; the shared desktop palette defines this same name as pink. */

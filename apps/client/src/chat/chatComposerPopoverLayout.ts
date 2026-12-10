@@ -7,9 +7,6 @@ export type ChatComposerPopoverAlign = "start" | "end";
 /** Space kept between a popover and any window edge. */
 const viewportMargin = 8;
 
-/** A popover never shrinks below this; shorter than that it would be useless. */
-const minPopoverHeight = 120;
-
 /**
  * Positions a composer popover (model menu, emoji panel) above its trigger in
  * window coordinates, for a `position: fixed` panel portalled to the body so
@@ -30,10 +27,12 @@ export function getChatComposerPopoverPosition(
   { align = "start", gap = 4 }: { align?: ChatComposerPopoverAlign; gap?: number } = {},
 ) {
   const preferredLeft = align === "end" ? anchor.right - popoverWidth : anchor.left;
+  const spaceAbove = anchor.top - gap - viewportMargin;
   return {
     left: Math.max(viewportMargin, Math.min(preferredLeft, viewport.width - popoverWidth - viewportMargin)),
     bottom: viewport.height - anchor.top + gap,
-    maxHeight: Math.max(minPopoverHeight, anchor.top - gap - viewportMargin),
+    // Body portals inherit native insets even when the system bars change while open.
+    maxHeight: `max(var(--composer-popover-min-height, 120px), calc(${spaceAbove}px - var(--mobile-safe-top, 0px)))`,
   };
 }
 
