@@ -52,6 +52,7 @@ it("disconnects an online app through the plugin", async () => {
   const requests: Request[] = [];
   const client = createFakePluginClient({ call: async <T,>(method: string, payload?: Record<string, unknown>) => {
     requests.push({ method, payload });
+    if (method === "account.credential") return { app_secret: "${FEISHU_TEST}" } as T;
     return (method === "accounts.profile" ? { identity: {}, targets: [] } : {}) as T;
   } });
   const account: AccountSnapshot = {
@@ -66,6 +67,7 @@ it("disconnects an online app through the plugin", async () => {
   try {
     const id = document.querySelector<HTMLInputElement>('input[autocomplete="off"]');
     assert.equal(id?.value, "cli_a");
+    assert.equal(view.container.querySelector<HTMLInputElement>('input[type="password"]')?.value, "${FEISHU_TEST}");
     await act(async () => button("断开连接")?.click());
     assert.deepEqual(requests.find((item) => item.method === "accounts.disconnect")?.payload,
       { account_id: "feishu:feishu:cli_a", role_id: "mira" });

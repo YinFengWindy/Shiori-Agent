@@ -67,8 +67,10 @@ class _AccountCommandsMixin:
                 else "该 QQBot 应用是未归属的旧数据，请先手动清理"
             )
         self._identity.check_owner(app_id, role_id)
-        supplied = str(payload.get("client_secret") or "").strip()
-        secret = supplied or (previous["client_secret"] if previous else "")
+        secret = str(
+            payload.get("client_secret", previous["client_secret"] if previous else "")
+            or ""
+        ).strip()
         if not secret:
             raise ValueError("QQBot App Secret 不能为空")
         resolved = resolve_secret(secret, self._resolve_reference)
@@ -148,6 +150,13 @@ class _AccountCommandsMixin:
     async def purge_account(self, app_id: str) -> None:
         """Deletes the application's stored credential and observed targets."""
         self._store.remove(app_id)
+
+    async def credential(self, payload: dict[str, Any]) -> dict[str, str]:
+        """Read the original App Secret of one registered, role-owned application."""
+        row = self._store.get(self._identity.app_for_account(payload))
+        if not payload.get("role_id") or row.get("role_id") != payload["role_id"]:
+            raise ValueError("该 QQBot 应用已属于另一个角色")
+        return {"client_secret": row["client_secret"]}
 
     async def detail(self, payload: dict[str, Any]) -> dict[str, Any]:
         app_id = self._identity.app_for_account(payload)

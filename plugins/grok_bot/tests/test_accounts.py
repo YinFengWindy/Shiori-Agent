@@ -113,6 +113,14 @@ async def test_save_keeps_secret_reference_and_stable_identity_but_rotates_new_b
                 "webhook_key": "${GROK_SECRET}",
             }
         )
+        assert await accounts.credential({**result, "role_id": "mira"}) == {
+            "webhook_key": "${GROK_SECRET}"
+        }
+        for owner in ({}, {"role_id": "other"}):
+            with pytest.raises(ValueError):
+                await accounts.credential({**result, **owner})
+        with pytest.raises(ValueError, match="webhook_key"):
+            await accounts.save({**result, "role_id": "mira", "webhook_key": ""})
         [original] = accounts.configs.values()
         original_route = AccountRoute(original.channel_name, original.chat_id)
         assert (

@@ -9,6 +9,7 @@ from desktop_bridge.operation_context import PROCESS_EPOCH
 from desktop_bridge.runtime.settings_projection import (
     model_probe_payload,
     settings_snapshot,
+    stored_model_credential,
     structured_settings_write,
 )
 from infra.persistence.toml_store import render_toml
@@ -35,6 +36,7 @@ def test_existing_registration_identity_and_raw_reference_survive_structured_edi
         "plugins": {"untouched": {"key": "private-plugin-value"}},
     }
     text = render_toml(document)
+    assert stored_model_credential(text, identifier) == "${A56_TEST_KEY}"
     snapshot = settings_snapshot(load_config_text(text), text, 1)
     assert snapshot["models"][0]["id"] == identifier
     assert snapshot["models"][0]["credential"] == {

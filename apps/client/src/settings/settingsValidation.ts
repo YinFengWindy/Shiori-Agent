@@ -27,7 +27,7 @@ export function settingsValidationError(draft: SettingsFormData) {
   for (const model of draft.models) {
     const invalid = modelCapacityError(model);
     if (invalid) return invalid;
-    if (model.credentialEdit.action === "replace" && !model.credentialEdit.value.trim()) return "请输入新的 API Key，或选择保留或清除密钥。";
+    if (model.credentialEdit.action === "replace" && !model.credentialEdit.value.trim()) return "API Key 不能只包含空白字符。";
   }
   return null;
 }

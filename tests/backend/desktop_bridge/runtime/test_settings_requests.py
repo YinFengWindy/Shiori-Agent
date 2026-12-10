@@ -59,6 +59,40 @@ async def test_settings_credentials_scoped_receipts_and_safe_publication(
     )
     first = await call(gateway, "settings.apply", payload)
     assert first["error"] is None
+    private_request = {
+        "id": "edit-model",
+        "method": "models.credential.readLocal",
+        "payload": {
+            "id": MODEL,
+            "expected_epoch": PROCESS_EPOCH,
+            "expected_generation": runtime.app.generation,
+        },
+    }
+    local_read = await local_bridge.invoke(
+        private_request, caller=ClientCaller.local_owner()
+    )
+    assert local_read.error is None
+    assert local_read.payload == {"credential": "${A56_RUNTIME_KEY}"}
+    denied = await call(gateway, private_request["method"], private_request["payload"])
+    assert denied["error"]["code"] == "forbidden" and denied["payload"] == {}
+    internal = await local_bridge.invoke(private_request)
+    assert (
+        internal.error is not None
+        and internal.error.code == "forbidden"
+        and internal.payload == {}
+    )
+    stale = await local_bridge.invoke(
+        {
+            **private_request,
+            "payload": {**private_request["payload"], "expected_generation": 0},
+        },
+        caller=ClientCaller.local_owner(),
+    )
+    assert (
+        stale.error is not None
+        and stale.error.code == "runtime_generation_conflict"
+        and stale.payload == {}
+    )
     read = await call(gateway, "settings.read")
     assert read["payload"]["models"][0]["credential"] == {
         "kind": "reference",

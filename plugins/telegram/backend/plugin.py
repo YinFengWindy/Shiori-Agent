@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from shiori_sdk.rpc import Concurrency
 from shiori_sdk.core.services import ACCOUNTS, CHANNELS, KV, RPC
 
 if TYPE_CHECKING:
@@ -20,6 +21,9 @@ async def setup(ctx: "PluginRuntimeContext") -> None:
     bots = TelegramBots(ctx, TelegramBotStore(ctx.require(KV)), group)
     await bots.load()
     TelegramAccountApi(bots, ctx.require(RPC), ctx.require(KV)).register()
+    ctx.require(RPC).register(
+        "account.credential", bots.credential, concurrency=Concurrency.READ_ONLY
+    )
     ctx.require(RPC).register("bot.save", bots.save)
     ctx.require(RPC).register("bot.disconnect", bots.disconnect)
     ctx.require(ACCOUNTS).on_delete(bots.delete_plan)

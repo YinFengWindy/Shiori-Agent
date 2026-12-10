@@ -19,6 +19,10 @@ def register_rpc(ctx: PluginRuntimeContext, service: SpeechService) -> None:
     async def settings_get(_params: dict[str, object]):
         return store.public_settings()
 
+    async def settings_edit(_params: dict[str, object]):
+        # The private editor reads only global connection settings, never role data.
+        return store.read().settings.model_dump(include={"api_key", "tts_model"})
+
     async def settings_set(params: dict[str, object]):
         return store.save_settings(params)
 
@@ -56,6 +60,9 @@ def register_rpc(ctx: PluginRuntimeContext, service: SpeechService) -> None:
 
     ctx.require(RPC).register(
         "settings.get", settings_get, concurrency=Concurrency.READ_ONLY
+    )
+    ctx.require(RPC).register(
+        "settings.edit", settings_edit, concurrency=Concurrency.READ_ONLY
     )
     ctx.require(RPC).register("settings.set", settings_set)
     ctx.require(RPC).register("role.get", role_get, concurrency=Concurrency.READ_ONLY)

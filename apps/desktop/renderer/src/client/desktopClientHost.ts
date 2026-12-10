@@ -17,6 +17,7 @@ const request = createDesktopClientApi().request;
 export const desktopClientHost: ClientHost = {
   // A5.8 channel views and existing plugin SDK consumers still use granted paths.
   // Shared chat and role features register formal resource descriptors above this boundary.
+  readModelCredential: request => window.miraDesktop.readModelCredential(request),
   assetUrl: reference => desktopResources.url(reference) || toFileUrl(reference),
   mediaInfo: desktopResources.get,
   subscribeResources: desktopResources.subscribe,

@@ -378,6 +378,7 @@ void app.whenReady().then(async () => {
     localAssets,
     localAssetImportsRoot,
     openLocalAttachment,
+    isMainWindowSender: sender => desktopWindow?.webContents === sender,
     isSurfaceWindow: (window) => activeDesktopSurfaces.keyForWindowId(window?.id) !== null,
     // A plugin that just left the admitted-active roster (disabled, failed,
     // or rolled back by an activation-report failure, #262) must not leave a

@@ -92,7 +92,12 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
             admission_exempt=True,
             handler=Handler.SETTINGS,
         )
-        for method in ("settings.read", "settings.operation", "models.removalPlan")
+        for method in (
+            "settings.read",
+            "settings.operation",
+            "models.removalPlan",
+            "models.credential.readLocal",
+        )
     },
     "settings.apply": MethodPolicy(
         concurrency=Concurrency.SETTINGS_APPLY,

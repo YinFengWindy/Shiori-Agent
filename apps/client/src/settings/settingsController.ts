@@ -156,6 +156,8 @@ export function createSettingsController(services: ClientApplicationServices) {
   }
   return {
     getSnapshot: () => state,
+    isConnected: () => ready,
+    hasSubmittedCredential: (id: string) => queue.hasSubmittedCredential(id),
     subscribe, editorSource,
     subscribeEvents, connect, revoke, load, dirty, updateDraft, startModel, updateModel, submitModel, requestRemoval, confirmRemoval,
     setActive(value: boolean) { active = value; },

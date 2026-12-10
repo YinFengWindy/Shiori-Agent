@@ -157,6 +157,8 @@ export type DesktopApi = {
   updates: import("../updateContract.js").DesktopUpdateApi;
   /** Identifies one main-process lifetime, including renderer reloads. */
   applicationSessionId(): Promise<string>;
+  /** Read one stored credential for the active main-window editor. */
+  readModelCredential(request: import("./clientResources.generated.js").ModelCredentialReadLocal): Promise<string>;
   invoke(request: Omit<BridgeRequest, "id">): Promise<BridgeResponse>;
   onEvent(listener: (event: BridgeEvent) => void): () => void;
   /** Host file selections expose handles, never native source paths. */

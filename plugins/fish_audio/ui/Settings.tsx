@@ -1,31 +1,36 @@
 import { useState } from "react";
-import { compactGhostButtonClass, Select, SettingsField, SettingsGroup, settingsGroupStackClass, settingsInputClass, usePrivateAutosave, type PluginSettingsSectionComponentProps } from "@yinfengwindy/shiori-sdk";
+import { compactGhostButtonClass, CredentialInput, Select, SettingsField, SettingsGroup, settingsGroupStackClass, settingsInputClass, usePrivateAutosave, type PluginSettingsSectionComponentProps } from "@yinfengwindy/shiori-sdk";
 import { rpcMethods } from "../rpcMethods.generated";
 import type { FishSettings } from "../shared/contracts";
 import { TranscriptionTest } from "./TranscriptionTest";
 
-type SettingsDraft = FishSettings & { api_key: string; clear_api_key: boolean };
+type SettingsDraft = FishSettings & { keyEdited?: true };
 const models = [{ value: "s2.1-pro-free", label: "S2.1 Pro Free（免费 TTS）" }, { value: "s2.1-pro", label: "S2.1 Pro（付费）" }, { value: "s2-pro", label: "S2 Pro（付费）" }];
+
+function isValidKey(normalized: string) {
+  return normalized.length <= 4096 && !/[^ -~]/.test(normalized);
+}
 
 /** Global cloud credentials and models only; voices are edited on each role's card. */
 export function FishSettingsPage({ client, host }: PluginSettingsSectionComponentProps) {
-  const [key, setKey] = useState("");
-  const [keyError, setKeyError] = useState("");
+  const [keyText, setKeyText] = useState<string | null>(null);
   const state = usePrivateAutosave<SettingsDraft>(client, "settings", {
-    load: async () => ({ ...await client.call<FishSettings>(rpcMethods["settings.get"]), api_key: "", clear_api_key: false }),
-    save: async (value) => ({ ...await client.call<FishSettings>(rpcMethods["settings.set"], { tts_model: value.tts_model, api_key: value.api_key, clear_api_key: value.clear_api_key }), api_key: "", clear_api_key: false }),
+    load: () => client.call<FishSettings>(rpcMethods["settings.edit"]),
+    save: async ({ tts_model, api_key, keyEdited }) => {
+      await client.call(rpcMethods["settings.set"], { tts_model,
+        ...(keyEdited ? { api_key, clear_api_key: !api_key } : {}),
+      });
+      return { tts_model, api_key };
+    },
   });
   const draft = state.draft;
-  function saveKey() {
-    const normalized = key.trim();
-    // Invalid local text must not enter autosave's retained failed-write queue.
-    if (!normalized || normalized.length > 4096 || !/^[ -~]+$/.test(normalized)) {
-      setKeyError("API Key 需为 1–4096 个可打印 ASCII 字符");
-      return;
+  const invalidKey = keyText !== null && !isValidKey(keyText.trim());
+  function editKey(text: string) {
+    setKeyText(text);
+    const normalized = text.trim();
+    if (isValidKey(normalized) && normalized !== draft?.api_key) {
+      state.update(current => ({ ...current, api_key: normalized, keyEdited: true }));
     }
-    setKeyError("");
-    state.commit((current) => ({ ...current, api_key: normalized, clear_api_key: false }));
-    setKey("");
   }
   return <div className={settingsGroupStackClass}>
     <host.ui.SettingsSavedStatus phase={state.savePhase} />
@@ -33,13 +38,15 @@ export function FishSettingsPage({ client, host }: PluginSettingsSectionComponen
     {state.saveError ? <host.ui.InlineError message={state.saveError} actions={<button type="button" className={compactGhostButtonClass} onClick={state.retry}>重试</button>} /> : null}
     {draft ? <SettingsGroup title="Fish Audio">
       <SettingsField label="API Key">
-        <div className="grid gap-2">
-          <input aria-label="Fish Audio API Key" type="password" autoComplete="new-password" className={settingsInputClass} value={key} maxLength={4096} aria-invalid={Boolean(keyError) || undefined} placeholder={draft.has_api_key ? "已配置，输入新 Key 替换" : "未配置"} onChange={(event) => { setKey(event.target.value); setKeyError(""); }} />
-          {keyError ? <host.ui.InlineError message={keyError} /> : null}
-          <div className="flex justify-end gap-2">
-            <button type="button" className={compactGhostButtonClass} disabled={!key.trim() || state.savePhase === "saving"} onClick={saveKey}>保存 Key</button>
-            <button type="button" className={compactGhostButtonClass} disabled={!draft.has_api_key || state.savePhase === "saving"} onClick={() => state.commit((current) => ({ ...current, api_key: "", clear_api_key: true }))}>清除 Key</button>
-          </div>
+        <div className="grid gap-2" onBlur={event => {
+          if (event.currentTarget.contains(event.relatedTarget) || keyText === null || invalidKey) return;
+          setKeyText(null);
+          state.commit();
+        }}>
+          <CredentialInput aria-label="Fish Audio API Key" value={keyText ?? draft.api_key} maxLength={4096}
+            aria-invalid={invalidKey || undefined} onChange={event => editKey(event.target.value)}
+            onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+          {invalidKey ? <host.ui.InlineError message="API Key 仅支持可打印 ASCII 字符，最多 4096 个" /> : null}
         </div>
       </SettingsField>
       <SettingsField label="语音合成模型">

@@ -2,6 +2,7 @@
   "plugin_id": "grok_bot",
   "dependencies": [],
   "methods": [
+    "account.credential",
     "account.detail",
     "account.disconnect",
     "account.resolve",
@@ -11,6 +12,11 @@
   ],
   "registrations": [
     {
+      "name": "account.credential",
+      "path": "plugins/grok_bot/backend/plugin.py",
+      "line": 25
+    },
+    {
       "name": "account.detail",
       "path": "plugins/grok_bot/backend/plugin.py",
       "line": 22
@@ -18,27 +24,27 @@
     {
       "name": "account.disconnect",
       "path": "plugins/grok_bot/backend/plugin.py",
-      "line": 26
+      "line": 29
     },
     {
       "name": "account.resolve",
       "path": "plugins/grok_bot/backend/plugin.py",
-      "line": 31
+      "line": 34
     },
     {
       "name": "account.save",
       "path": "plugins/grok_bot/backend/plugin.py",
-      "line": 25
+      "line": 28
     },
     {
       "name": "account.send",
       "path": "plugins/grok_bot/backend/plugin.py",
-      "line": 30
+      "line": 33
     },
     {
       "name": "account.targets",
       "path": "plugins/grok_bot/backend/plugin.py",
-      "line": 27
+      "line": 30
     }
   ],
   "services": []

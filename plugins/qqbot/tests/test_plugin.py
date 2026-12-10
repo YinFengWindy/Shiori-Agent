@@ -35,6 +35,7 @@ async def test_qqbot_plugin_exposes_an_empty_account_channel() -> None:
         assert channel._channels == {}
         assert set(ctx.fake_rpc.handlers) == {
             "account.detail",
+            "account.credential",
             "account.targets",
             "account.resolve",
             "account.save",

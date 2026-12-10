@@ -9,6 +9,8 @@ export type { ClientFileContext, ClientResourceSaveResult } from "../api/respons
 
 /** Device operations supplied by the shell; never an arbitrary IPC interface. */
 export type ClientHost = {
+  /** The main desktop settings editor can read the raw field for one snapshot and registration. */
+  readModelCredential?(request: import("../api/responses.generated").ModelCredentialReadLocal): Promise<string>;
   assetUrl(reference: string): string;
   mediaInfo(reference: string): ClientResource | undefined;
   subscribeResources(listener: () => void): () => void;

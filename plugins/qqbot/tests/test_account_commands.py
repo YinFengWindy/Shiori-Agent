@@ -36,6 +36,16 @@ async def test_application_target_directories_are_isolated(
         ) == {"account_id": app_id}
         store.observe(app_id, "same-openid")
     # Each application is registered for, and stored with, the role saving it.
+    assert await manager.credential({"account_id": "100", "role_id": "mira"}) == {
+        "client_secret": "secret-100"
+    }
+    for owner in ({}, {"role_id": "mira"}):
+        with pytest.raises(ValueError):
+            await manager.credential({"account_id": "200", **owner})
+    with pytest.raises(ValueError, match="不能为空"):
+        await manager.save_and_connect(
+            {"role_id": "mira", "app_id": "100", "client_secret": ""}
+        )
     assert accounts.roles == {"100": "mira", "200": "other"}
     assert [row["role_id"] for row in store.list()] == ["mira", "other"]
     with pytest.raises(ValueError, match="另一个角色"):

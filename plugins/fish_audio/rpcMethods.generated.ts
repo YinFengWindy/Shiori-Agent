@@ -3,6 +3,7 @@
 export const rpcMethods = {
   "role.get": "role.get",
   "role.set": "role.set",
+  "settings.edit": "settings.edit",
   "settings.get": "settings.get",
   "settings.set": "settings.set",
   "transcribe_file": "transcribe_file",
