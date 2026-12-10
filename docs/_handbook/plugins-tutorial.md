@@ -28,7 +28,7 @@ plugins/example/
 
 ```yaml
 api: 4
-sdk: ">=4.1.0 <4.2.0"
+sdk: ">=4.2.0 <4.3.0"
 id: example
 version: '0.1.0'
 desc: 示例插件
@@ -80,9 +80,7 @@ async def setup(ctx: PluginRuntimeContext) -> None:
     rpc.register("label.get", read_label)
 ```
 
-自动表单按 JSON Schema 渲染：字段标签取 Pydantic `Field(title=...)`，说明取 `description`（不写 `title` 时 Pydantic 会生成 "Timeout Seconds" 这类英文标题，请为每个字段写中文 `title`）；数字字段可用 `json_schema_extra={"unit": "秒"}` 声明单位，`ge`/`le` 会作为取值范围；`list[str]` 渲染为可增删的标签列表；`SecretStr` 或名称含 secret/token/password/api_key 的字符串按密钥遮挡；对象、对象列表等其余形状放进「高级」折叠区，以 JSON 编辑。
-
-运行配置来自 `[plugins.example]`。`enabled` 是宿主拥有的启停字段，不应放进插件模型。插件自己在 `setup` 校验读取值；宿主配置 schema 注册表为 `plugin.config.get/set` 提供 schema、默认值和写入校验。没有配置模型的插件不会得到自动表单。配置值可以写成 `${NAME}` 引用环境变量（整值为引用时也可来自 `workspace/memory/<NAME>` 文件）：插件运行时拿到展开后的值；`plugin.config.get` 返回未展开的原值，并用 `env_status` 标出每个含引用的字段当前是否可解析（`set` / `unset`）；`plugin.config.set` 对含引用的值按展开后的值校验、按原引用落盘，密钥不会以明文写回 config.toml。
+运行配置来自 `[plugins.example]`。`enabled` 是宿主拥有的启停字段，不应放进插件模型。插件自己在 `setup` 校验读取值；宿主配置 schema 注册表为 `plugin.config.get/set` 提供 schema、默认值和写入校验。配置值可以写成 `${NAME}` 引用环境变量（整值为引用时也可来自 `workspace/memory/<NAME>` 文件）：插件运行时拿到展开后的值；`plugin.config.get` 返回未展开的原值，并用 `env_status` 标出每个含引用的字段当前是否可解析（`set` / `unset`）；`plugin.config.set` 对含引用的值按展开后的值校验、按原引用落盘，密钥不会以明文写回 config.toml。
 
 桌面普通设置草稿不携带插件配置快照。保存时后端在同一配置事务锁内保留当前插件表，因此不会覆盖其它窗口刚完成的插件设置或启停更改。原始 `runtime.apply` 仍是整份配置替换；普通表单通过 `preserve_plugins: true` 明确选择保留语义。
 
@@ -130,7 +128,7 @@ async def setup(ctx: PluginRuntimeContext) -> None:
 
 ```yaml
 api: 4
-sdk: ">=4.1.0 <4.2.0"
+sdk: ">=4.2.0 <4.3.0"
 inject: [channels, accounts, kv, rpc]
 contributes:
   channels:
@@ -234,13 +232,15 @@ Python 后端 `ctx.require(RPC).register("label.get", handler)` 注册 `example.
 ```tsx
 import type { PluginUiModule } from "@yinfengwindy/shiori-sdk";
 
+import { ExampleSettings } from "./ui/ExampleSettings";
+
 export const ui: PluginUiModule = {
   pluginId: "example",
-  settingsSection: { kind: "schema", label: "Example" },
+  settingsSection: { kind: "component", label: "Example", component: ExampleSettings },
 };
 ```
 
-`settings.section` 不再是设置侧栏的顶层条目：它注册为内建「插件」区块下的一个子页面。设置 › 插件的列表按 manifest 的 `category` 分成功能、渠道、系统组件三组，有设置页的插件在所在行显示「设置」按钮，点开进入它的设置页（页头带返回），不再作为「已安装」旁的子标签；侧栏始终只有模型/外观/高级/我的身份/插件/关于六项（「记忆」已随默认记忆插件迁出，#902；「频道」已随渠道插件化移除，#363；「语音」已随语音业务迁入插件移除，#677）。深链 `openSettingsWorkspace("plugins", { subsectionId: pluginId })` 直接打开该插件的设置页。manifest 声明了 `config_model` 的插件无需手写 `ui/index.tsx` 就能自动获得一个 schema 表单设置页，页标题取自后端 `plugins.list` 的回退链：manifest 的 `display_name` → 插件记录名（未声明 `display_name` 时即插件目录名）→ `id`，所以请在 manifest 里写出 `display_name`。账号插件的凭据与响应规则在角色页编辑，保存在插件自己的账号存储，不放在自动配置表单里。只有需要自定义表单组件、或额外贡献 `navPage`/`roleAssets` 等插槽时才需要手写（如 novelai——它的手写 `settingsSection` 会优先于自动注册，不会重复出现两个子标签）。已使用的插槽还包括 `nav.page`（story、novelai）、`role.assets`（desktop_pet）、`account.detail`（四个渠道插件的账号详情）。角色设置（`roleSettings`，并入宿主角色保存）与聊天图片动作（`chatImageActions`）也有独立贡献契约；插件私有的角色设置放在 `roleSettings` 卡片（`storage: "plugin"`）的 ⚙ 对话框里自动保存，如 gpt_sovits_tts。自管角色面板 `roleUi` 已移除，仍声明它的 UI 模块会在加载校验时被拒绝。插件 UI 只通过注入的服务和 RPC 协作，启停状态决定其可见性。
+`settings.section` 不再是设置侧栏的顶层条目：它注册为内建「插件」区块下的一个子页面。设置 › 插件的列表按 manifest 的 `category` 分成功能、渠道、系统组件三组，有设置页的插件在所在行显示「设置」按钮，点开进入它的设置页（页头带返回），不再作为「已安装」旁的子标签；侧栏始终只有模型/外观/高级/我的身份/插件/关于六项（「记忆」已随默认记忆插件迁出，#902；「频道」已随渠道插件化移除，#363；「语音」已随语音业务迁入插件移除，#677）。深链 `openSettingsWorkspace("plugins", { subsectionId: pluginId })` 直接打开该插件的设置页。插件通过 `settingsSection.component` 提供自己的设置界面。账号插件的凭据与响应规则在角色页编辑，保存在插件自己的账号存储。已使用的插槽还包括 `nav.page`（story、novelai）、`role.assets`（desktop_pet）、`account.detail`（四个渠道插件的账号详情）。角色设置（`roleSettings`，并入宿主角色保存）与聊天图片动作（`chatImageActions`）也有独立贡献契约；插件私有的角色设置放在 `roleSettings` 卡片（`storage: "plugin"`）的 ⚙ 对话框里自动保存，如 gpt_sovits_tts。自管角色面板 `roleUi` 已移除，仍声明它的 UI 模块会在加载校验时被拒绝。插件 UI 只通过注入的服务和 RPC 协作，启停状态决定其可见性。
 
 绑定的组件（`navPage` 及其侧栏、自定义 `settingsSection`、`roleAssets`、`accountDetail`）除了 `client` 还会收到 `host`（即宿主服务，内置插件也可以继续用 `usePluginHostServices()`）。其中三项是宿主的呈现：`host.feedback.error("加载失败", { detail, persona: true })` 把提示放进宿主唯一的提示队列；`<host.ui.InlineError persona message={error} actions={…} />` 是宿主的页面内报错块（`layout` 可选 `row` / `strip` / `card`）；`<host.ui.ConfirmDialog persona="destructive" … />` 是宿主的确认弹窗（参数与宿主自己的一致）。`persona` 默认 `false`；传 `true`（或 `"generic"`）让看板娘吟风用该处的通用台词出面（报错 / 警告带一句，成功 / 普通提示只露脸），传场景键（`not_configured` / `unauthorized` / `quota` / `network` / `upstream` / `destructive` / `discard` / `confirm`）用宿主为该场景写好的台词。台词永远由宿主写，插件只能选场景；用户在 设置 › 外观 关掉「看板娘」后，一律回到不带她的样式。`host` 还提供 `config`、`assets`、`pickFiles` / `pickFilePaths` / `pickDirectory`、设置页角标 `host.ui.SettingsSavedStatus`以及账号详情用的 `AccountStatusCard`、`AccountDetailActions`、`Reveal`。细节见[前端契约](plugin-frontend.md#host-服务)，NovelAI 生图的失败卡片和报错提示就是这样接的。
 

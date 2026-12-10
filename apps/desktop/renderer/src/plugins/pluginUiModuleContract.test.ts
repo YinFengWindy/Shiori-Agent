@@ -89,25 +89,6 @@ describe("applyPluginUiModules", () => {
     assert.equal(registry.getAccountDetail("demo", () => true), undefined);
   });
 
-  it("registers a schema-driven settings.section as a subtab of the built-in 'plugins' section, not a top-level entry", () => {
-    const registry = new PluginUiRegistry();
-    const modules: Record<string, { ui: PluginUiModule }> = {
-      "/plugins/demo/ui/index.tsx": {
-        ui: { pluginId: "demo", settingsSection: { kind: "schema", label: "Demo" } },
-      },
-    };
-
-    applyPluginUiModules(modules, registry);
-
-    // issue #230: a plugin's settings.section no longer becomes its own
-    // top-level sidebar entry — it nests under "plugins" as a subtab.
-    assert.equal(registry.getSettingsSection("demo"), undefined);
-    const entry = registry.getSettingsSubsection("plugins", "demo");
-    assert.ok(entry, "expected a settings.subsection entry nested under 'plugins'");
-    assert.equal(entry?.pluginId, "demo");
-    assert.equal(entry?.label, "Demo");
-  });
-
   it("registers a custom-component settings.section and a nav.page from the same module", () => {
     const registry = new PluginUiRegistry();
     function CustomSection() { return null; }

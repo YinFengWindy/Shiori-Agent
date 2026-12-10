@@ -81,7 +81,7 @@ def test_package_accepts_host_supported_display_and_distribution_metadata(
                     "peers": {
                         "react": "20.0.0",
                         "react-dom": "19.2.0",
-                        "@yinfengwindy/shiori-sdk": ">=4.0.0 <4.2.0",
+                        "@yinfengwindy/shiori-sdk": ">=4.0.0 <4.3.0",
                     }
                 }
             },
@@ -388,7 +388,7 @@ async def test_trusted_package_relations_take_effect_only_after_approval(
     first = tmp_path / "builtins" / "first"
     (first / "backend").mkdir(parents=True)
     (first / "manifest.yaml").write_text(
-        "api: 4\nsdk: '>=4.0.0 <4.2.0'\nid: first\n", encoding="utf-8"
+        "api: 4\nsdk: '>=4.0.0 <4.3.0'\nid: first\n", encoding="utf-8"
     )
     (first / "backend/plugin.py").write_text(
         "async def setup(ctx): ctx.expose('first')\n", encoding="utf-8"

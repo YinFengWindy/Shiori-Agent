@@ -8,7 +8,6 @@ _TRANSACTIONS = frozenset(
         "settings.apply",
         "plugin.config.set",
         "plugin.config.patchLocal",
-        "plugin.config.patch",
         "plugins.setEnabled",
         "plugins.enable",
         "plugins.trust",

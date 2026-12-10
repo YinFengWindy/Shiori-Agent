@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { act, useMemo, useState } from "react";
+import { act, useState } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import { ClientNavigationProvider, useClientNavigation } from "../../../../client/src/navigation/ClientNavigation";
 import { createPluginTrustController } from "../../../../client/src/plugins/pluginTrustController";
-import { createPluginConfigController, type PluginConfigTarget } from "../../../../client/src/plugins/pluginConfigController";
 import { createPluginPackageController } from "../../../../client/src/plugins/pluginPackageController";
 import { createInstanceController } from "../../../../client/src/instance/instanceController";
 import { createDiagnosticsController } from "../../../../client/src/diagnostics/diagnosticsController";
@@ -32,10 +31,10 @@ async function fixture(untrusted = false) {
   const nativeOpens: string[] = [];
   pluginUiRegistry.registerSettingsSubsection({ slot: "settings.subsection", parentId: "plugins", id: "demo", label: "Native Demo", pluginId: "demo", Component: () => null });
   const row = () => ({ ...pluginEntry("candidate-native"), plugin_id: "demo", name: "Native candidate", enabled: trusted, trusted, can_trust: !trusted,
-    state: trusted ? "ACTIVE" : "UNTRUSTED", account_managed_schema: true });
+    state: trusted ? "ACTIVE" : "UNTRUSTED" });
   const other = { ...pluginEntry("candidate-other"), plugin_id: "demo", name: "Other candidate", can_trust: false, state: "CONFLICT", enabled: false, can_toggle: false };
   const harness = await pluginHarness([row(), other]);
-  const trust = createPluginTrustController(harness.services, harness.catalog), config = createPluginConfigController(harness.services, harness.catalog);
+  const trust = createPluginTrustController(harness.services, harness.catalog);
   const host = testHost(), packages = createPluginPackageController(harness.services, host, harness.catalog), instance = createInstanceController(harness.services);
   const diagnostics = createDiagnosticsController(harness.services, host, instance);
   const view = await mountTestComponent(null, { windowGlobals: { miraDesktop: {
@@ -51,40 +50,31 @@ async function fixture(untrusted = false) {
     },
   } } });
   await refreshPluginEnabledState();
+  const sources = [packages.editorSource];
   function Root() {
-    const [configTarget, setTarget] = useState<PluginConfigTarget | null>(null), [selectedEntryRef, select] = useState<string | null>(null);
-    const sources = useMemo(() => [config.editorSource, packages.editorSource], []);
+    const [selectedEntryRef, select] = useState<string | null>(null);
     const navigation = useClientNavigation({ lifetime: "test", editorSources: sources });
     return <ClientNavigationProvider navigation={navigation}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}>
-      <DesktopPluginManagementProvider owners={{ catalog: harness.catalog, trust, packages, config, configTarget, selectedEntryRef,
+      <DesktopPluginManagementProvider owners={{ catalog: harness.catalog, trust, packages, selectedEntryRef,
         selectEntry: async entryRef => { await navigation.request({ retainedEditors: packages.retainedEditors(), commit() { select(entryRef); } }); },
-        openConfig: async entry => { const target = await config.prepareCandidate(entry); if (target) await navigation.request({ retainedEditors: config.retainedEditors(target), commit() { config.openTarget(target); setTarget(target); } }); },
       }}>
         <PluginManagementSection onSelectSubsection={subsection => nativeOpens.push(subsection)} />
         <PluginTrustHost ready owner={trust} /><DesktopPluginPackageDialogs />
       </DesktopPluginManagementProvider>
     </DesktopInstanceProvider></ClientNavigationProvider>;
   }
-  return { ...harness, view, config, row, other, nativeOpens, render: () => view.render(<Root />), grant: () => { trusted = true; },
-    cleanup: async () => { await view.cleanup(); config.dispose(); trust.dispose(); packages.dispose(); diagnostics.dispose(); instance.dispose(); harness.catalog.dispose(); resetPluginEnabledStateForTests(); pluginUiRegistry.unregisterSettingsSubsection("plugins", "demo"); } };
+  return { ...harness, view, row, other, nativeOpens, render: () => view.render(<Root />), grant: () => { trusted = true; },
+    cleanup: async () => { await view.cleanup(); trust.dispose(); packages.dispose(); diagnostics.dispose(); instance.dispose(); harness.catalog.dispose(); resetPluginEnabledStateForTests(); pluginUiRegistry.unregisterSettingsSubsection("plugins", "demo"); } };
 }
 
-test("native custom settings match the actual candidate while generic account-managed schema remains editable", async () => {
+test("only the matching candidate opens the plugin-owned settings", async () => {
   const f = await fixture();
   try {
     await f.render();
     const native = document.querySelector<HTMLButtonElement>('[aria-label="Native candidate 设置"]'); assert.ok(native);
     assert.equal(document.querySelector('[aria-label="Other candidate 设置"]'), null, "same plugin ID cannot borrow another candidate's native UI");
     await act(async () => native.click()); assert.deepEqual(f.nativeOpens, ["demo"]);
-    const generic = document.querySelector<HTMLButtonElement>('[aria-label="Native candidate 通用配置"]'); assert.ok(generic);
-    await act(async () => generic.click());
-    const request = await f.next("plugin.config.read");
-    assert.equal(request.payload.candidate_ref, "candidate-native");
-    await act(async () => request.ok({ epoch: "epoch", generation: 1, candidate_ref: "candidate-native", plugin_id: "demo",
-      schema_revision: "schema", config_revision: "config", status: "editable", reason: "", schema: { type: "object", properties: { label: { type: "string" } } },
-      values: { label: "current value" }, protected_fields: [], atomic_fields: [] }));
-    assert.equal(document.querySelector<HTMLInputElement>('input[aria-label="label"]')?.value, "current value");
-    assert.ok(Array.from(document.querySelectorAll("button")).find(button => button.textContent === "返回插件列表"));
+    assert.equal(document.querySelector('[aria-label$=" 通用配置"]'), null);
   } finally { await f.cleanup(); }
 });
 

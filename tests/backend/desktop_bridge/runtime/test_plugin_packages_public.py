@@ -26,7 +26,7 @@ def archive(plugin_id="prepared_probe", *, traversal=False):
     with ZipFile(output, "w", ZIP_DEFLATED) as package:
         package.writestr(
             "manifest.yaml",
-            f"api: 4\nsdk: '>=4.0.0 <4.2.0'\nid: {plugin_id}\nversion: 1.0.0\nentry: backend/plugin.py\n",
+            f"api: 4\nsdk: '>=4.0.0 <4.3.0'\nid: {plugin_id}\nversion: 1.0.0\nentry: backend/plugin.py\n",
         )
         package.writestr(
             "backend/plugin.py",

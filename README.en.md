@@ -130,18 +130,18 @@ Desktop unit tests can take `--file` several times to combine filters, `--test-n
 
 ### Plugin SDK
 
-**SDK 4.1.0 is published on npm and PyPI.** The frontend package is [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk) and the backend package is [shiori-sdk](https://pypi.org/project/shiori-sdk/) (Python 3.12+). In-repo development uses the matching workspace package.
+**This source tree targets SDK 4.2.0.** The frontend package is [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk) and the backend package is [shiori-sdk](https://pypi.org/project/shiori-sdk/) (Python 3.12+). Use the workspace package in this repository. External developers can use matching local artifacts or install the ranges below once published.
 
 ```sh
-pnpm add -D "@yinfengwindy/shiori-sdk@>=4.1.0 <4.2.0"
-uv add "shiori-sdk>=4.1.0,<4.2.0"
+pnpm add -D "@yinfengwindy/shiori-sdk@>=4.2.0 <4.3.0"
+uv add "shiori-sdk>=4.2.0,<4.3.0"
 ```
 
-Plugins live in `plugins/<id>/`: `manifest.yaml` declares `api: 4` and `sdk: ">=4.1.0 <4.2.0"`, `backend/` holds the Python backend, and `tests/` the plugin's tests. One `frontend.entry` provides named `ui`, `background` and/or `surface` exports. Keep the SDK, React and React DOM external; declare their ranges in `package.json` peerDependencies, which the builder writes to `frontend.peers`.
+Plugins live in `plugins/<id>/`: `manifest.yaml` declares `api: 4` and `sdk: ">=4.2.0 <4.3.0"`, `backend/` holds the Python backend, and `tests/` the plugin's tests. One `frontend.entry` provides named `ui`, `background` and/or `surface` exports. Keep the SDK, React and React DOM external; declare their ranges in `package.json` peerDependencies, which the builder writes to `frontend.peers`.
 
 From the repository root, `pnpm new-plugin example --ui` creates a plugin template. After backend RPC changes, run `pnpm rpc:generate` and `pnpm rpc:check`; `pnpm plugins:contract` checks plugin lifecycles in the real host.
 
-**The SDK uses a custom A.B.C policy: A identifies the overall generation, B may introduce breaking API changes, and C contains compatible updates within A.B.** SDK 4.1 removes `PROCESSES.mcp()` and the MCP-specific types; external plugin authors must check callers, declare explicit compatible ranges and verify them. Required methods cannot be added to existing keys/protocols within one A.B line. Compatible extensions still obey the current extension freeze, and there is no Unreleased batch. See the [SDK compatibility notes](./packages/sdk/README.md#compatibility) for migration from the old capability and phase interfaces.
+**The SDK uses a custom A.B.C policy: A identifies the overall generation, B may introduce breaking API changes, and C contains compatible updates within A.B.** SDK 4.2 removes the `settingsSection.kind: "schema"` registration; external plugin authors must check callers, declare explicit compatible ranges and verify them. Required methods cannot be added to existing keys/protocols within one A.B line. Compatible extensions still obey the current extension freeze, and there is no Unreleased batch. See the [SDK compatibility notes](./packages/sdk/README.md#compatibility) for migration from the old capability and phase interfaces.
 
 The desktop version, the SDK version and each plugin's own version are independent. A plugin's `version` matches its Python package metadata. `sdk` in the manifest declares its supported SDK range.
 

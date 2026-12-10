@@ -115,8 +115,7 @@ export type PluginHostUi = {
   /** Fade + height show/hide for a block that comes and goes with state (QR code, progress). */
   Reveal: ComponentType<RevealProps>;
   /**
-   * The host's 「正在保存…」/「已保存」 mark, published in the settings page corner
-   * exactly like the schema plugin config page (runtime API 3.1.1). Renders
+   * The host's 「正在保存…」/「已保存」 mark, published in the settings page corner. Renders
    * nothing outside a settings page; failures stay with the plugin's own error UI.
    */
   SettingsSavedStatus: ComponentType<HostSettingsSavedStatusProps>;

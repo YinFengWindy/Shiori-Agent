@@ -9,20 +9,6 @@ export type ClientAccountRulesPatch = { "private_enabled"?: boolean; "group_enab
 export type ClientRoleAssetCategory = { "id": string; "name": string; "allow_role_send": boolean; };
 /** The exact original manager generation and job start. */
 export type ClientSubagentRef = { "kind": "subagent"; "epoch": string; "generation": string; "id": string; "started_at": string; };
-/** Explicitly clear only when the actual model and TOML can represent it. */
-export type ConfigClear = { "action": "clear"; };
-/** Retain the exact private raw value, including references. */
-export type ConfigKeep = { "action": "keep"; };
-/** An explicit keep/replace/clear on a protected object path. */
-export type ConfigProtectedChange = { "path": Array<string>; "kind": "protected"; "edit": ConfigKeep | ConfigReplace | ConfigClear; "expected_field_revision"?: string | null; };
-/** A protected position inside a whole atomic replacement, never an index patch. */
-export type ConfigProtectedDecision = { "relative_path": Array<string | number>; "edit": ConfigKeep | ConfigReplace | ConfigClear; };
-/** New protected input; never echo it in snapshots, logs or public errors. */
-export type ConfigReplace = { "action": "replace"; "value": unknown; };
-/** Replace an ordinary leaf or one entire revision-checked atomic value. */
-export type ConfigSet = { "path": Array<string>; "kind": "set"; "value": unknown; "expected_field_revision"?: string | null; "protected_decisions"?: Array<ConfigProtectedDecision>; };
-/** Remove an ordinary field after explicit protected-descendant clear decisions. */
-export type ConfigUnset = { "path": Array<string>; "kind": "unset"; "expected_field_revision"?: string | null; "protected_decisions"?: Array<ConfigProtectedDecision>; };
 /** Preserve the current raw credential, including an environment reference. */
 export type KeepCredential = { "action": "keep"; };
 /** Use an existing image verified by its persisted message owner. */
@@ -68,7 +54,7 @@ export type RoleRuntimePatch = { "mood_catalog"?: Array<string>; "default_mood"?
 /** Only fields changed by this client are committed. */
 export type SettingsPatch = { "models"?: ModelChanges; "advanced"?: AdvancedSettingsPatch; "streaming_enabled"?: boolean; };
 /** Version of the shared host business request contract. */
-export const CLIENT_API_VERSION = 7 as const;
+export const CLIENT_API_VERSION = 8 as const;
 /** Payloads admitted by both the local-owner and paired-owner endpoints. */
 export type ClientRequestMap = {
   "instance.info": Record<string, never>;
@@ -87,9 +73,6 @@ export type ClientRequestMap = {
   "plugins.packages.confirm": { "operation_id": string; "expected_epoch": string; "preview_id": string; "trust_ref": string; "trusted": true; };
   "plugins.packages.cancel": { "operation_id": string; "expected_epoch": string; "selector": PackageByPreview | PackageByAttempt; };
   "plugins.packages.uninstall": { "operation_id": string; "expected_epoch": string; "candidate_ref": string; "expected_generation": number; "delete_data": boolean; };
-  "plugin.config.read": { "candidate_ref": string; };
-  "plugin.config.patch": { "operation_id": string; "expected_epoch": string; "candidate_ref": string; "schema_revision": string; "base_config_revision": string; "changes": Array<ConfigSet | ConfigUnset | ConfigProtectedChange>; };
-  "plugin.config.operation": { "operation_id": string; "expected_epoch": string; };
   "diagnostics.export": { "operation_id": string; "expected_epoch": string; "include_host": boolean; };
   "diagnostics.operation": { "operation_id": string; "expected_epoch": string; };
   "diagnostics.release": { "export_id": string; "expected_epoch": string; };

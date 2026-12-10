@@ -26,10 +26,6 @@ from desktop_bridge.runtime.apply import RuntimeApplyError, RuntimeSettingsAppli
 from desktop_bridge.runtime.desktop_presence import report_desktop_presence
 from desktop_bridge.runtime.factory import build_desktop_service
 from desktop_bridge.runtime.plugin_config import RuntimePluginConfig
-from desktop_bridge.runtime.plugin_config_public import (
-    PublicPluginConfig,
-    safe_config_failure,
-)
 from desktop_bridge.runtime.plugin_management import RuntimePluginManagement
 from desktop_bridge.runtime.plugin_public import safe_plugin_failure
 from desktop_bridge.runtime.role_tasks import RuntimeRoleTasks
@@ -68,9 +64,6 @@ class ReloadableDesktopService:
         self.role_tasks = RuntimeRoleTasks(app, roles)
         self.plugin_config = RuntimePluginConfig(app, self.settings)
         self.plugin_management = RuntimePluginManagement(app, self.settings)
-        self.public_plugin_config = PublicPluginConfig(
-            self.plugin_config, self.plugin_management.catalog
-        )
         lease = app.pin()
         self._current = _ServiceGeneration(
             build_desktop_service(lease.core, roles), lease
@@ -200,16 +193,9 @@ class ReloadableDesktopService:
             async def compute_plugin_config_result():
                 if method == "plugin.config.get":
                     return self.plugin_config.get(payload)
-                if method == "plugin.config.read":
-                    return self.public_plugin_config.read(payload["candidate_ref"])
-                if method == "plugin.config.operation":
-                    return self.public_plugin_config.operation(
-                        payload["operation_id"], payload["expected_epoch"]
-                    )
                 write = {
                     "plugin.config.set": self.plugin_config.set,
                     "plugin.config.patchLocal": self.plugin_config.patch_local,
-                    "plugin.config.patch": self.public_plugin_config.patch,
                 }[method]
                 result = await write(
                     payload,
@@ -217,19 +203,6 @@ class ReloadableDesktopService:
                     publish_service=self._publish,
                 )
                 await self._announce_plugin_write(request_id, result)
-                notice = self.public_plugin_config.invalidation(
-                    candidate_ref=payload.get("candidate_ref"),
-                    plugin_id=payload.get("plugin_id"),
-                )
-                if notice is not None:
-                    await self.publish_event(
-                        {
-                            "id": request_id,
-                            "type": "event",
-                            "method": "plugin.config.updated",
-                            "payload": notice,
-                        }
-                    )
                 return result
 
             return await self._respond_or_apply_error(
@@ -596,12 +569,6 @@ class ReloadableDesktopService:
             return BridgeResponse(request_id, "response", method, result)
         except Exception as exc:
             if method in {
-                "plugin.config.read",
-                "plugin.config.patch",
-                "plugin.config.operation",
-            }:
-                exc = safe_config_failure(exc)
-            elif method in {
                 "plugins.catalog",
                 "plugins.operation",
                 "plugins.enable",

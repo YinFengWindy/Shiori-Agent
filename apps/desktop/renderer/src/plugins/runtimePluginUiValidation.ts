@@ -55,8 +55,8 @@ export function validateRuntimePluginUi(value: unknown, pluginId: string) {
   if (module.settingsSection !== undefined) {
     const section = object(module.settingsSection);
     label(section.label, "settingsSection");
-    if (section.kind !== "schema" && section.kind !== "component") throw new Error("Invalid settingsSection kind");
-    if (section.kind === "component") component(section.component, "settingsSection");
+    if (section.kind !== "component") throw new Error("Invalid settingsSection kind");
+    component(section.component, "settingsSection");
   }
   if (module.roleAssets !== undefined) component(object(module.roleAssets).component, "roleAssets");
   if (module.accountDetail !== undefined) {
