@@ -24,8 +24,8 @@ android {
         applicationId = "online.windchant.shiori"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
         buildConfigField("long", "OTA_BUILD_SEQUENCE", "${otaBuildSequence}L")
         buildConfigField("String", "OTA_BASE_URL", otaString("baseUrl"))
         buildConfigField("String", "OTA_KEY_ID", otaString("keyId"))

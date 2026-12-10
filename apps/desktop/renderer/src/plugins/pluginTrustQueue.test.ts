@@ -7,7 +7,7 @@ function plugin(id: string, overrides: Partial<PluginSummary> = {}): PluginSumma
   return {
     id, candidateId: `workspace/${id}`, source: "workspace", directory: `workspace/${id}`,
     name: id, version: "1", description: "", enabled: true, canToggle: false,
-    state: "UNTRUSTED", error: "", diagnostic: null, hasConfigSchema: false,
+    state: "UNTRUSTED", error: "", diagnostic: null,
     inject: [], channels: [], category: "feature", supportsHotUnload: true,
     pendingRendererKinds: [], canTrust: true, trustFingerprint: "first", contentFingerprint: "first",
     ...overrides,

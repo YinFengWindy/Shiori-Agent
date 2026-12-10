@@ -42,13 +42,12 @@ export function MobileSettingsWorkspace({ onSection, onOpenConnection }: {
 }
 
 /** The toolbar traverses the same guarded history entry as Android system Back. */
-export function MobileSettingsHeader({ section, pluginConfig, onBack }: {
+export function MobileSettingsHeader({ section, onBack }: {
   section: WebSettingsSection;
-  pluginConfig?: string;
   onBack(): void;
 }) {
   return <header className="mobile-role-header mobile-settings-header">
-    <MobileButton variant="paper" size="icon" aria-label={pluginConfig ? "返回插件列表" : "返回"} onClick={onBack}><ArrowLeft /></MobileButton>
-    <h1>{pluginConfig ?? sections[section].label}</h1>
+    <MobileButton variant="paper" size="icon" aria-label="返回" onClick={onBack}><ArrowLeft /></MobileButton>
+    <h1>{sections[section].label}</h1>
   </header>;
 }

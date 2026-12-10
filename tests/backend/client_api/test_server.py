@@ -8,6 +8,7 @@ import pytest
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
+from client_api.contracts.requests import CLIENT_API_VERSION
 from client_api.server import LocalClientServer
 
 
@@ -17,7 +18,10 @@ async def connection(endpoint, **kwargs):
         await socket.send(json.dumps({"type": "auth", "token": endpoint["token"]}))
         ready = json.loads(await socket.recv())
         assert ready["type"] == "ready" and ready["protocol"] == 1
-        assert ready["client_api_version"] == 7 and ready["watermark"] == 0
+        assert (
+            ready["client_api_version"] == CLIENT_API_VERSION
+            and ready["watermark"] == 0
+        )
         assert ready["connection_id"] and ready["epoch"]
         yield socket
 

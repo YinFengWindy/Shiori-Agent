@@ -17,10 +17,10 @@ import { PluginRestartBanner } from "./PluginRestartBanner";
 import { PluginRow } from "./PluginRow";
 
 /** Shell-owned navigation and native registry actions surround one portable catalog view. */
-export function PluginManagementPage({ catalog, packages, instance, selectedEntryRef, onSelectEntry, onOpenConfig, onRequestTrust, nativeSettings }: {
+export function PluginManagementPage({ catalog, packages, instance, selectedEntryRef, onSelectEntry, onRequestTrust, nativeSettings }: {
   catalog: PluginCatalogController; packages: PluginPackageController; instance: InstanceController;
   selectedEntryRef: string | null; onSelectEntry(entryRef: string | null): void;
-  onOpenConfig(entry: ClientPluginCatalogEntry): void; onRequestTrust(entry: ClientPluginCatalogEntry, enable: boolean): void;
+  onRequestTrust(entry: ClientPluginCatalogEntry, enable: boolean): void;
   nativeSettings?(entry: ClientPluginCatalogEntry): { onOpen(): void; label?: string } | null;
 }) {
   const state = usePluginCatalogState(catalog), packageState = usePluginPackageState(packages);
@@ -49,8 +49,7 @@ export function PluginManagementPage({ catalog, packages, instance, selectedEntr
             return <div key={plugin.entry_ref}><PluginRow plugin={plugin} pending={!state.connected || busy || Boolean(action?.pending)} unknown={Boolean(action?.unknown)}
               onToggle={enabled => { if (enabled && plugin.can_trust) onRequestTrust(plugin, true); else void catalog.setEnabled(plugin, enabled); }}
               onTrust={() => onRequestTrust(plugin, false)} onRecover={() => { void catalog.recover(plugin); }}
-              onOpenDetails={() => onSelectEntry(plugin.entry_ref)} nativeSettings={nativeSettings?.(plugin)}
-              onOpenConfig={plugin.has_config_schema && plugin.candidate_ref ? () => onOpenConfig(plugin) : undefined} />
+              onOpenDetails={() => onSelectEntry(plugin.entry_ref)} nativeSettings={nativeSettings?.(plugin)} />
               <ClientNotice tone="error" message={action?.error ?? ""} /></div>;
           })}
         </PluginGroupSection>)}

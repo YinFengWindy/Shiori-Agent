@@ -20,10 +20,7 @@ function NovelAIIcon({ className }: { className?: string }) {
 /**
  * novelai's plugin UI module (issue #180): Image Studio as a `nav.page`
  * (manual generation with its history filmstrip, and the prompt-tag
- * library), and its
- * settings as an auto-generated `settings.section` form driven by the
- * plugin's own `NovelAIConfig` JSON Schema — the core settings page no
- * longer has any novelai-specific code.
+ * library).
  *
  * `sidebar` (issue #226 gap A) is the workspace navigation in the host's
  * resizable track; `selectBlockedReason` (gap B) refuses navigation with a
@@ -40,10 +37,6 @@ const novelAiUiModule: PluginUiModule = {
     component: NovelAIPage,
     sidebar: NovelAIPageSidebar,
     selectBlockedReason: selectBlockedReasonForNovelAiPage,
-  },
-  settingsSection: {
-    kind: "schema",
-    label: "NovelAI",
   },
 };
 

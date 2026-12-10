@@ -19,7 +19,7 @@ export function PluginDetailsDialog({ plugin, busy, error, onUpdate, onUninstall
     {!plugin ? <ClientNotice tone="warning" message="原插件候选已不可用，请关闭后重新选择" /> : <>
       {plugin.description ? <p className="m-0 whitespace-pre-wrap break-words text-body text-ink-secondary">{plugin.description}</p> : null}
       <ClientNotice tone="error" message={pluginProblem(plugin) ?? ""} />
-      {plugin.has_custom_entry && !plugin.has_config_schema ? <span className="text-body-sm text-ink-secondary">自定义插件界面需在支持该插件的客户端打开。</span> : null}
+      {plugin.has_custom_entry ? <span className="text-body-sm text-ink-secondary">自定义插件界面需在支持该插件的客户端打开。</span> : null}
       {plugin.pending?.status === "pending" || plugin.trust_pending_restart ? <span className="text-body-sm text-ink-secondary">重启 Windows Shiori 后生效。</span> : null}
       <details className="group rounded-md border border-line-soft bg-surface-soft">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-body-sm font-medium text-ink-secondary [&::-webkit-details-marker]:hidden"><CaretRight className="h-3.5 w-3.5 transition-transform duration-quick group-open:rotate-90" aria-hidden="true" />开发者详情</summary>

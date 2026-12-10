@@ -1,4 +1,4 @@
-/** Existing private SDK config schema type; public forms consume the generated safe projection. */
+/** Schema metadata returned by the private plugin configuration bridge. */
 export type JsonSchema = {
   type?: string | string[];
   properties?: Record<string, JsonSchema>;

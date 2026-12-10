@@ -90,7 +90,7 @@ Story 插件（`plugins/story/`）依赖 NovelAI，进入其全屏插件导航�
 
 正常设置界面共同使用 `settings.read` / `settings.apply` / `settings.operation`、`models.test` 和 `models.removalPlan`。共享 `settings/` owner 保留草稿；正式结构化快照提供模型、可编辑设置、引用与凭据状态，凭据按 keep/replace/clear 提交，不把原始秘密或整份 TOML 返回页面。`runtime/settings_requests.py` 将补丁交给原 `RuntimeSettingsApplication`，继续在同一事务里准备候选资源、提交配置与角色模型绑定并发布 generation。失败保留旧 runtime 和草稿，结果未知按原 operation ID 查询。底层配置文件仍是 TOML，启动前仍恢复中断的文件事务；原私有 `runtime.status` / `runtime.apply` 不是页面设置入口，普通 renderer invoke 也拒绝这两个方法，插件作用域下的同名方法不受此限制。
 
-插件管理外壳共同使用安全 catalog、信任、包预览/提交/查询和 `plugin.config.read/patch/operation`。配置目标携带实际 epoch、candidate_ref、schema_revision；可编辑通用 schema 不因插件管理账号而隐藏。Windows 原生自定义入口优先、schema 懒加载、启动/手动信任的单一队列继续保留。私有插件 bootstrap、`plugins.list` 的 UI 授权、scoped RPC、SDK 的完整 `plugin.config.get/set/patchLocal` 与订阅仍服务原有消费者；公开管理接口不等于允许 Android 执行 Windows 插件代码。
+两端的插件管理列表共同使用安全 catalog、信任和包预览/提交/查询接口。Windows 插件注册的设置子页展示插件提供的组件。启动和手动信任共用一个队列。私有插件 bootstrap、`plugins.list` 的 UI 授权、scoped RPC、SDK 的完整 `plugin.config.get/set/patchLocal` 与订阅仍服务原有消费者；公开管理接口不等于允许 Android 执行 Windows 插件代码。
 
 空模型注册是合法启动状态。角色管理、会话浏览和健康检查保持可用；只有实际调用模型的能力返回模型配置错误。显式未绑定角色不会在启动或首次注册模型时被自动补绑。
 

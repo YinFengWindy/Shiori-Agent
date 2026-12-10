@@ -67,7 +67,7 @@ UI 组件、surface 和后台模块都收到注入的 `client`（`PluginRpcClien
 
 - `host.feedback.{success,info,warning,error}(message, { detail?, action?, persona?, personaQuiet? })`：放进宿主唯一的提示队列，与宿主共用排队、时长、去重和离线过滤。
 - `host.ui`：`InlineError`（页面内报错块）、`ConfirmDialog`（宿主确认弹窗）、`SettingsSavedStatus`（设置页角上的「正在保存…」/「已保存」，只在设置页里渲染）、账号详情用的 `AccountStatusCard`、`AccountDetailActions`、`Reveal`。
-- `host.config`：本插件自己的配置。`get()` 读当前值（填好 schema 默认值，`${NAME}` 引用原样返回）；`save(patch)` 合并到顶层后走与设置页相同的校验和热应用，同一插件的保存逐个执行，被 schema 拒绝时报 `PluginBridgeError("plugin_config_invalid")` 且什么都不存；`subscribe(listener)` 在每次成功保存后回调。不能读别的插件的配置。`save` 不做防抖。
+- `host.config`：本插件自己的配置。`get()` 读当前值（填好 schema 默认值，`${NAME}` 引用原样返回）；`save(patch)` 合并到顶层后走配置校验和热应用，同一插件的保存逐个执行，被 schema 拒绝时报 `PluginBridgeError("plugin_config_invalid")` 且什么都不存；`subscribe(listener)` 在每次成功保存后回调。不能读别的插件的配置。`save` 不做防抖。
 - `host.assets.url(path)`：把宿主交给插件的本地路径转成可显示的 URL；没有授权的路径返回宿主的占位图 URL，不抛错。函数身份在插件加载期间不变。
 - `host.pickImages`、`host.pickFiles`（复制进私有暂存区）、`host.pickFilePaths`（只返回原始绝对路径，不读不复制，用时自己校验）、`host.pickDirectory`（取消时 `null`），以及 `onEvent`、`listRoles`、`openExternal`。返回的路径不授予任何宿主资源。
 
@@ -75,7 +75,6 @@ UI 组件、surface 和后台模块都收到注入的 `client`（`PluginRpcClien
 
 ## 设置与角色能力卡
 
-- **插件配置的自动表单**：声明了 `config_model` 的插件由宿主生成 schema 表单。编辑停 400 ms（`autosaveDebounceMs`）后合并保存；同一时间只提交一份完整草稿，之后的编辑替换排队中的草稿。离开或切换表单时按原插件 ID 冲刷最后一份草稿；改回已保存的值会取消尚未开始的保存。每次实际改动仍走完整的运行时配置事务（多数情况是[代内重载](plugin-lifecycle.md#代内重载)）。`host.config.save()` 不防抖。
 - **私有设置**：`usePrivateAutosave`、`SettingsField`、`SettingsToggleField`、`SettingsGroup`、`SettingsSectionCard`、`settingsInputClass`、`settingsGroupStackClass` 与 `host.ui.SettingsSavedStatus` 组成插件自写设置页的自动保存和布局。
 - **角色能力卡**（`roleSettings` → `RoleCapabilityCard`）：`settings` 打开卡片的设置对话框，Esc、点背景、关闭按钮都会关掉并把焦点还给触发按钮。对话框内容首次打开时挂载，关闭后保持挂载，未完成的自动保存和重试不丢；挂载本身不写任何东西，对话框也不持有保存事务。`PluginRoleSettingsProps` 给出 `roleId`（新建角色时为 `null`）、限定作用域的 `client` 和 `moodCatalog`；角色设置在 `PluginHostServicesProvider` 下渲染，换角色时重新挂载。`storage: "plugin"` 配 `read: () => ({})` 让私有设置不进宿主的角色草稿；`onSettingsOpenChange`（`CapabilitySettingsDialog.onOpenChange`）可以在关闭时冲刷自动保存。角色编辑器的未保存提醒只管宿主的角色草稿。
 
