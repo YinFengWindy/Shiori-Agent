@@ -9,6 +9,7 @@ import {
   changelogEntries,
   fetchReleases,
   formatReleaseDate,
+  latestDesktopRelease,
   loadReleases,
   parseReleases,
   publishedReleases,
@@ -203,6 +204,16 @@ describe("changelogEntries", () => {
       ],
     );
     assert.match(entries[1].html, /^<h3>新增与改进<\/h3>/);
+  });
+});
+
+describe("latestDesktopRelease", () => {
+  it("retains a newer Android release in the changelog while identifying the Windows app version", () => {
+    const android = { ...someRelease(1), tag_name: "android-v0.1.2", published_at: "2026-12-10T00:00:00Z" };
+    const entries = changelogEntries([android, ...fixture]);
+    assert.equal(entries[0].version, android.tag_name);
+    assert.equal(latestDesktopRelease(entries).version, "v0.5.3");
+    assert.throws(() => latestDesktopRelease([entries[0]]), /no published desktop release/);
   });
 });
 
