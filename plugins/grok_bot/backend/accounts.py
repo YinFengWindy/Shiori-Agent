@@ -280,7 +280,7 @@ class GrokAccounts:
         if connection := self.connections.get(config_ref):
             connection.config = config
 
-    async def credential(self, payload: dict[str, object]) -> dict[str, str]:
+    async def credential(self, payload: dict[str, object]) -> dict[str, object]:
         """Read the selected role's webhook key, preserving environment references."""
         if not payload.get("role_id"):
             raise ValueError("请选择 Grok 连接所属角色")

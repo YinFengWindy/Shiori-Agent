@@ -151,7 +151,7 @@ class _AccountCommandsMixin:
         """Deletes the application's stored credential and observed targets."""
         self._store.remove(app_id)
 
-    async def credential(self, payload: dict[str, Any]) -> dict[str, str]:
+    async def credential(self, payload: dict[str, Any]) -> dict[str, object]:
         """Read the original App Secret of one registered, role-owned application."""
         row = self._store.get(self._identity.app_for_account(payload))
         if not payload.get("role_id") or row.get("role_id") != payload["role_id"]:

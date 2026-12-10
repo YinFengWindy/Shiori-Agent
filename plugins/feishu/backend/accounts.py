@@ -126,7 +126,7 @@ class FeishuAccounts:
             raise ValueError("应用凭据指向不同的机器人，请新建账号")
         return identity
 
-    async def credential(self, payload: dict[str, object]) -> dict[str, str]:
+    async def credential(self, payload: dict[str, object]) -> dict[str, object]:
         """Read only the selected owner's original Feishu/Lark App Secret."""
         app = self._store.get(self.ref_for_account(payload))
         if app is None or not app.role_id or app.role_id != payload.get("role_id"):

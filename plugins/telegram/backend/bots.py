@@ -144,7 +144,7 @@ class TelegramBots:
             raise ValueError("这个 Bot 已属于另一个角色")
         return ref
 
-    async def credential(self, payload: dict[str, Any]) -> dict[str, str]:
+    async def credential(self, payload: dict[str, Any]) -> dict[str, object]:
         """Return the stored literal or reference for the selected, owned Bot."""
         row = self._store.get(self._owned_ref(payload))
         return {"token": row["token"]}
