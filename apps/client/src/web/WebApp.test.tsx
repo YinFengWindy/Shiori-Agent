@@ -19,7 +19,8 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
   revision: 1, epoch: "epoch", active_turn: null, connection_id: "connection", watermark: 0, observed_watermark: 0 };
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
-async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false) {
+async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false,
+  pairing?: { ticket: string; fetch: typeof fetch }) {
   let connections = 0;
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
@@ -82,7 +83,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   const previous = new Map<string, PropertyDescriptor | undefined>();
   const globals: Record<string, PropertyDescriptor> = {
     location: { get: () => window.location }, history: { get: () => window.history }, WebSocket: { value: Socket },
-    fetch: { value: async (url: string) => url.includes("/api/resource/") ? new Response("{\"safe\":true}") : Response.json({ instance_id: "instance", device: { id: "device" } }) },
+    fetch: { value: pairing?.fetch ?? (async (url: string) => url.includes("/api/resource/") ? new Response("{\"safe\":true}") : Response.json({ instance_id: "instance", device: { id: "device" } })) },
   };
   for (const [name, descriptor] of Object.entries(globals)) {
     previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -90,8 +91,8 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   }
   let installedHistory = false;
   function Browser() {
-    window.location.href = "https://shiori.example/";
     if (!installedHistory) {
+      window.location.href = `https://shiori.example/${pairing ? `#ticket=${pairing.ticket}` : ""}`;
       installedHistory = true;
       if (mobile) {
         // The selected native session is committed only after the candidate is authorized.
@@ -203,6 +204,48 @@ test("Android presentation keeps the shared connection and chat draft through it
     await act(async () => named("和 Joye 聊聊").click());
     assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
     assert.equal(h.connections, 1, "mobile navigation must not replace the shared connection or session owner");
+  } finally { await h.cleanup(); }
+});
+
+test("Android pairing keeps a rejected link available for retry and offers the native scanner", async () => {
+  const ticket = "expired-pairing-ticket";
+  const submissions: unknown[] = [];
+  const h = await mountWebShell([], [], true, { ticket, fetch: async (url, options) => {
+    if (url === "/api/session") return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
+    assert.equal(url, "/api/pair");
+    submissions.push(JSON.parse(String(options?.body)));
+    return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
+  } });
+  const submit = () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]');
+  try {
+    assert.ok(submit());
+    await act(async () => submit()!.click());
+    assert.ok(submit(), "the pairing form stays available when the session lookup is also offline");
+    assert.equal(document.querySelector('[aria-label="主要导航"]'), null);
+    await act(async () => submit()!.click());
+    assert.deepEqual(submissions, Array(2).fill({ name: "我的手机", ticket }));
+    assert.ok(submit(), "a rejected origin does not invalidate the link");
+    assert.ok(h.view.container.querySelector('[role="alert"]'));
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    assert.ok(h.methods.includes("openConnection"));
+  } finally { await h.cleanup(); }
+});
+
+test("Android recovers an issued device cookie when reading the pairing response fails", async () => {
+  let paired = false;
+  const h = await mountWebShell([role], [], true, { ticket: "response-interrupted-ticket", fetch: async url => {
+    if (url === "/api/session") return paired
+      ? Response.json({ instance_id: "instance", device: { id: "device" } })
+      : new Response(null, { status: 401 });
+    assert.equal(url, "/api/pair");
+    assert.equal(paired, false, "a committed pairing is never submitted twice");
+    paired = true;
+    return new Response("{"); // Successful headers (including the cookie), incomplete JSON body.
+  } });
+  try {
+    await act(async () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    assert.ok(h.methods.includes("connectionReady"));
+    assert.ok(document.querySelector('[aria-label="主要导航"]'));
   } finally { await h.cleanup(); }
 });
 

@@ -1,10 +1,10 @@
 <resources>
-    <color name="shiori_canvas">#F7F6FC</color>
+    <color name="shiori_canvas">#F6F5FF</color>
     <color name="shiori_paper">#FFFFFF</color>
-    <color name="shiori_ink">#211E48</color>
-    <color name="shiori_muted">#686381</color>
-    <color name="shiori_line">#DAD7E9</color>
-    <color name="shiori_accent">#5D4CCC</color>
-    <color name="shiori_accent_soft">#EEEBFF</color>
+    <color name="shiori_ink">#1D1A4A</color>
+    <color name="shiori_muted">#6E6A9C</color>
+    <color name="shiori_line">#DCDAF0</color>
+    <color name="shiori_accent">#7A6CFF</color>
+    <color name="shiori_accent_soft">#B8B3FF</color>
     <color name="shiori_error">#9C2852</color>
 </resources>
