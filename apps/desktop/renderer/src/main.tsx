@@ -91,7 +91,7 @@ import "./onboarding/onboarding.css";
 import { useOnboardingController } from "../../../client/src/onboarding/useOnboardingController";
 import { useDesktopOnboardingHost } from "./client/onboarding/useDesktopOnboardingHost";
 import { SettingsControllerProvider } from "../../../client/src/settings/SettingsContext";
-import { StartupSplash } from "./app/StartupSplash";
+import { PlainStartupWait, StartupSplash } from "./app/StartupSplash";
 import { useStartupSplash } from "./app/useStartupSplash";
 import { useMascotEnabled } from "./shared/mascot/useMascotEnabled";
 import { OnboardingPage } from "./onboarding/OnboardingPage";
@@ -494,7 +494,12 @@ function App(): React.ReactElement {
     ready: bridgeReady && Boolean(clientSnapshot.scope && onboardingHost.sessionId), lifetime });
   // Only a known step or a read error belongs in the guide while instance identification is asynchronous.
   const showOnboarding = onboarding.visible && Boolean(onboarding.progress || onboarding.error);
-  const startupSplash = useStartupSplash(health, mascotEnabled && !showOnboarding);
+  const waitingForOnboarding = onboarding.visible && !showOnboarding;
+  const waitingError = !bridgeReady ? clientSnapshot.errors[""] : undefined;
+  // The bridge may answer before it identifies this instance and loads its first-run progress.
+  let startupHealth = health;
+  if (waitingForOnboarding && health === "online") startupHealth = waitingError ? "offline" : "connecting";
+  const startupSplash = useStartupSplash(startupHealth, mascotEnabled && !showOnboarding);
   if (showOnboarding) {
     return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <OnboardingPage roleCreation={roleCreation} controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
@@ -503,6 +508,10 @@ function App(): React.ReactElement {
 
   return (
     <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}><DesktopAccessProvider owner={accessOwner}><DesktopInstanceProvider owner={instanceOwner} diagnostics={diagnosticsOwner}><DesktopPluginManagementProvider owners={{ catalog: pluginCatalog, trust: pluginTrust, packages: pluginPackages, config: pluginConfig, configTarget: pluginConfigTarget, selectedEntryRef: pluginEntryRef, selectEntry: selectPluginEntry, openConfig: openPluginConfig }}>
+      {waitingForOnboarding ? (
+        !startupSplash.phase && <PlainStartupWait health={startupHealth} error={waitingError || bridgeError}
+          windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
+      ) : <>
       <DesktopAppFrame
         accountsOwner={accounts}
         tasksOwner={tasksOwner}
@@ -675,12 +684,13 @@ function App(): React.ReactElement {
         onConfirmLeave={() => { void navigation.confirmLeave().catch(error => feedback.error(String(error))); }}
         onCancelLeave={navigation.cancelLeave}
       />
-      {startupSplash.phase ? (
-        <StartupSplash phase={startupSplash.phase} leaving={startupSplash.leaving} windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
-      ) : null}
       <PluginTrustHost ready={health === "online" && !startupSplash.phase} owner={pluginTrust} />
       <DesktopHostActionConfirmation />
       <DesktopPluginPackageDialogs />
+      </>}
+      {startupSplash.phase ? (
+        <StartupSplash phase={startupSplash.phase} leaving={startupSplash.leaving} windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />
+      ) : null}
     </DesktopPluginManagementProvider></DesktopInstanceProvider></DesktopAccessProvider></ClientNavigationProvider></SettingsControllerProvider></ClientApplicationProvider>
   );
 }

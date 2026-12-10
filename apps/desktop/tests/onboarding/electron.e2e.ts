@@ -31,26 +31,36 @@ async function reveal(page: Page, name: string) {
   }
   await target.waitFor();
 }
-let current = await launch();
-try {
-  await reveal(current.page, "注册模型");
-  await current.page.getByRole("button", { name: "跳过" }).click();
-  await current.page.locator(".app-frame").waitFor();
-  // Observe the first screen even when instance identification finishes within a single frame.
-  await current.page.addInitScript(() => {
+/** Record the first destination from document creation, including a workspace mounted behind the splash. */
+async function observeStartup(page: Page) {
+  await page.addInitScript(() => {
+    let sawSplash = false;
     const observer = new MutationObserver(() => {
-      const scene = document.querySelector<HTMLElement>('[data-testid="onboarding-page"], [data-testid="startup-splash"]');
-      if (!scene) return;
-      document.documentElement.dataset.firstStartupScene = scene.dataset.testid;
-      observer.disconnect();
+      const workspace = document.querySelector(".app-frame");
+      const onboarding = document.querySelector('[data-testid="onboarding-page"]');
+      if (workspace || onboarding) {
+        const destination = workspace ? "workspace" : "onboarding";
+        document.documentElement.dataset.startupPath = sawSplash ? `splash -> ${destination}` : destination;
+        observer.disconnect();
+      } else if (document.querySelector('[data-testid="startup-splash"]')) {
+        sawSplash = true;
+      }
     });
     observer.observe(document, { childList: true, subtree: true });
   });
+}
+let current = await launch();
+try {
+  await observeStartup(current.page);
   await current.page.reload();
-  await current.page.locator("html[data-first-startup-scene]").waitFor();
-  assert.equal(await current.page.locator("html").getAttribute("data-first-startup-scene"), "startup-splash");
-  await current.page.getByTestId("startup-splash").waitFor({ state: "hidden" });
+  await reveal(current.page, "注册模型");
+  assert.equal(await current.page.locator("html").getAttribute("data-startup-path"), "splash -> onboarding");
+  await current.page.getByRole("button", { name: "跳过" }).click();
   await current.page.locator(".app-frame").waitFor();
+  await current.page.reload();
+  await current.page.locator(".app-frame").waitFor();
+  assert.equal(await current.page.locator("html").getAttribute("data-startup-path"), "splash -> workspace");
+  await current.page.getByTestId("startup-splash").waitFor({ state: "hidden" });
   await current.app.close();
   current = await launch();
   await reveal(current.page, "注册模型");
@@ -86,7 +96,10 @@ try {
   await current.page.locator(".app-frame").waitFor();
   await current.app.close();
   current = await launch();
-  await current.page.locator(".app-frame").waitFor();
+  // A shell can mount before startup settles. Exercise it and wait for the persisted role from the bridge.
+  const navigation = current.page.getByRole("navigation", { name: "主导航" });
+  await navigation.getByRole("button", { name: "角色", exact: true }).click();
+  await current.page.getByTestId("role-workspace-role-list").getByRole("button", { name: /新手引导验证/ }).waitFor();
   assert.equal(await current.page.getByTestId("onboarding-page").count(), 0);
   console.log("PASS: real Electron and Python bridge, skip/reload, four relaunches, model registration, avatar import, role creation, workspace entry, completed restart");
 } finally { await current.app.close(); }
