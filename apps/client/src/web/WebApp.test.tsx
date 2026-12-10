@@ -211,7 +211,7 @@ test("Android pairing keeps a rejected link available for retry and offers the n
   const ticket = "expired-pairing-ticket";
   const submissions: unknown[] = [];
   const h = await mountWebShell([], [], true, { ticket, fetch: async (url, options) => {
-    if (url === "/api/session") return new Response(null, { status: 401 });
+    if (url === "/api/session") return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
     assert.equal(url, "/api/pair");
     submissions.push(JSON.parse(String(options?.body)));
     return new Response(null, { status: submissions.length === 1 ? 503 : 401 });
@@ -220,7 +220,8 @@ test("Android pairing keeps a rejected link available for retry and offers the n
   try {
     assert.ok(submit());
     await act(async () => submit()!.click());
-    assert.ok(submit(), "a temporary network failure keeps the name and ticket for retry");
+    assert.ok(submit(), "the pairing form stays available when the session lookup is also offline");
+    assert.equal(document.querySelector('[aria-label="主要导航"]'), null);
     await act(async () => submit()!.click());
     assert.deepEqual(submissions, Array(2).fill({ name: "我的手机", ticket }));
     assert.ok(submit(), "a rejected origin does not invalidate the link");

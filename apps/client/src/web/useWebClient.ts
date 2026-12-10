@@ -57,7 +57,9 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
   useEffect(() => () => files.dispose(), [files]);
   async function connect(pairingMessage = "") {
     const generation = authorization.advance();
-    store.disconnect(); connection.close(); setStatus("connecting"); setAuthError("");
+    store.disconnect(); connection.close();
+    if (!pairingMessage) setStatus("connecting");
+    setAuthError("");
     try {
       const auth = await publicJson("/api/session");
       if (generation !== authorization.generation) return;
@@ -94,7 +96,10 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
         const previouslyAuthorized = Boolean(authorization.scope);
         clearAuthorization(); setStatus("pairing");
         if (!previouslyAuthorized) { setAuthError(pairingMessage); return; }
-      } else setStatus("offline");
+      } else {
+        // A failed session lookup cannot move an unpaired phone into the offline workspace.
+        setStatus(pairingMessage && !authorization.scope ? "pairing" : "offline");
+      }
       report(error);
     }
   }
