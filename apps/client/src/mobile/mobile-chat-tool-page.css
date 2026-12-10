@@ -1,0 +1,32 @@
+/* The surrounding client-chat already fits the system bars and keyboard. */
+.mobile-chat-tool-page {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+html[data-client="android"] .mobile-chat-tool-header {
+  min-height: 60px;
+  gap: 8px;
+  padding: 8px 16px;
+  flex-wrap: wrap;
+}
+.mobile-chat-tool-header > button { min-width: 44px; min-height: 44px; flex: none; place-items: center; }
+.mobile-chat-tool-header h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mobile-chat-tool-header > [role="alert"] { flex-basis: 100%; order: 1; overflow-wrap: anywhere; }
+.mobile-chat-tool-body { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.mobile-chat-tool-body[data-scroll="content"] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+}
+.mobile-chat-tool-search .mobile-chat-tool-body { padding: 14px 16px; }
+.mobile-chat-tool-search .mobile-chat-tool-body > div { grid-template-rows: auto minmax(0, 1fr); }
+.mobile-chat-tool-search input + div { align-content: start; overscroll-behavior: contain; }
+.mobile-chat-tool-phone .mobile-chat-tool-body > div { min-width: 0; overscroll-behavior: contain; }
+.mobile-chat-tool-phone .mobile-chat-tool-body button { min-height: 44px; }
+.mobile-chat-tool-phone .mobile-chat-tool-body button > span { min-width: 0; }

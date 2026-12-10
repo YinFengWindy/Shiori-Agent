@@ -4,7 +4,8 @@ import { X } from "@phosphor-icons/react";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
 import { dialogBackdropClass } from "../shared/styles";
 import { useClientNavigationContext, type ClientEditorIdentity } from "../navigation/ClientNavigation";
-import { PhoneWorkspace } from "../phone/PhoneWorkspaceView";
+import { MobileChatToolPage } from "../mobile/MobileChatToolPage";
+import { PhoneWorkspace, type PhonePageProps } from "../phone/PhoneWorkspaceView";
 import type { PhoneWorkspaceOwner } from "../phone/phoneWorkspace";
 
 /** The shared phone owns Back/Escape; the browser surface only guards full close. */
@@ -32,4 +33,17 @@ export function WebPhoneDialog({ open, owner, retainedEditors, onClose }: {
       </Dialog.Popup>
     </Dialog.Portal>
   </Dialog.Root>;
+}
+
+function MobilePhoneFrame(props: PhonePageProps) {
+  return <MobileChatToolPage {...props} className="mobile-chat-tool-phone" scroll="content" />;
+}
+
+/** Direct mobile destination. The shell's guarded route commit owns opening and closing the role. */
+export function MobileChatPhonePage({ owner, retainedEditors, onBack }: {
+  owner: PhoneWorkspaceOwner;
+  retainedEditors(): readonly ClientEditorIdentity[];
+  onBack(): void;
+}) {
+  return <PhoneWorkspace owner={owner} retainedEditors={retainedEditors} onClose={onBack} routeFrame={MobilePhoneFrame} />;
 }

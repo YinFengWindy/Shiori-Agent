@@ -69,6 +69,8 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
         : request.method === "roles.modelOptions" ? { registrations: [] }
         : request.method === "accounts.list" ? { accounts }
         : request.method === "accounts.delete" ? { account_id: account.id, account_version: account.account_version }
+        : request.method === "session.imageHistory" ? { role_id: "joye", session_key: "role:joye", epoch: "epoch", revision: 1,
+          media_items: [{ message_id: "msg", seq: 1, timestamp: null, media_items: [{ id: "image", version: "1", name: "photo.png", kind: "image", mime_type: "image/png", size_bytes: 40, availability: "available", source_id: null, url: "/api/resource/image", index: 0 }] }] }
         : request.method === "roles.tasks.list" ? { tasks: [] }
         : request.method === "memory.provider" ? { plugin_id: null, provider_revision: null, status: "disabled", error: "" }
         : request.method === "phone.conversations.list" ? { conversations: [] }
@@ -185,23 +187,53 @@ test("Android presentation keeps the shared connection and chat draft through it
     assert.ok(document.querySelector('[aria-label="主要导航"]'));
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
     await changeInputValue(h.view.container.querySelector("textarea")!, "手机端保留的草稿");
-    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
-    assert.equal(window.history.state.tool, "menu");
-    assert.ok(document.querySelector("dialog[open]"));
-    await act(async () => { named("搜索消息").click(); await pause(); });
-    const searchInput = document.querySelector('dialog[open] input[aria-label="搜索角色或消息"]');
-    assert.ok(searchInput);
-    assert.equal(document.activeElement, searchInput);
-    await act(async () => { window.history.back(); await pause(); });
-    assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
-    await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
+    const openFromDrawer = async (label: string) => {
+      await act(async () => h.view.container.querySelector<HTMLButtonElement>('[aria-label="打开聊天菜单"]')!.click());
+      assert.equal(window.history.state.tool, "menu");
+      await act(async () => { Array.from(document.querySelectorAll<HTMLButtonElement>("dialog[open] button")).find(button => button.textContent?.startsWith(label))!.click(); });
+    };
+    const back = async () => act(async () => { document.querySelector<HTMLButtonElement>('.client-chat [aria-label="返回"]')!.click(); await pause(); });
+    const systemBack = async () => {
+      await act(async () => { window.history.back(); await pause(); });
+      // Closing a registered overlay traverses its entry after the React effect cleanup.
+      await act(pause);
+    };
+    const sameChat = () => {
+      assert.equal(window.history.state.kind, "chat");
+      assert.equal(window.history.state.mobilePage, undefined);
+      assert.equal(window.history.state.roleId, "joye");
+      assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
+    };
+    await openFromDrawer("角色详情");
     await act(async () => named("模型与思考").click());
-    assert.equal(window.history.state.mobilePage, "role-model");
-    assert.ok(document.querySelector('[data-testid="role-model-section"]'));
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="返回角色详情"]')!.click());
+    await back();
     assert.equal(window.history.state.mobilePage, "role-overview");
-    await act(async () => named("和 Joye 聊聊").click());
-    assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
+    await back(); sameChat();
+    await openFromDrawer("模型与思考");
+    assert.ok(document.querySelector('[data-testid="role-model-section"]'));
+    await back(); sameChat();
+    await openFromDrawer("搜索消息");
+    const searchInput = document.querySelector('.mobile-chat-tool-page input[aria-label="搜索角色或消息"]');
+    assert.ok(searchInput); assert.equal(document.activeElement, searchInput);
+    await systemBack(); sameChat();
+    await openFromDrawer("聊天相册");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="查看第 1 张图片"]')!.click());
+    assert.ok(document.querySelector('[aria-label="聊天图片放大预览"]'));
+    await systemBack();
+    assert.equal(window.history.state.mobilePage, "chat-gallery");
+    await back(); sameChat();
+    await openFromDrawer("当前状态");
+    assert.ok(document.querySelector('.mobile-chat-tool-page [aria-label="当下想法"]'));
+    await back(); sameChat();
+    await openFromDrawer("后台任务");
+    assert.ok(h.methods.includes("roles.tasks.list"));
+    await back(); sameChat();
+    await openFromDrawer("外部会话");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="旁听设置"]')!.click());
+    await systemBack();
+    assert.equal(window.history.state.mobilePage, "chat-phone");
+    assert.ok(document.querySelector('[aria-label="旁听设置"]'));
+    await back(); sameChat();
     assert.equal(h.connections, 1, "mobile navigation must not replace the shared connection or session owner");
   } finally { await h.cleanup(); }
 });
@@ -218,7 +250,7 @@ test("Android instance changes protect an unfinished model while ordinary settin
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
   const model = () => document.querySelector<HTMLInputElement>('[aria-label="模型"]');
   const home = async () => act(async () => { document.querySelector<HTMLButtonElement>('.mobile-settings-header [aria-label="返回"]')!.click(); await pause(); });
-  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.textContent?.includes("登录与切换实例"))!.click(); });
+  const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.querySelector(".mobile-row-text > span")?.textContent === "账号")!.click(); });
   try {
     await act(async () => named("设置").click());
     await act(async () => named("模型与服务").click());

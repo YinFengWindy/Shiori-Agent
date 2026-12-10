@@ -9,6 +9,7 @@ html[data-client="android"] .mobile-settings-group h2 { margin: 0 0 6px; padding
 .mobile-settings-rows .mobile-row { min-height: 50px; padding-block: 8px; }
 .mobile-settings-rows .mobile-row:last-child { border-bottom: 0; }
 .mobile-settings-login .mobile-row { min-height: 70px; padding: 12px 14px; border-color: var(--color-accent-soft); }
+.mobile-settings-index .mobile-row-icon { width: 36px; height: 36px; background: transparent; }
 .mobile-settings-login .mobile-row-icon { width: 42px; height: 42px; }
 .mobile-settings-login .mobile-row-text { font-weight: 700; }
 html[data-client="android"] .mobile-settings-feature { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; background: var(--color-paper); }

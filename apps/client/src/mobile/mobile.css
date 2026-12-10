@@ -46,3 +46,12 @@ html[data-client='android'] .font-display{font-family:var(--font-sans);font-weig
 .mobile-pairing-page h1 { margin: 0; font-size: 24px; }
 .mobile-pairing-host { color: var(--color-mute); overflow-wrap: anywhere; }
 .mobile-pairing-page label { display: grid; gap: 8px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-workspace-content[data-home-arrival="next"] { --home-enter-x: 8%; }
+  .mobile-workspace-content[data-home-arrival="previous"] { --home-enter-x: -8%; }
+  .mobile-workspace-content[data-home-arrival] :is(.mobile-chat-home, .mobile-role-list, .mobile-settings-home) {
+    animation: mobile-home-arrive var(--duration-base) var(--ease-out-soft);
+  }
+  @keyframes mobile-home-arrive { from { transform: translateX(var(--home-enter-x)); } to { transform: none; } }
+}
