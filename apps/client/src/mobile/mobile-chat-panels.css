@@ -1,0 +1,69 @@
+/* The tool header stays outside this scrollport. Let the shared panel grow with
+   long content, including errors and the cancellation footer in landscape. */
+.mobile-chat-status-panel,
+.mobile-chat-tasks-panel {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-wrap: anywhere;
+}
+
+.mobile-chat-status-panel > .chat-status-sidebar,
+.mobile-chat-tasks-panel > .grid,
+.mobile-chat-tasks-panel > .grid > .h-full {
+  block-size: auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  align-content: start;
+}
+
+/* Give the size-contained portrait its own row even when the thought is long. */
+.mobile-chat-status-panel .chat-status-illustration-frame {
+  block-size: clamp(6rem, 30dvh, 13rem);
+}
+
+.mobile-chat-status-panel .chat-status-illustration-frame + .flex {
+  flex-wrap: wrap;
+  padding-inline-end: 0;
+}
+
+.mobile-chat-status-panel .mood-pill {
+  max-inline-size: 100%;
+  min-block-size: 26px;
+  block-size: auto;
+  white-space: normal;
+}
+
+.mobile-chat-status-panel [role="region"],
+.mobile-chat-tasks-panel .break-words {
+  overflow-wrap: anywhere;
+}
+
+/* Both shared task views use this inner desktop scroller. Let the wrapper
+   scroll the list, detail and its actions as one continuous page. */
+.mobile-chat-tasks-panel .scrollbar-stable {
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+
+.mobile-chat-tasks-panel .pr-8 {
+  padding-inline-end: 0;
+}
+
+.mobile-chat-tasks-panel button {
+  min-block-size: 48px;
+  min-inline-size: 48px;
+}
+
+/* The detail heading is where the complete list title is read. */
+.mobile-chat-tasks-panel .pr-8 > .truncate {
+  white-space: normal;
+}
+
+.mobile-chat-tasks-panel .justify-end {
+  flex-wrap: wrap;
+}

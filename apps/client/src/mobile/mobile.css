@@ -49,3 +49,12 @@ html[data-client='android'] .font-display{font-family:var(--font-sans);font-weig
 .mobile-pairing-host strong { color: var(--color-ink); }
 .mobile-pairing-content form { display: grid; gap: 20px; }
 .mobile-pairing-content fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-workspace-content[data-home-arrival="next"] { --home-enter-x: 8%; }
+  .mobile-workspace-content[data-home-arrival="previous"] { --home-enter-x: -8%; }
+  .mobile-workspace-content[data-home-arrival] :is(.mobile-chat-home, .mobile-role-list, .mobile-settings-home) {
+    animation: mobile-home-arrive var(--duration-base) var(--ease-out-soft);
+  }
+  @keyframes mobile-home-arrive { from { transform: translateX(var(--home-enter-x)); } to { transform: none; } }
+}

@@ -7,11 +7,15 @@ import type { RoleDetailTabId } from "../roles/RoleDetailTabs";
 /** The browser shell's currently implemented destinations. */
 export type WebSettingsSection = "models" | "advanced" | "appearance" | "identities" | "access" | "about" | "plugins";
 /** Mobile presentation destinations share the same business route and editors. */
-export type MobilePage = "chats" | "settings-home" | "role-overview" | "role-model";
+const chatPages = ["chat-search", "chat-gallery", "chat-status", "chat-tasks", "chat-phone"] as const;
+/** Full-page tools opened from the current mobile conversation. */
+export type MobileChatPage = typeof chatPages[number];
+export type MobilePage = MobileChatPage | "chats" | "settings-home" | "role-overview" | "role-model";
 /** Route identity contains only the selected settings section, never its editor data. */
 export type WebViewState = { kind: "roles-list" | "chat" | "role-create" | "role-detail" | "role-assets" | "settings"; roleId: string; imageKey: string; draftId: string; tool?: "search" | "status" | "tasks" | "phone" | "menu"; mobilePage?: MobilePage; account?: AccountTarget; roleTab?: RoleDetailTabId; settingsSection?: WebSettingsSection; pluginEntryRef?: string };
 function mobilePageFor(kind: WebViewState["kind"], value: unknown): value is MobilePage {
   return kind === "roles-list" && value === "chats" || kind === "settings" && value === "settings-home"
+    || kind === "chat" && chatPages.some(page => page === value)
     || kind === "role-detail" && (value === "role-overview" || value === "role-model");
 }
 function isSettingsSection(value: unknown): value is WebSettingsSection {
@@ -196,7 +200,20 @@ export function createWebHistory(options: {
     const allowed = await options.navigation().request({ retainedEditors: options.retainedEditors(view), commit: () => {
       if (!live() || !isCurrent()) return;
       const next = { ...withDestination(current, view), overlayToken: "" };
-      if (current.kind === "chat" && view.kind === "chat") replace(next);
+      // Locating a message from a mobile tool returns to the existing conversation,
+      // including when the gallery lightbox is one entry above that tool.
+      if (current.kind === "chat" && current.mobilePage && view.kind === "chat" && !view.mobilePage && view.roleId === current.roleId) {
+        const origin = entries.get(current.index - (current.imageKey ? 2 : 1));
+        if (origin?.kind === "chat" && origin.roleId === view.roleId && !origin.mobilePage && !origin.overlayToken) {
+          transaction = { phase: "replaying", target: origin };
+          history.go(origin.index - current.index);
+          committed = true;
+          return;
+        }
+      }
+      // A drawer selection takes its transient entry, leaving the conversation directly beneath it.
+      const fromMenu = current.tool === "menu" && Boolean(current.overlayToken);
+      if (fromMenu || (current.kind === "chat" && view.kind === "chat" && !view.mobilePage)) replace(next);
       else push({ ...next, index: current.index + 1 });
       options.commit(destination(view));
       committed = true;
@@ -206,12 +223,6 @@ export function createWebHistory(options: {
   const openRole = (roleId: string, isCurrent?: () => boolean) => openView(roleId ? { kind: "chat", roleId, imageKey: "", draftId: "" } : webRoleListView(), isCurrent);
   function updateImage(imageKey: string) {
     if (!live() || transaction) return;
-    if (imageKey && options.view().tool === "menu" && current.overlayToken) {
-      const { tool, ...underlying } = options.view(); void tool;
-      nextOverlay = { ...underlying, imageKey };
-      options.commit(underlying);
-      return;
-    }
     options.commit({ ...options.view(), imageKey });
     // The overlay registration owns adding/removing its history entry. Changing
     // the selected image inside that same overlay only replaces its snapshot.

@@ -25,6 +25,7 @@ html[data-client="android"] .mobile-role-header h1 {
   line-height: 1.4;
   font-weight: 500;
 }
+.mobile-role-detail .mobile-role-header > button { min-width: 44px; min-height: 44px; place-items: center; }
 html[data-client="android"] .mobile-role-header > button > span > span { width: 38px; height: 38px; }
 html[data-client="android"] .mobile-role-header svg { width: 20px; height: 20px; }
 html[data-client="android"] .mobile-role-content { display: grid; gap: 22px; min-width: 0; padding: 22px 20px 32px; }

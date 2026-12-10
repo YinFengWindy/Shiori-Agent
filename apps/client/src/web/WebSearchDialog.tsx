@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
+import { MobileChatToolPage } from "../mobile/MobileChatToolPage";
 import { MobileSheet } from "../mobile/MobileUI";
 import { X } from "@phosphor-icons/react";
 import { iconButtonClass } from "@yinfengwindy/shiori-sdk";
@@ -9,18 +10,33 @@ import { useClientSearch } from "../search/useClientSearch";
 import { ClientSearchView } from "../search/ClientSearchView";
 import type { RoleSearchResult } from "../search/clientSearch";
 
+function useWebSearchContent(open: boolean) {
+  const [query, setQuery] = useState("");
+  const { results, loading, error, hasMore, more, retry } = useClientSearch({ open, query });
+  return { query, onQuery: setQuery, results, loading, error, hasMore, onMore: more, onRetry: retry };
+}
+
+/** The chat route uses the same search and result selection as the global entry. */
+export function MobileChatSearchPage({ onBack, onSelect }: {
+  onBack(): void;
+  onSelect(result: RoleSearchResult): void;
+}) {
+  const search = useWebSearchContent(true);
+  return <MobileChatToolPage title="搜索消息" onBack={onBack} scroll="content" className="mobile-chat-tool-search">
+    <ClientSearchView {...search} onSelect={onSelect} />
+  </MobileChatToolPage>;
+}
+
 /** Browser search supplies only dialog state around the shared search owner. */
 export function WebSearchDialog({ open, mobile, onClose, onSelect }: { open: boolean; mobile: boolean; onClose(): void; onSelect(result: RoleSearchResult): void }) {
-  const [query, setQuery] = useState("");
-  const search = useClientSearch({ open, query });
+  const search = useWebSearchContent(open);
   useClientOverlay(open, { dismiss: onClose });
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     // The native sheet has now opened and can transfer focus from its close button.
     if (mobile && open) input.current?.focus({ preventScroll: true });
   }, [mobile, open]);
-  const content = <ClientSearchView inputRef={input} query={query} onQuery={setQuery} results={search.results} loading={search.loading}
-    error={search.error} hasMore={search.hasMore} onMore={search.more} onRetry={search.retry} onSelect={onSelect} />;
+  const content = <ClientSearchView {...search} inputRef={input} onSelect={onSelect} />;
   if (mobile) return <MobileSheet open={open} title="搜索" closeLabel="关闭搜索" className="mobile-search-sheet" onOpenChange={next => { if (!next) onClose(); }}>
     {open ? content : null}
   </MobileSheet>;

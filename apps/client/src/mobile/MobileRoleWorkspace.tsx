@@ -1,5 +1,6 @@
 import React from "react";
 import { ArrowCounterClockwise, ArrowLeft, BookOpen, Brain, ChatCircle, Check, DownloadSimple, ImageSquare, SlidersHorizontal, Trash, UserCircle } from "@phosphor-icons/react";
+import type { MobilePage } from "../web/webHistory";
 import type { RoleDetailPageProps } from "../roles/RoleDetailPage";
 import { RoleProfilePanel } from "../roles/RoleProfilePanel";
 import { RoleCapabilitiesPanel } from "../roles/RoleCapabilitiesPanel";
@@ -10,7 +11,8 @@ import type { RoleDetailTabId } from "../roles/RoleDetailTabs";
 import { MobileAvatar, MobileButton, MobileField, MobileRow } from "./MobileUI";
 
 type MobileRoleWorkspaceProps = RoleDetailPageProps & {
-  mobilePage?: "chats" | "settings-home" | "role-overview" | "role-model";
+  mobilePage?: MobilePage;
+  onBack(): void;
   onOpenPage(page: "role-overview" | "role-model"): void;
   onExport(): void;
   onDelete(): void;
@@ -25,10 +27,10 @@ export function MobileRoleWorkspace(props: MobileRoleWorkspaceProps) {
   const modelPage = props.mobilePage === "role-model";
   const editing = !overview && !modelPage && (tab === "profile" || tab === "capabilities");
   const save = selectRoleDetailSaveState({ dirty: props.roleFormDirty, saving: props.savingRole, bridgeReady: props.bridgeReady });
-  const title = overview ? "角色详情" : modelPage ? "角色模型" : ({ profile: "角色设定", memory: "记忆", capabilities: "角色能力", accounts: "角色账号", affection: "好感度" } satisfies Record<RoleDetailTabId, string>)[tab];
+  const title = overview ? "角色详情" : modelPage ? "模型与思考" : ({ profile: "角色设定", memory: "记忆", capabilities: "角色能力", accounts: "角色账号", affection: "好感度" } satisfies Record<RoleDetailTabId, string>)[tab];
   const changeTab = (next: RoleDetailTabId) => { void props.onRequestTabChange(next, () => {}); };
   return <section className="mobile-role-detail mobile-role-scroll" data-testid="role-detail-page">
-    <header className="mobile-role-header"><MobileButton variant="paper" size="icon" aria-label={overview ? "返回角色列表" : "返回角色详情"} onClick={overview ? props.onBackToList : () => props.onOpenPage("role-overview")}><ArrowLeft /></MobileButton><h1>{title}</h1></header>
+    <header className="mobile-role-header"><MobileButton variant="paper" size="icon" aria-label="返回" onClick={props.onBack}><ArrowLeft /></MobileButton><h1>{title}</h1></header>
     {!role ? <p className="mobile-role-loading" role="status">正在读取角色…</p> : <div className="mobile-role-content">
       {overview ? <>
         <div className="mobile-role-overview-identity"><button type="button" className="mobile-role-avatar-action" onClick={props.onOpenAssetsPage} aria-label="更换角色形象"><MobileAvatar size="lg" src={assetUrl(props.previewAvatar ?? "")} alt={props.roleForm.name || role.name} hop={false} /></button><div><h2>{props.roleForm.name || role.name}</h2>{props.roleForm.description ? <p>{props.roleForm.description}</p> : null}{props.currentMood ? <small>{props.currentMood}</small> : null}</div></div>

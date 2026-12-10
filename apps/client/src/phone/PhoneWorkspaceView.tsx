@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import React, { useEffect, useRef, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowClockwise, Gear, Info } from "@phosphor-icons/react";
 import { SettingsToggleCard } from "@yinfengwindy/shiori-sdk";
 import type { ClientAccount, ClientPhoneConversation } from "../api/responses.generated";
@@ -22,13 +22,35 @@ export type PhoneHomeSlot = {
   onOpenSettings(): void;
 };
 
+/** A routed phone supplies this frame to reuse the workspace's guarded Back and header actions. */
+export type PhonePageProps = {
+  title: string;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  onBack(): void;
+  actions: ReactNode;
+  children: ReactNode;
+};
+
+function PhonePanelFrame({ title, headingRef, onBack, actions, children }: PhonePageProps) {
+  return <section className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]" aria-label="外部会话">
+    <header className="flex items-center gap-2 border-b border-line p-3">
+      <button className={compactIconButtonClass} onClick={onBack} aria-label="返回"><ArrowLeft /></button>
+      <h2 ref={headingRef} tabIndex={-1} className="m-0 min-w-0 flex-1 truncate text-body-sm">{title}</h2>
+      {actions}
+    </header>
+    {children}
+  </section>;
+}
+
 /** Full shared phone feature; shells provide only their surface and other retained owners. */
-export function PhoneWorkspace({ owner, retainedEditors, onClose, renderHome, settingsDecoration }: {
+export function PhoneWorkspace({ owner, retainedEditors, onClose, renderHome, settingsDecoration, routeFrame }: {
   owner: PhoneWorkspaceOwner;
   retainedEditors: () => readonly ClientEditorIdentity[];
   onClose: () => void;
   renderHome?: (props: PhoneHomeSlot) => ReactNode;
   settingsDecoration?: ReactNode;
+  /** A direct route owns Back at home and closes the workspace after its guard commits. */
+  routeFrame?: ComponentType<PhonePageProps>;
 }) {
   const state = usePhoneWorkspaceState(owner);
   const { sessions } = useClientApplication();
@@ -43,13 +65,17 @@ export function PhoneWorkspace({ owner, retainedEditors, onClose, renderHome, se
     void navigation.request({ retainedEditors: retainedEditors(), commit() { owner.close(); onClose(); } });
   };
   const back = () => {
-    if (view.kind === "home") close();
+    if (view.kind === "home") {
+      if (routeFrame) onClose();
+      else close();
+    }
     else if (view.kind === "settings" || view.kind === "account") go({ kind: "home" });
     else if (view.kind === "chat") go({ kind: "account", accountId: view.accountId });
     else if (view.kind === "member") go({ kind: view.from, accountId: view.accountId, threadId: view.threadId });
     else go({ kind: "chat", accountId: view.accountId, threadId: view.threadId });
   };
-  useClientOverlay(true, { dismiss: back });
+  // One inner registration handles successive phone levels; home belongs to the route.
+  useClientOverlay(!routeFrame || view.kind !== "home", { dismiss: back });
   useEffect(() => { heading.current?.focus(); }, [view]);
   const account = "accountId" in view ? state.accounts?.find(item => item.id === view.accountId) : null;
   const conversation = "threadId" in view
@@ -65,15 +91,13 @@ export function PhoneWorkspace({ owner, retainedEditors, onClose, renderHome, se
     accounts: state.accounts, conversations: state.conversations,
     onOpen: accountId => go({ kind: "account", accountId }), onOpenSettings: () => go({ kind: "settings" }),
   };
-  return <section className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]" aria-label="外部会话">
-    <header className="flex items-center gap-2 border-b border-line p-3">
-      <button className={compactIconButtonClass} onClick={back} aria-label="返回"><ArrowLeft /></button>
-      <h2 ref={heading} tabIndex={-1} className="m-0 min-w-0 flex-1 truncate text-body-sm">{title}</h2>
+  const Frame = routeFrame ?? PhonePanelFrame;
+  return <Frame title={title} onBack={back} headingRef={heading} actions={<>
       {view.kind === "chat" && state.error ? <span role="alert" className="text-caption text-ink-muted">{state.error}</span> : null}
       <button className={compactIconButtonClass} aria-label="刷新会话" onClick={() => void owner.refresh()}><ArrowClockwise /></button>
       {view.kind === "home" ? <button className={compactIconButtonClass} aria-label="旁听设置" onClick={homeProps.onOpenSettings}><Gear /></button> : null}
       {view.kind === "chat" && externalInfo ? <button className={compactIconButtonClass} aria-label="聊天信息" onClick={() => go({ ...view, kind: "info" })}><Info /></button> : null}
-    </header>
+  </>}>
     {view.kind === "chat" && conversation ? (
       <PhoneMessages key={`${state.lifetime}:${state.roleId}:${conversation.thread_id}`} roleId={state.roleId} conversation={conversation}
         onMember={externalInfo ? senderId => go({ ...view, kind: "member", senderId, from: "chat" }) : undefined} />
@@ -134,5 +158,5 @@ export function PhoneWorkspace({ owner, retainedEditors, onClose, renderHome, se
         <button className={compactTextButtonClass} onClick={() => void owner.readInfo(conversation.thread_id)}>重新读取信息</button>
       </> : null}
     </div>}
-  </section>;
+  </Frame>;
 }

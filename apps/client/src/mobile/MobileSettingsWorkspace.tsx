@@ -1,18 +1,18 @@
 import React from "react";
-import { ArrowLeft, Brain, Devices, GearSix, Info, PaintBrush, PuzzlePiece, SignIn, UserCircle } from "@phosphor-icons/react";
+import { ArrowLeft } from "@phosphor-icons/react";
 import { hasAndroidHost } from "../android/nativeBridge";
 import type { WebSettingsSection } from "../web/webHistory";
 import { MobileButton, MobileChibi, MobileRow } from "./MobileUI";
 
 const sections = {
-  models: { label: "模型与服务", icon: <Brain /> },
-  advanced: { label: "高级设置", icon: <GearSix /> },
-  appearance: { label: "外观与显示", icon: <PaintBrush /> },
-  identities: { label: "我的身份", icon: <UserCircle /> },
-  access: { label: "连接与设备", icon: <Devices /> },
-  plugins: { label: "插件管理", icon: <PuzzlePiece /> },
-  about: { label: "关于 Shiori", icon: <Info /> },
-} satisfies Record<WebSettingsSection, { label: string; icon: React.ReactNode }>;
+  models: { label: "模型与服务", art: "thinking" },
+  advanced: { label: "高级设置", art: "settings" },
+  appearance: { label: "外观与显示", art: "chat" },
+  identities: { label: "我的身份", art: "roles" },
+  access: { label: "连接与设备", art: "send" },
+  plugins: { label: "插件管理", art: "settings" },
+  about: { label: "关于 Shiori", art: "roles" },
+} satisfies Record<WebSettingsSection, { label: string; art: React.ComponentProps<typeof MobileChibi>["name"] }>;
 
 const groups = [
   { title: "个性化", items: ["identities", "appearance"] },
@@ -26,15 +26,15 @@ export function MobileSettingsWorkspace({ onSection, onOpenConnection }: {
   onOpenConnection(): void;
 }) {
   return <section className="mobile-settings-home mobile-role-scroll">
-    <header className="mobile-role-header"><h1>设置</h1><MobileChibi name="settings" size={34} /></header>
+    <header className="mobile-role-header"><h1>设置</h1></header>
     <div className="mobile-settings-index">
       {hasAndroidHost() && <div className="mobile-settings-login">
-        <MobileRow icon={<SignIn />} label="登录与切换实例" detail={location.host} onClick={onOpenConnection} />
+        <MobileRow icon={<MobileChibi name="confirm" size={42} />} label="账号" detail={location.host} onClick={onOpenConnection} />
       </div>}
       {groups.map(group => <section key={group.title} className="mobile-settings-group" aria-label={group.title}>
         <h2>{group.title}</h2>
         <div className="mobile-settings-rows">{group.items.map(id =>
-          <MobileRow key={id} {...sections[id]} onClick={() => onSection(id)} />
+          <MobileRow key={id} label={sections[id].label} icon={<MobileChibi name={sections[id].art} size={36} />} onClick={() => onSection(id)} />
         )}</div>
       </section>)}
     </div>
