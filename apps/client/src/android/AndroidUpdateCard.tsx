@@ -32,12 +32,15 @@ export function AndroidUpdateCard() {
     void read();
     return () => { active = false; clearTimeout(timer); };
   }, []);
-  const busy = checking || snapshot?.phase === "checking" || snapshot?.phase === "downloading";
-  const failure = busy ? "" : error || snapshot?.error || (snapshot?.phase === "error" ? "界面更新失败，请重试。" : "");
-  const status = snapshot?.staged ? "更新已下载，下次启动时使用"
+  const progress = checking ? "正在检查与下载…"
+    : error ? ""
+    : snapshot?.phase === "checking" ? "正在检查更新…"
+    : snapshot?.phase === "downloading" ? "正在下载更新…" : "";
+  const failure = progress ? "" : error || snapshot?.error || (snapshot?.phase === "error" ? "界面更新失败，请重试。" : "");
+  const status = progress || (snapshot?.staged ? "更新已下载，下次启动时使用"
     : snapshot?.phase === "rolled-back" ? "已恢复可用版本"
     : !loading && !snapshot?.enabled && !error ? "当前安装包未启用界面更新"
-    : checked && !busy && !failure ? "检查完成" : "";
+    : checked && !failure ? "检查完成" : "");
 
   async function checkUpdate() {
     setChecking(true);
@@ -56,9 +59,9 @@ export function AndroidUpdateCard() {
   return <section className="mobile-update-card" aria-label="Android 客户端">
     <AboutAppIcon size={80} />
     <strong className="mobile-update-version">{version ? `Shiori v${version}` : "Shiori"}</strong>
-    <MobileButton variant="paper" loading={busy} disabled={loading || !snapshot?.enabled}
+    <MobileButton variant="paper" loading={Boolean(progress)} disabled={loading || !snapshot?.enabled}
       icon={<ArrowClockwise size={16} aria-hidden="true" />} onClick={() => { void checkUpdate(); }}>
-      {busy ? (snapshot?.phase === "downloading" ? "正在下载更新…" : "正在检查更新…") : "检查界面更新"}
+      检查界面更新
     </MobileButton>
     <p className="mobile-update-feedback" role="status">{status}</p>
     {failure && <p className="mobile-update-feedback text-danger-text" role="alert">{failure}</p>}

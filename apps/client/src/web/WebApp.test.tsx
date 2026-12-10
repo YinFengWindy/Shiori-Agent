@@ -594,6 +594,42 @@ test("Android About checks the local UI bundle through the native updater", asyn
   } finally { await h.cleanup(); }
 });
 
+test("Android About announces a download and allows retry after a failed status read", { timeout: 8000 }, async () => {
+  const h = await mountWebShell([role], [], true);
+  const ota = { enabled: true, phase: "downloading", staged: null };
+  let firstRead = true;
+  let finishCheck: (() => void) | undefined;
+  let observedReadFailure!: () => void;
+  const readFailure = new Promise<void>(resolve => { observedReadFailure = resolve; });
+  window.ShioriAndroid = { onmessage: null, postMessage(text) {
+    const { id, method } = JSON.parse(text);
+    const reply = (response: object) => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id, ...response }) });
+    if (method === "otaCheck") finishCheck = () => reply({ result: { ...ota, phase: "idle" } });
+    else if (firstRead) {
+      firstRead = false;
+      queueMicrotask(() => reply({ result: { platform: "android", protocol: 1, version: "1.2.3", ota } }));
+    } else queueMicrotask(() => { reply({ error: { message: "状态读取失败" } }); observedReadFailure(); });
+  } };
+  try {
+    const open = (name: string) => Array.from(document.querySelectorAll("button")).find(button => button.textContent === name)!.click();
+    await act(() => open("设置"));
+    await act(async () => open("关于 Shiori"));
+    const card = document.querySelector('[aria-label="Android 客户端"]')!;
+    const button = card.querySelector("button")!;
+    const status = card.querySelector('[role="status"]')!;
+    assert.match(status.textContent ?? "", /正在下载/);
+    await act(async () => { await readFailure; });
+    assert.match(card.querySelector('[role="alert"]')?.textContent ?? "", /状态读取失败/);
+    assert.equal(button.disabled, false);
+    await act(() => button.click());
+    assert.match(status.textContent ?? "", /检查与下载/);
+    assert.ok(finishCheck);
+    await act(async () => finishCheck!());
+    assert.equal(button.disabled, false);
+    assert.equal(card.querySelector('[role="alert"]'), null);
+  } finally { await h.cleanup(); }
+});
+
 test("Android About keeps remote update controls inert until their disclosure is opened", async () => {
   const h = await mountWebShell([role], [], true, { host: { host_ref: "windows", host_epoch: "main", platform: "win32",
     version: "0.8.0", available: true, capabilities: ["update.check"] } });
