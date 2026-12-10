@@ -492,9 +492,10 @@ function App(): React.ReactElement {
   const onboardingHost = useDesktopOnboardingHost({ scope: clientSnapshot.scope, lifetime, bridge: bridgeLifecycle, openRole });
   const onboarding = useOnboardingController({ services, settings: settingsController.owner, host: onboardingHost,
     ready: bridgeReady && Boolean(clientSnapshot.scope && onboardingHost.sessionId), lifetime });
-  // The startup splash is the workspace's; the first-run guide has its own scene.
-  const startupSplash = useStartupSplash(health, mascotEnabled && !onboarding.visible);
-  if (onboarding.visible) {
+  // Only a known step or a read error belongs in the guide while instance identification is asynchronous.
+  const showOnboarding = onboarding.visible && Boolean(onboarding.progress || onboarding.error);
+  const startupSplash = useStartupSplash(health, mascotEnabled && !showOnboarding);
+  if (showOnboarding) {
     return <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}>
       <OnboardingPage roleCreation={roleCreation} controller={onboarding} settingsController={settingsController} windowMaximized={windowMaximized} />
     </ClientNavigationProvider></SettingsControllerProvider></ClientApplicationProvider>;

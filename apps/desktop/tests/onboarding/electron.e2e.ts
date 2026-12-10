@@ -36,7 +36,20 @@ try {
   await reveal(current.page, "注册模型");
   await current.page.getByRole("button", { name: "跳过" }).click();
   await current.page.locator(".app-frame").waitFor();
+  // Observe the first screen even when instance identification finishes within a single frame.
+  await current.page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const scene = document.querySelector<HTMLElement>('[data-testid="onboarding-page"], [data-testid="startup-splash"]');
+      if (!scene) return;
+      document.documentElement.dataset.firstStartupScene = scene.dataset.testid;
+      observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
   await current.page.reload();
+  await current.page.locator("html[data-first-startup-scene]").waitFor();
+  assert.equal(await current.page.locator("html").getAttribute("data-first-startup-scene"), "startup-splash");
+  await current.page.getByTestId("startup-splash").waitFor({ state: "hidden" });
   await current.page.locator(".app-frame").waitFor();
   await current.app.close();
   current = await launch();
