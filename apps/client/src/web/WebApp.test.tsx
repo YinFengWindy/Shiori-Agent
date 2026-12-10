@@ -258,14 +258,14 @@ test("Android pairing keeps a rejected link available for retry and offers the n
   const submit = () => h.view.container.querySelector<HTMLButtonElement>('button[type="submit"]');
   try {
     assert.ok(submit());
-    await changeInputValue(h.view.container.querySelector("input")!, "My Pixel");
+    await changeInputValue(h.view.container.querySelector("input")!, "像素");
     await act(async () => submit()!.click());
     assert.ok(submit(), "the pairing form stays available when the session lookup is also offline");
     assert.equal(document.querySelector('[aria-label="主要导航"]'), null);
     await act(async () => submit()!.click());
-    assert.deepEqual(submissions, Array(2).fill({ name: "My Pixel", ticket }));
+    assert.deepEqual(submissions, Array(2).fill({ name: "像素", ticket }));
     assert.ok(submit(), "a rejected origin does not invalidate the link");
-    assert.equal(h.view.container.querySelector("input")?.value, "My Pixel");
+    assert.equal(h.view.container.querySelector("input")?.value, "像素");
     assert.ok(h.view.container.querySelector('[role="alert"]'));
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     assert.ok(h.methods.includes("openConnection"));
