@@ -1,6 +1,7 @@
 import React, { type ReactNode } from "react";
 import { ArrowClockwise, ArrowSquareOut } from "@phosphor-icons/react";
 import { badgeClass, cardClass, compactButtonSizeClass, cx, ghostButtonSurfaceClass, primaryButtonSurfaceClass } from "@yinfengwindy/shiori-sdk";
+import { AboutAppIcon } from "./AboutAppIcon";
 import { AboutLink } from "./AboutLink";
 
 /** The same update card displays either the Windows host or the offline local updater. */
@@ -10,7 +11,7 @@ export function WindowsUpdateCard({ label, currentVersion, latestVersion, progre
 }) {
   return <section className={cx(cardClass, "grid gap-5 p-5 sm:p-6")} aria-label={label}>
     <div className="flex min-w-0 items-center gap-4">
-      <img src={new URL("../../../../assets/shiori-app-icon.png", import.meta.url).href} alt="" className="h-16 w-16 shrink-0 object-contain" />
+      <AboutAppIcon size={64} />
       <div className="grid min-w-0 gap-1.5"><h3 className="m-0 font-display text-title text-ink">Windows Shiori</h3>
         <span className={cx(badgeClass, "w-fit tabular-nums")}>当前版本 {currentVersion ? `v${currentVersion}` : "未知"}</span>
       </div>

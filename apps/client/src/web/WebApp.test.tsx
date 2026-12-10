@@ -590,7 +590,7 @@ test("Android About checks the local UI bundle through the native updater", asyn
     assert.equal(document.querySelector('[aria-label="连接的实例"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
     assert.equal(document.querySelector('[aria-label="Windows 应用更新"]'), null, "there is no Windows host in this connection");
     await act(async () => named("检查界面更新").click());
-    assert.match(client?.textContent ?? "", /下次启动 · bbbbbbbb/);
+    assert.match(client?.querySelector('[role="status"]')?.textContent ?? "", /更新已下载，下次启动时使用/);
   } finally { await h.cleanup(); }
 });
 

@@ -52,10 +52,12 @@ html[data-client="android"] .mobile-settings-feature [aria-label="配对码"] { 
 .mobile-settings-feature [data-plugin-row] [aria-haspopup="dialog"] { white-space: normal; overflow-wrap: anywhere; }
 .mobile-settings-feature [data-plugin-row] p[title] { white-space: normal; overflow-wrap: anywhere; }
 /* Native OTA state remains separate from the connected Windows host updater. */
-.mobile-update-card { display: grid; justify-items: start; gap: 14px; padding: 16px 0; font-size: 13px; }
-.mobile-update-card p { margin: 0; }
-.mobile-update-version { display: grid; gap: 5px; }
-.mobile-update-version small { color: var(--color-mute); font-size: 10px; }
+.mobile-update-card { display: grid; justify-items: center; gap: 12px; padding: 16px 12px 8px; text-align: center; }
+.mobile-update-version { font-size: 16px; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.mobile-update-card button { min-height: 44px; max-width: 100%; }
+.mobile-update-feedback { margin: 0; max-width: 32ch; min-width: 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.mobile-update-feedback[role="status"] { color: var(--color-mute); }
+.mobile-update-feedback:empty { position: absolute; }
 .mobile-boot-error { display: grid; align-content: center; gap: 12px; min-height: 100dvh; padding: 24px; background: var(--color-paper); color: var(--color-ink); }
 .mobile-boot-error h1 { margin: 0; font-size: 18px; }
 .mobile-boot-error p { margin: 0; font-size: 13px; color: var(--color-mute); }
