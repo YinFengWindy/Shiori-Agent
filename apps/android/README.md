@@ -23,7 +23,7 @@ APK：`app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `online.windch
 
 ## 连接与实例隔离
 
-入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。登录页也可以直接扫描电脑端的配对二维码。扫码、粘贴和系统分享都使用同一套地址校验，在用户确认目标实例后进入共享客户端配对。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
+入口接受 HTTPS 实例地址、现有 `/pair#ticket` 链接、系统分享的纯文本链接和 `shiori://connect?url=<编码后的 HTTPS 链接>`。首次连接时，在电脑端「设置 → 手机连接」生成二维码，在手机上点「扫描配对二维码」。已有配对链接或已配对电脑的 HTTPS 地址时，可选「使用配对链接或地址」。扫码、粘贴和系统分享都使用同一套地址校验，在用户确认目标实例后进入共享客户端配对。实例地址只保存规范化 origin；配对票据仅存在本次操作内存，不写设置、日志或 Activity 保存状态。
 
 应用加载 `https://选定实例/__shiori_android__/index.html`。只有精确选定 origin 下的 `/__shiori_android__/` 由本次会话固定的内置资源或已验证 OTA ZIP 返回；缺少的文件返回本地 404，不会混入其他版本或请求后端。`/api` 与 WebSocket 仍走该实例的 HTTPS/WSS 和原有配对 Cookie。客户端构建 base 必须是 `/__shiori_android__/`。
 

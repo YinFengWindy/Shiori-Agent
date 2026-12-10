@@ -21,7 +21,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
   const [identity, setIdentity] = useState({ instanceId: "", deviceId: "" });
   const authorization = useMemo(() => createWebAuthorization(), []);
   const media = authorization.media;
-  const [pairToken] = useState(() => {
+  const [pairToken, setPairToken] = useState(() => {
     const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket") ?? location.hash.slice(1);
     if (location.hash) history.replaceState(null, "", location.pathname);
     return ticket;
@@ -93,7 +93,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
       if (error instanceof ClientApiError && error.code === "unauthorized") {
         const previouslyAuthorized = Boolean(authorization.scope);
         clearAuthorization(); setStatus("pairing");
-        if (!previouslyAuthorized && pairToken) { setAuthError(""); return; }
+        if (!previouslyAuthorized) { setAuthError(""); return; }
       } else setStatus("offline");
       report(error);
     }
@@ -111,7 +111,12 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     try {
       await publicJson("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: pairToken, name }) });
       await connect();
-    } catch (error) { report(error); }
+    } catch (error) {
+      if (error instanceof ClientApiError && error.code === "unauthorized") {
+        setPairToken("");
+        setAuthError("配对链接已失效，请使用电脑端新生成的二维码。");
+      } else report(error);
+    }
   }
   return {
     status, authError, services, files, ...identity, media, pairToken, pair, connect, lifetime,

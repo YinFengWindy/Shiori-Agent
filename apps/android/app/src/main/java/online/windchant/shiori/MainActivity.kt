@@ -100,7 +100,7 @@ class MainActivity : Activity() {
         return true
     }
 
-    fun showConnection(error: String? = null) {
+    fun showConnection(error: String? = null, needsWebViewUpdate: Boolean = false) {
         connectionRequest++
         confirmation?.dismiss()
         confirmation = null
@@ -114,12 +114,12 @@ class MainActivity : Activity() {
             previous.pause()
             previous.root.visibility = View.GONE
         }
-        editor?.let { it.showError(error); return }
+        editor?.let { it.showError(error, needsWebViewUpdate); return }
         val cancel = if (previous != null || deferredOrigin != null) ::cancelLogin else null
         editor = ConnectionScreen(this, previous?.origin ?: savedOrigin().orEmpty(), ::chooseConnection,
-            ::scan, ::webViewSettings, cancel).also {
+            ::scan, ::webViewSettings, ::back, cancel).also {
             root.addView(it, FrameLayout.LayoutParams(-1, -1))
-            it.showError(error)
+            it.showError(error, needsWebViewUpdate)
         }
     }
 
@@ -159,22 +159,22 @@ class MainActivity : Activity() {
             return
         }
         confirmation?.dismiss()
-        confirmation = AlertDialog.Builder(this).setTitle("登录此实例？").setMessage(target.origin)
-            .setNegativeButton("取消", null).setPositiveButton("继续") { _, _ -> openInstance(target) }
+        confirmation = AlertDialog.Builder(this).setTitle("连接到这台电脑？").setMessage(target.origin)
+            .setNegativeButton("取消", null).setPositiveButton("连接") { _, _ -> openInstance(target) }
             .setOnDismissListener { dialog -> if (dialog === confirmation) confirmation = null }.show()
     }
 
     private fun openInstance(target: ConnectionTarget, restoring: Boolean = false) {
-        fun openFailed(message: String) {
+        fun openFailed(message: String, needsWebViewUpdate: Boolean = false) {
             if (restoring) deferredOrigin = null
-            showConnection(message)
+            showConnection(message, needsWebViewUpdate)
         }
         val supported = try {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         } catch (_: RuntimeException) { false }
         if (!supported) {
-            openFailed("请更新 Android System WebView 后重试。")
+            openFailed("请更新 Android System WebView 后重试。", needsWebViewUpdate = true)
             return
         }
         val request = ++connectionRequest
@@ -190,7 +190,7 @@ class MainActivity : Activity() {
             editor?.let(root::removeView)
             editor = null
             if (!restoring) {
-                cancelBar = ConnectionScreen.cancelBar(this, target.origin, ::cancelLogin).also { pages.addView(it, 0) }
+                cancelBar = ConnectionScreen.cancelBar(this, target.origin, sessions.current != null || deferredOrigin != null, ::cancelLogin).also { pages.addView(it, 0) }
             }
             documents.addView(instance.root, FrameLayout.LayoutParams(-1, -1))
             try {
@@ -274,6 +274,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() { back() }
 
     private fun back() {
+        if (editor?.backToMethods() == true) { connectionRequest++; return }
         if (sessions.candidate != null || (editor != null && sessions.current != null)) { cancelLogin(); return }
         if (editor != null && deferredOrigin != null) { cancelLogin(); return }
         if (editor == null && sessions.current?.goBack() == true) return
