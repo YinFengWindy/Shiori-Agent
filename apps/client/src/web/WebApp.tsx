@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { androidRequest, hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass, useLatestRef } from "@yinfengwindy/shiori-sdk";
@@ -145,7 +145,7 @@ export function WebApp() {
         <HostActionConfirmation owner={instance.actions} />
         <PluginTrustDialog owner={trust} />
         <PluginPackageDialogs owner={packages} />
-        <WebWorkspace key={client.lifetime} client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
+        <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
           settings={settings} access={access} instance={instance} diagnostics={diagnostics} catalog={catalog} packages={packages} config={config} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} onOpenConnection={openConnection} />
         <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前页面"
           description={`${navigation.confirmation?.label ?? ""}的未保存修改会被丢弃。${navigation.confirmation?.unknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`} confirmLabel="放弃修改并离开"
@@ -189,6 +189,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const chat = { ...client, ...conversation, roles: snapshot.roles, unreadCounts: snapshot.unreadCounts, roleId: view.roleId };
   const setError = (message: string) => client.services.sessions.report(message, view.roleId);
   const [readingPositions] = useState(() => new Map<string, ChatSessionScrollState>());
+  // An authorization change invalidates saved positions, even if the new instance uses the same role ID.
+  useLayoutEffect(() => () => readingPositions.clear(), [client.lifetime, readingPositions]);
   const endRef = useRef<HTMLDivElement | null>(null);
   const [name, setName] = useState("我的手机");
   const [pairing, setPairing] = useState(false);
