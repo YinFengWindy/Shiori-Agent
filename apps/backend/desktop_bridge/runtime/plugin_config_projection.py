@@ -176,10 +176,31 @@ def project_plugin_config(
             node_limit=limits.raw_nodes,
             depth_limit=limits.raw_depth,
         )
+        # Unsetting a parent also removes its protected descendants. Even empty
+        # protected positions require explicit decisions under patch admission.
+        protected_roots = {item.path[0] for item in protected}
+        required = set(policy.schema.get("required", ()))
+        schema = {
+            **policy.schema,
+            "x-shiori-overridden-fields": [
+                key
+                for key in policy.schema.get("properties", {})
+                if key in stored_values
+                and key in values
+                and key not in required
+                and key not in protected_roots
+            ],
+        }
+        check_json_budget(
+            schema,
+            byte_limit=limits.schema_bytes,
+            node_limit=limits.raw_nodes,
+            depth_limit=limits.raw_depth,
+        )
         projection = ClientPluginConfigProjection(
             status="editable",
             reason="",
-            schema=policy.schema,
+            schema=schema,
             values=values,
             protected_fields=protected,
             atomic_fields=atomic,

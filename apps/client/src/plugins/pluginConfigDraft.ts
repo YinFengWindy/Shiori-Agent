@@ -38,6 +38,20 @@ export function configArrayBaseline(snapshot: ClientPluginConfigSnapshot, field:
     protectedFields: snapshot.protected_fields.filter(item => configPathContains(field.path, item.path)) };
 }
 
+/** Continue editing an ordinary array after our own acknowledged write, preserving CAS for external or hidden changes. */
+export function reconcileSavedArrays(input: ConfigOrdinaryDraft, snapshot: ClientPluginConfigSnapshot): ConfigOrdinaryDraft {
+  const arrays = new Map(input.arrays.map(item => [configPathKey(item.field.path), item]));
+  for (const field of snapshot.atomic_fields) {
+    if (!configPathContains(input.path, field.path) || field.contains_protected) continue;
+    const key = configPathKey(field.path);
+    const submitted = configValueAt(input.baseline, field.path.slice(input.path.length));
+    if (!arrays.get(key)?.field.contains_protected && equal(submitted, configValueAt(snapshot.values, field.path))) {
+      arrays.set(key, configArrayBaseline(snapshot, field));
+    }
+  }
+  return { ...input, arrays: [...arrays.values()] };
+}
+
 /** Interpret typed input with fixed errors; engine error text may contain secret input. */
 export function parseConfigInput(text: string, format: "number" | "json") {
   if (format === "json") {

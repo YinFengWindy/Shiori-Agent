@@ -91,7 +91,6 @@ export function PluginConfigFieldRow({ owner, editor, field }: { owner: PluginCo
   return <div className="grid gap-2">
     {field.kind === "boolean" ? control : <SettingsField label={field.label} hint={field.hint} layout={field.kind === "json" ? "stack" : undefined}>{control}</SettingsField>}
     {input?.invalid ? <span role="alert" className="text-caption text-danger-text">{input.invalid}</span> : null}
-    {input?.mode === "unset" ? <span className="text-caption text-ink-muted">保存时移除此项覆盖</span> : null}
-    {!field.required ? <button type="button" className={cx(compactGhostButtonClass, "justify-self-start")} onClick={() => owner.unset(editor.identity, path)}>移除此项覆盖</button> : null}
+    {field.canReset && input?.mode !== "unset" ? <button type="button" className={cx(compactGhostButtonClass, "justify-self-start")} onClick={() => owner.unset(editor.identity, path)} aria-label={`恢复${field.label}的默认值`}>恢复默认</button> : null}
   </div>;
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { act } from "react";
+import { autosaveDebounceMs } from "@yinfengwindy/shiori-sdk/host-internal";
 import { changeInputValue, mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import type { ClientPluginConfigSnapshot } from "../../../../client/src/api/responses.generated";
 import { pluginEntry, pluginHarness } from "../../../../client/src/plugins/pluginTestHarness";
@@ -54,11 +55,11 @@ test("the native schema route prepares the same private candidate and saves only
     await f.render(target);
     const input = document.querySelector<HTMLInputElement>('input[aria-label="App ID"]'); assert.ok(input);
     await changeInputValue(input, "changed");
-    assert.equal(f.pending.length, 0, "typing is retained by the root, never privately autosaved on unmount");
+    assert.equal(f.pending.length, 0, "typing stays local during the debounce window");
     await f.view.render(null); assert.equal(f.config.editorSource.getSnapshot()[0].dirty, true);
     await f.render(target);
     assert.equal(document.querySelector<HTMLInputElement>('input[aria-label="App ID"]')?.value, "changed");
-    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === "保存")!.click());
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, autosaveDebounceMs + 30)));
     const write = await f.next("plugin.config.patch");
     assert.equal(write.payload.candidate_ref, "candidate-a");
     assert.equal(write.payload.schema_revision, "schema");

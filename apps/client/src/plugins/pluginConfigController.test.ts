@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { autosaveDebounceMs } from "@yinfengwindy/shiori-sdk/host-internal";
 import type { ClientPluginConfigSnapshot } from "../api/responses.generated";
 import { createClientLeaveGuard } from "../navigation/clientLeaveGuard";
 import { pluginEntry, pluginHarness } from "./pluginTestHarness";
@@ -142,5 +143,32 @@ test("object drafts preserve a sibling added by another writer during read recon
     laterWrite.ok({ operation_id: laterWrite.payload.operation_id, epoch: "epoch", generation: 3, changed: true });
     (await next("plugin.config.read")).ok({ ...remote, values: { ...remote.values, endpoint: { timeout: 30, retry: 3, backoff: 5 } } });
     assert.equal(await laterSave, true);
+  } finally { owner.dispose(); catalog.dispose(); }
+});
+
+test("autosave coalesces edits and submits a later array edit only after reading back the first write", async () => {
+  const { owner, catalog, target, identity, next, pending } = await setup();
+  const delay = () => new Promise(resolve => setTimeout(resolve, autosaveDebounceMs + 25));
+  const field = (revision: string) => ({ path: ["names"], field_revision: revision, contains_protected: false });
+  const names = (value: string, revision: string) => ({ ...snapshot(), values: { names: [value] }, atomic_fields: [field(revision)] });
+  try {
+    const reading = owner.refresh(target);
+    (await next("plugin.config.read")).ok(names("old", "r1")); await reading;
+    owner.updateValue(identity, ["names"], ["in progress"]);
+    owner.updateValue(identity, ["names"], ["first"]);
+    await delay();
+    const first = await next("plugin.config.patch");
+    assert.deepEqual(first.payload.changes, [{ kind: "set", path: ["names"], value: ["first"], expected_field_revision: "r1", protected_decisions: [] }]);
+    owner.updateValue(identity, ["names"], ["later"]);
+    await delay(); assert.equal(pending.length, 0);
+    first.ok({ operation_id: first.payload.operation_id, epoch: "epoch", generation: 2, changed: true });
+    (await next("plugin.config.read")).ok(names("first", "r2"));
+    await delay();
+    const later = await next("plugin.config.patch");
+    assert.deepEqual(later.payload.changes, [{ kind: "set", path: ["names"], value: ["later"], expected_field_revision: "r2", protected_decisions: [] }]);
+    later.ok({ operation_id: later.payload.operation_id, epoch: "epoch", generation: 3, changed: true });
+    (await next("plugin.config.read")).ok(names("later", "r3"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(owner.editorSource.getSnapshot()[0].dirty, false);
   } finally { owner.dispose(); catalog.dispose(); }
 });

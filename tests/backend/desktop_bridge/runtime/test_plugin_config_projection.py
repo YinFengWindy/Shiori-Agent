@@ -1,5 +1,6 @@
 """Actual DTO projection guards secret disclosure and bounded editable reads."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
 
@@ -8,6 +9,44 @@ from desktop_bridge.runtime.plugin_config_schema import (
     DEFAULT_LIMITS,
     analyze_plugin_schema,
 )
+
+
+def test_restore_metadata_uses_committed_public_keys_even_when_values_match_defaults():
+    annotation = "x-shiori-overridden-fields"
+    policy = analyze_plugin_schema(
+        {
+            "type": "object",
+            annotation: ["inherited", "SYNTHETIC_PLUGIN_CLAIM"],
+            "properties": {
+                "retries": {"type": "integer"},
+                "aliases": {"type": "array", "items": {"type": "string"}},
+                "inherited": {"type": "string"},
+                "mandatory": {"type": "string"},
+            },
+            "required": ["mandatory"],
+            "additionalProperties": {"type": "string"},
+        }
+    )
+    defaults = {"retries": 0, "inherited": "default"}
+
+    def read(stored):
+        return project_plugin_config(
+            policy,
+            stored,
+            defaults,
+            reference_available=lambda raw: True,
+            revision_for=lambda path, raw: "opaque-revision",
+        )
+
+    stored = {"mandatory": "present", "extra": "public", "retries": 0, "aliases": []}
+    snapshot = read(stored)
+    assert snapshot.schema_data is not None
+    assert snapshot.schema_data[annotation] == ["retries", "aliases"]
+    assert "SYNTHETIC_PLUGIN_CLAIM" not in snapshot.model_dump_json()
+    restored = read({"mandatory": "present"})
+    assert restored.schema_data is not None and restored.schema_data[annotation] == []
+    assert restored.values["retries"] == snapshot.values["retries"]
+    assert annotation not in policy.schema
 
 
 def test_projection_removes_inherited_defaults_references_and_unknown_blobs():
@@ -28,6 +67,7 @@ def test_projection_removes_inherited_defaults_references_and_unknown_blobs():
         },
         "properties": {
             "credential": {"$ref": "#/$defs/Credential"},
+            "backup": {"$ref": "#/$defs/Credential"},
             "secrets": {"type": "object", "additionalProperties": {"type": "string"}},
             "authorization": {"type": "string", "format": "password"},
             "default_token": {"type": "string"},
@@ -38,6 +78,7 @@ def test_projection_removes_inherited_defaults_references_and_unknown_blobs():
     }
     stored = {
         "credential": {"api_key": "SYNTHETIC_LITERAL", "timeout": 30},
+        "backup": {"timeout": 10},
         "secrets": {"ordinary": "SYNTHETIC_INHERITED"},
         "authorization": "SYNTHETIC_PASSWORD",
         "port": "${A59_SYNTHETIC_PORT}",
@@ -62,6 +103,7 @@ def test_projection_removes_inherited_defaults_references_and_unknown_blobs():
     assert projection.status == "editable"
     assert projection.values == {
         "credential": {"timeout": 30},
+        "backup": {"timeout": 10},
         "labels": {"display": "Public"},
     }
     fields = {tuple(field.path): field for field in projection.protected_fields}
@@ -74,6 +116,8 @@ def test_projection_removes_inherited_defaults_references_and_unknown_blobs():
     assert fields[("default_token",)].configured
     assert references == ["${A59_SYNTHETIC_PORT}"]
     assert stored == original
+    assert projection.schema_data is not None
+    assert projection.schema_data["x-shiori-overridden-fields"] == []
     public = projection.model_dump_json()
     assert "SYNTHETIC" not in public and "${" not in public
     assert '"schema":' in public and '"schema_data":' not in public
@@ -137,6 +181,8 @@ def test_atomic_array_skeleton_preserves_order_and_exact_outer_revision():
         ["session_tokens"],
     ]
     assert all(field.contains_protected for field in projection.atomic_fields)
+    assert projection.schema_data is not None
+    assert projection.schema_data["x-shiori-overridden-fields"] == []
     assert [path for path, _ in revisions] == [
         ("connections",),
         ("aliases",),
@@ -185,6 +231,8 @@ def test_large_existing_fields_stay_hidden_without_blocking_small_field_projecti
         field.opaque and field.available is None
         for field in projection.protected_fields
     )
+    assert projection.schema_data is not None
+    assert projection.schema_data["x-shiori-overridden-fields"] == ["small"]
     assert projection.atomic_fields[0].path == ["history"]
     assert projection.atomic_fields[0].contains_protected
     assert "SYNTHETIC" not in projection.model_dump_json()
@@ -208,7 +256,11 @@ def test_projection_limits_fail_explicitly_without_returning_partial_saveable_va
             revision_for=lambda path, raw: "opaque-revision",
         )
 
+    # The safe schema alone fits exactly. The new annotation must also fit.
+    base_schema = analyze_plugin_schema(schema).schema
+    schema_bytes = len(json.dumps(base_schema, separators=(",", ":")).encode())
     for limits in (
+        replace(DEFAULT_LIMITS, schema_bytes=schema_bytes),
         replace(DEFAULT_LIMITS, envelope_bytes=200),
         replace(DEFAULT_LIMITS, metadata_bytes=40),
     ):
