@@ -30,6 +30,12 @@ html[data-client="android"] .mobile-role-header svg { width: 20px; height: 20px;
 html[data-client="android"] .mobile-role-content { display: grid; gap: 22px; min-width: 0; padding: 22px 20px 32px; }
 html[data-client="android"] .mobile-role-top-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 html[data-client="android"] .mobile-role-top-actions > button { flex: 1; min-width: 0; }
+/* The Sasuga field wrapper draws the rounded border and keyboard focus ring. */
+html[data-client="android"] .mobile-role-list input[type="search"] {
+  appearance: none;
+  border-radius: inherit;
+  box-shadow: none;
+}
 html[data-client="android"] .mobile-role-person { display: flex; align-items: center; gap: 12px; padding: 17px 0; border-bottom: 1px solid var(--color-line); }
 html[data-client="android"] .mobile-role-person:last-child { border-bottom: 0; }
 html[data-client="android"] .mobile-role-person-main { display: flex; flex: 1; min-width: 0; align-items: center; gap: 13px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }

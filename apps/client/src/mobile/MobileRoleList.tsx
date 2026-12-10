@@ -22,7 +22,7 @@ export function MobileRoleList(props: React.ComponentProps<typeof RoleManagement
     action(selected.id);
   }
   return <section className="mobile-role-list mobile-role-scroll" data-testid="role-management-page">
-    <header className="mobile-role-header"><h1>角色</h1><MobileButton variant="paper" size="icon" aria-label="新建角色" disabled={!props.bridgeReady} onClick={props.onCreateRole}><Plus /></MobileButton></header>
+    <header className="mobile-role-header"><h1>角色</h1></header>
     <div className="mobile-role-content">
       <div className="mobile-role-top-actions"><MobileButton icon={<Plus />} disabled={!props.bridgeReady} onClick={props.onCreateRole}>新建角色</MobileButton><MobileButton variant="paper" icon={<UploadSimple />} disabled={!props.canImportRoleCard} onClick={props.onImportRoleCard}>导入角色卡</MobileButton></div>
       {props.roles.length ? <MobileField label="寻找角色" type="search" value={query} onChange={setQuery} placeholder="名称或简介" /> : null}
