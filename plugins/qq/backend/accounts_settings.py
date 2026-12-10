@@ -33,7 +33,6 @@ class QQAccountSettings:
     _configs: dict[str, QQConnectionConfig]
     _states: dict[str, tuple[str, str]]
     _ids: dict[str, str]
-    _deleting_refs: set[str]
     _sockets: dict[str, OneBotSocket]
     _tasks: dict[str, asyncio.Task[None]]
     _locks: dict[str, asyncio.Lock]
@@ -92,7 +91,6 @@ class QQAccountSettings:
             del self._configs[ref]
         self._states.pop(ref, None)
         self._ids.pop(ref, None)
-        self._deleting_refs.discard(ref)
         self._locks.pop(ref, None)
 
     async def _cancel_avatar(self, ref: str) -> None:
@@ -108,11 +106,14 @@ class QQAccountSettings:
         Keep its identity readable until purge commits. Retire the live account
         first so a failed purge can be retried without reopening its files.
         """
-        if ref not in self._deleting_refs:
+        config = self._configs.get(ref)
+        if config is not None:
+            if not config.deletion_pending:
+                pending = replace(config, deletion_pending=True, auto_connect=False)
+                self._store.save({**self._configs, ref: pending})
+                self._configs[ref] = pending
             if ref in self._ids:
                 self._accounts.unregister(self._ids[ref])
-            self._deleting_refs.add(ref)
-        if ref in self._configs:
             self._states[ref] = ("offline", "")
         task = self._tasks.pop(ref, None)
         if task is not None:
@@ -126,7 +127,7 @@ class QQAccountSettings:
             await self._managed.stop(ref)
 
     def _require_available(self, ref: str) -> None:
-        if ref in self._deleting_refs:
+        if self._configs[ref].deletion_pending:
             raise ValueError("QQ 账号删除尚未完成，请重试删除")
 
     def save_rules(self, ref: str, rules: AccountResponseRules) -> None:

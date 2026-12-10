@@ -509,3 +509,56 @@ async def test_account_added_after_handover_resume_receives_private_messages(
     [published] = bus.inbound
     assert published.metadata["account_id"] == "qq-101"
     await runtime.stop()
+
+
+@pytest.mark.asyncio
+async def test_inflight_status_cannot_revive_a_deleting_account(tmp_path):
+    store = QQAccountsStore(tmp_path)
+    store.save(
+        {
+            "aa": QQConnectionConfig(
+                "aa",
+                "ws://localhost",
+                "t",
+                expected_uin="101",
+                role_id="mira",
+                verified=True,
+            )
+        }
+    )
+    accounts = FakeAccounts("qq")
+    runtime = QQAccountsRuntime(
+        store, accounts, processes=FakeProcesses(), http=FakeHttp()
+    )
+    await runtime.load()
+    account_id = next(iter(accounts.records))
+    requested, reply, stopping, stopped = (asyncio.Event() for _ in range(4))
+
+    class SlowSocket(_Socket):
+        async def call(self, action, params=None):
+            if action == "get_login_info":
+                requested.set()
+                await reply.wait()
+            return await super().call(action, params)
+
+    async def monitor():
+        try:
+            await asyncio.Future()
+        finally:
+            stopping.set()
+            await stopped.wait()
+
+    runtime._sockets["aa"] = SlowSocket("101")
+    runtime._states["aa"] = ("online", "")
+    runtime._tasks["aa"] = asyncio.create_task(monitor())
+    checking = asyncio.create_task(runtime._ensure_online(account_id))
+    await requested.wait()
+    deleting = asyncio.create_task(runtime.disconnect_account("aa"))
+    try:
+        await stopping.wait()
+        reply.set()
+        await asyncio.gather(checking, return_exceptions=True)
+        assert runtime.settings(account_id)["account"]["connection"] == "offline"
+    finally:
+        stopped.set()
+        await deleting

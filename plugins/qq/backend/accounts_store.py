@@ -38,6 +38,9 @@ class QQConnectionConfig:
     # Response rules edited on the host; None until first saved (defaults).
     response_rules: AccountResponseRules | None = None
 
+    # Preserve an interrupted deletion across host restarts until cleanup succeeds.
+    deletion_pending: bool = False
+
     def via_account(self) -> dict[str, str]:
         """The account snapshot the host stores with each message it passes.
 
@@ -124,8 +127,11 @@ class QQAccountsStore:
 
 def _row(config: QQConnectionConfig) -> dict[str, Any]:
     """The JSON row of one config; rules use the shared response-rule shape."""
+    row = asdict(config)
+    if not config.deletion_pending:
+        del row["deletion_pending"]
     return {
-        **asdict(config),
+        **row,
         "response_rules": (
             response_rules_to_dict(config.response_rules)
             if config.response_rules is not None

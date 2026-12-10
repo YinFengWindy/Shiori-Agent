@@ -153,6 +153,16 @@ async def test_listed_qq_account_stays_readable_while_purge_runs_and_after_failu
     assert not accounts.records[account_id].runtime_active
     with pytest.raises(ValueError, match="重试删除"):
         await runtime.start_login("aa", "mira")
+    # A replacement plugin generation must keep the same account retryable.
+    accounts = FakeAccounts("qq")
+    runtime = QQAccountsRuntime(
+        store, accounts, processes=FakeProcesses(), http=FakeHttp()
+    )
+    await runtime.load()
+    assert runtime.settings(account_id)["account"]["connection"] == "offline"
+    assert not accounts.records[account_id].runtime_active
+    with pytest.raises(ValueError, match="重试删除"):
+        await runtime.start_login("aa", "mira")
     await runtime.disconnect_account("aa")
     await runtime.purge_account("aa")
     assert not store.load()
