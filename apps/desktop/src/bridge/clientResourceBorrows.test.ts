@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -56,7 +56,7 @@ test("copy ownership blocks release until finally and failed cleanup cannot turn
   try {
     const source = join(directory, "source.txt"), destination = join(directory, "saved.txt");
     await writeFile(source, "report"); const info = await stat(source, { bigint: true });
-    const resource = { path: source, canonical_path: source, mime_type: "text/plain", name: "report.txt", size_bytes: 6,
+    const resource = { path: source, canonical_path: await realpath(source), mime_type: "text/plain", name: "report.txt", size_bytes: 6,
       version: "version", device: info.dev.toString(), inode: info.ino.toString(), read_limit_bytes: 64 };
     const f = fixture(), originalInvoke = f.bridge.invoke;
     f.bridge.invoke = async request => {

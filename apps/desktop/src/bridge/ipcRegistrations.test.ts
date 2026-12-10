@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { EventEmitter } from "node:events";
 import type { BrowserWindow, WebContents } from "electron";
@@ -171,7 +171,8 @@ describe("desktop ipc window boundaries", () => {
           assert.deepEqual(payload?.context, { purpose: "role_asset", roleDraftId: "role-draft-1" });
           assert.equal(payload?.name, "portrait.png");
           assert.ok(typeof payload?.source === "string");
-          assert.notEqual(payload.source, source); assert.ok(payload.source.startsWith(join(imports, "client-files")));
+          assert.notEqual(payload.source, source);
+          assert.equal(dirname(payload.source), await realpath(join(imports, "client-files")));
           assert.equal(await readFile(payload.source, "utf8"), "picked bytes"); submitted++;
           return { id: "prepared", type: "response", method, error: null, payload: { attachment_id: "prepared-avatar", purpose: "role_asset", expires_at: "later", resource: {
             id: "avatar-ref", name: "portrait.png", kind: "image", mime_type: "image/png", size_bytes: 12,
