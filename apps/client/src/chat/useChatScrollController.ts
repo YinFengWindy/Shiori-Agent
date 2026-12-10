@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
 import {
   getChatScrollAnimationDuration,
@@ -14,6 +14,7 @@ import { prefersReducedMotion } from "../shared/reducedMotion";
 type UseChatScrollControllerArgs = {
   conversationListRef: React.RefObject<HTMLDivElement | null>;
   sessionKey: string;
+  sessionScrollStates?: Map<string, ChatSessionScrollState>;
 };
 
 /** Scrolls a mounted message and reports when its navigation animation settles. */
@@ -26,12 +27,14 @@ export type ChatMessageNavigationScroller = (
 export function useChatScrollController({
   conversationListRef,
   sessionKey,
+  sessionScrollStates,
 }: UseChatScrollControllerArgs) {
   const animationFrameRef = useRef<number | null>(null);
   const isAutoScrollingRef = useRef(false);
   const expectedScrollTopRef = useRef<number | null>(null);
   const animationSettledRef = useRef<(() => void) | null>(null);
-  const sessionScrollStatesRef = useRef(new Map<string, ChatSessionScrollState>());
+  const [localStates] = useState(() => new Map<string, ChatSessionScrollState>());
+  const states = sessionScrollStates ?? localStates;
   const sessionKeyRef = useRef(sessionKey);
 
   const stopAnimation = useCallback((settle: boolean) => {
@@ -59,13 +62,13 @@ export function useChatScrollController({
     const container = conversationListRef.current;
     if (!container) return;
     rememberChatSessionScrollState(
-      sessionScrollStatesRef.current,
+      states,
       sessionKeyRef.current,
       container.scrollTop,
       container.scrollHeight,
       container.clientHeight,
     );
-  }, [conversationListRef]);
+  }, [conversationListRef, states]);
 
   useLayoutEffect(() => {
     if (sessionKeyRef.current !== sessionKey) {
@@ -77,7 +80,7 @@ export function useChatScrollController({
   }, [cancelAnimation, sessionKey]);
 
   const restoreSessionScroll = useCallback((targetSessionKey: string) => {
-    const state = sessionScrollStatesRef.current.get(targetSessionKey);
+    const state = states.get(targetSessionKey);
     const container = conversationListRef.current;
     if (!state || !container) return null;
     cancelAnimation();
@@ -87,7 +90,7 @@ export function useChatScrollController({
       container.clientHeight,
     );
     return state;
-  }, [cancelAnimation, conversationListRef]);
+  }, [cancelAnimation, conversationListRef, states]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
     const container = conversationListRef.current;

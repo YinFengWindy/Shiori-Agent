@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { androidRequest, hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass, useLatestRef } from "@yinfengwindy/shiori-sdk";
+import type { ChatSessionScrollState } from "../chat/chatScrollController";
 import { ChatSurface } from "../chat/ChatSurface";
 import { ChatImageLightbox } from "../chat/ChatImageLightbox";
 import { useChatMedia } from "../chat/useChatMedia";
@@ -59,6 +60,7 @@ import { isMobileClient } from "../mobile/MobileUI";
 import { MobilePairingPage } from "../mobile/MobilePairingPage";
 import { MobileWorkspace } from "../mobile/MobileWorkspace";
 import { MobileChatLayout } from "../mobile/MobileChatLayout";
+import { MobileChatTasksPage } from "../mobile/MobileChatTasksPage";
 import { MobileChatToolPage } from "../mobile/MobileChatToolPage";
 import { MobileChatGallery } from "../mobile/MobileChatGallery";
 import type { RoleSearchResult } from "../search/clientSearch";
@@ -143,7 +145,7 @@ export function WebApp() {
         <HostActionConfirmation owner={instance.actions} />
         <PluginTrustDialog owner={trust} />
         <PluginPackageDialogs owner={packages} />
-        <WebWorkspace client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
+        <WebWorkspace key={client.lifetime} client={client} view={view} routes={routes} editor={editor} creation={creation} assets={assets} exporting={exporting}
           settings={settings} access={access} instance={instance} diagnostics={diagnostics} catalog={catalog} packages={packages} config={config} trust={trust} rememberedSettingsSection={lastSettingsSection} onboarding={onboarding} accounts={accounts} tasksOwner={tasksOwner} phoneOwner={phoneOwner} retainedPhonePeers={retainedPhonePeers} retainedEditors={() => retainedEditors(view)} onOpenConnection={openConnection} />
         <RoleConfirmDialog open={Boolean(navigation.confirmation)} title="离开当前页面"
           description={`${navigation.confirmation?.label ?? ""}的未保存修改会被丢弃。${navigation.confirmation?.unknown ? "远端操作结果尚未确认，离开只放弃本地修改。" : ""}`} confirmLabel="放弃修改并离开"
@@ -186,6 +188,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const chat = { ...client, ...conversation, roles: snapshot.roles, unreadCounts: snapshot.unreadCounts, roleId: view.roleId };
   const setError = (message: string) => client.services.sessions.report(message, view.roleId);
+  const [readingPositions] = useState(() => new Map<string, ChatSessionScrollState>());
   const endRef = useRef<HTMLDivElement | null>(null);
   const [name, setName] = useState("我的手机");
   const [pairing, setPairing] = useState(false);
@@ -226,7 +229,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
       case "chat-search": return <MobileChatSearchPage onBack={routes.goBack} onSelect={selectSearchResult} />;
       case "chat-gallery": return <MobileChatToolPage title="聊天相册" onBack={routes.goBack}><MobileChatGallery entries={images} loading={media.loading} error={mediaError} onSelect={showImage} /></MobileChatToolPage>;
       case "chat-status": return <MobileChatToolPage title="当前状态" onBack={routes.goBack} scroll="content"><div className="mobile-chat-status-panel">{statusPanel}</div></MobileChatToolPage>;
-      case "chat-tasks": return <MobileChatToolPage title="后台任务" onBack={routes.goBack} scroll="content"><div className="mobile-chat-tasks-panel">{tasksPanel}</div></MobileChatToolPage>;
+      case "chat-tasks": return <MobileChatTasksPage key={view.roleId} tasks={tasks} onBack={routes.goBack} />;
       case "chat-phone": return <MobileChatPhonePage owner={phoneOwner} retainedEditors={retainedPhonePeers} onBack={routes.goBack} />;
     }
   }
@@ -321,7 +324,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                     <button type="button" className={iconButtonClass} aria-label="查看聊天图片" disabled={!images.length}
                       onClick={() => showImage(image?.historyKey ?? images.at(-1)!.historyKey)}><Images /></button>
                   </nav>}>
-                  <ChatSurface
+                  <ChatSurface sessionScrollStates={mobile ? readingPositions : undefined}
                     onOpenRoleDetail={openRoleDetail}
                     activeRole={role} activeRoleId={chat.roleId} activeSession={chat.session}
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}

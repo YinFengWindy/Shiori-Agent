@@ -177,7 +177,7 @@ test("the actual Web shell preserves chat and failed settings drafts across brow
   } finally { await h.cleanup(); }
 });
 
-test("Android presentation keeps the shared connection and chat draft through its native menu and role pages", async () => {
+test("Android presentation keeps the shared connection and chat draft through its native menu and role pages", async t => {
   const h = await mountWebShell([role], [], true);
   const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
   const pause = () => new Promise(resolve => setTimeout(resolve, 45));
@@ -205,6 +205,12 @@ test("Android presentation keeps the shared connection and chat draft through it
       assert.equal(window.history.state.roleId, "joye");
       assert.equal(h.view.container.querySelector("textarea")?.value, "手机端保留的草稿");
     };
+    // HappyDOM has no layout. Model a list taller than its viewport across real route remounts.
+    const list = () => h.view.container.querySelector<HTMLDivElement>(".conversation-list")!;
+    const proto = Object.getPrototypeOf(list());
+    t.mock.getter(proto, "scrollHeight", function (this: HTMLElement) { return this.matches(".conversation-list") ? 2000 : 0; });
+    t.mock.getter(proto, "clientHeight", function (this: HTMLElement) { return this.matches(".conversation-list") ? 500 : 0; });
+    await act(async () => { list().scrollTop = 300; list().dispatchEvent(new Event("scroll")); });
     await openFromDrawer("角色详情");
     await act(async () => named("模型与思考").click());
     await back();
@@ -226,6 +232,7 @@ test("Android presentation keeps the shared connection and chat draft through it
     await openFromDrawer("当前状态");
     assert.ok(document.querySelector('.mobile-chat-tool-page [aria-label="当下想法"]'));
     await back(); sameChat();
+    assert.equal(list().scrollTop, 300, "returning from a tool restores the reading position");
     await openFromDrawer("后台任务");
     assert.ok(h.methods.includes("roles.tasks.list"));
     await back(); sameChat();

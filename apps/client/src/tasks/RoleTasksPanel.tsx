@@ -18,7 +18,8 @@ export function RoleTasksPanel({
   notice,
   onClearError,
   onCancel,
-  renderBlock
+  renderBlock,
+  renderFrame = content => content
 }: {
   tasks: ClientRoleTask[];
   cancellingTaskKey: string;
@@ -27,7 +28,9 @@ export function RoleTasksPanel({
   notice: string;
   onClearError(): void;
   onCancel(task: ClientRoleTask): Promise<boolean>;
-  renderBlock?: (view: string, onViewChange: (view: string) => void) => ReactNode
+  renderBlock?: (view: string, onViewChange: (view: string) => void) => ReactNode;
+  /** A routed frame can share the detail's Back action without owning its selection. */
+  renderFrame?: (content: ReactNode, backToList?: () => void) => ReactNode;
 }) {
   const [requested, setRequested] = useState<RoleTaskPanelView>({ kind: "list" }),
     [confirming, setConfirming] = useState("");
@@ -44,23 +47,24 @@ export function RoleTasksPanel({
     : null;
   if (selected) {
     const key = taskRefKey(selected.task_ref);
-    return <RoleTaskDetails
+    const backToList = () => navigate({ kind: "list" });
+    return renderFrame(<RoleTaskDetails
       task={selected}
       cancelling={cancellingTaskKey === key}
       error={error}
       cancelBlockedReason={unknownTaskKeys.includes(key) ? "取消结果待确认，未自动重试" : ""}
       confirmingCancel={confirming === key}
-      onBack={() => navigate({ kind: "list" })}
+      onBack={backToList}
       onBeginCancel={() => setConfirming(key)}
       onDismissCancel={() => setConfirming("")}
       onCancel={() => {
         void onCancel(selected).then(ok => {
-          if (ok) navigate({ kind: "list" });
+          if (ok) backToList();
         });
       }}
-    />;
+    />, backToList);
   }
-  return <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">{
+  return renderFrame(<div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">{
     error || notice
       ? <p role="status" className="text-caption text-ink-muted">{error || notice}</p>
       : <span />
@@ -68,5 +72,5 @@ export function RoleTasksPanel({
     tasks={tasks}
     block={renderBlock?.("", block)}
     onSelect={taskRef => navigate({ kind: "detail", taskRef })}
-  /></div>;
+  /></div>);
 }

@@ -42,7 +42,11 @@ import {
 import { useWindowActivity } from "../shared/useWindowActivity";
 import type { ChatSendRequest } from "../shared/types";
 
+import type { ChatSessionScrollState } from "./chatScrollController";
+
 export type ChatSurfaceProps = {
+  /** Keep the reading position when a route unmounts the message list. */
+  sessionScrollStates?: Map<string, ChatSessionScrollState>;
   headerActions?: ReactNode;
   overlay?: ReactNode;
   composerLeading?: ReactNode;
@@ -85,6 +89,7 @@ const composerClearanceGapPx = 24;
 /** Renders the active role chat header, conversation messages, and composer. */
 export function ChatSurface({
   headerActions, overlay, composerLeading, composerTrailing, onComposerCommand, sidebar,
+  sessionScrollStates,
   activeRole,
   activeRoleId,
   activeSession,
@@ -140,6 +145,7 @@ export function ChatSurface({
     scrollToBottom,
     scrollToMessage,
   } = useChatScrollController({
+    sessionScrollStates,
     conversationListRef,
     sessionKey: activeSession?.key ?? "",
   });
