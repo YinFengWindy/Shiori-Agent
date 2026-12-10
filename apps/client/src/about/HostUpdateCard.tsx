@@ -8,14 +8,19 @@ import { updatePresentation } from "./updatePresentation";
 /** Actual Windows parent's updater; current-device native rescue is supplied separately. */
 export function HostUpdateCard({ owner }: { owner: InstanceController }) {
   const state = useInstanceState(owner), action = useHostActionsState(owner.actions);
-  const update = state.host?.update ?? null, presentation = updatePresentation(update);
-  const available = state.connected && state.info?.host?.available && state.host?.available;
+  const target = state.info?.host;
+  const update = state.host?.available && !state.hostError ? state.host.update : null;
+  const presentation = updatePresentation(update);
+  const retryStatus = target?.available && !update;
   const capability = presentation.install ? "update.install" : "update.check";
-  const canRun = available && state.info?.host?.capabilities.includes(capability) && owner.actions.canStart();
-  return <WindowsUpdateCard label="Windows 应用更新" currentVersion={update?.current_version ?? state.info?.host?.version}
+  const canRun = state.connected && target?.available && !state.hostLoading && owner.actions.canStart()
+    && (retryStatus || (target.capabilities.includes(capability) && !presentation.busy && (!presentation.install || update?.latest_version)));
+  return <WindowsUpdateCard label="Windows 应用更新" currentVersion={update?.current_version ?? target?.version}
     latestVersion={update?.latest_version} progress={update?.phase === "downloading" ? update.progress : null}
-    status={presentation.status} actionLabel={presentation.actionLabel} disabled={!canRun || presentation.busy || Boolean(presentation.install && !update?.latest_version)}
+    status={presentation.status} actionLabel={retryStatus ? "重试读取更新状态" : presentation.actionLabel} disabled={!canRun}
     onAction={() => {
+      // A retry reads the status only. The user chooses the action for the returned version.
+      if (retryStatus) { void owner.refreshHost(); return; }
       if (presentation.install && update?.latest_version) void owner.actions.prepare("update.install", update.latest_version);
       else void owner.actions.checkUpdates();
     }}>

@@ -73,6 +73,38 @@ test("connected native About uses the common exact-version confirmation and the 
   } finally { await f.cleanup(); }
 });
 
+test("the update card recovers failed and unavailable host reads before starting a single update action", async () => {
+  const f = await fixture();
+  try {
+    // A failed status read leaves the previously downloaded version in the controller.
+    const failed = f.instance.refreshHost();
+    (await f.next("instance.host.status")).reject(new Error("status timed out"));
+    await failed;
+    await f.render();
+    const primary = () => f.view.container.querySelector<HTMLButtonElement>('[aria-label="Windows 应用更新"] button')!;
+    assert.equal(primary().textContent, "重试读取更新状态");
+    await act(() => primary().click());
+    const unavailable = await f.next("instance.host.status");
+    assert.equal(primary().disabled, true);
+    await act(() => unavailable.ok({ ...f.status, available: false, update: null }));
+    assert.equal(primary().disabled, false);
+
+    await act(() => primary().click());
+    const recovered = await f.next("instance.host.status");
+    await act(() => primary().click());
+    const current = { ...f.status, update: { ...f.status.update, revision: 2, phase: "current", latest_version: null } };
+    await act(() => recovered.ok(current));
+    assert.equal(primary().textContent, "检查更新");
+    assert.deepEqual(f.pending.map(call => call.method), []);
+
+    await act(() => primary().click());
+    const check = await f.next("instance.host.update.check");
+    await act(() => primary().click());
+    await act(() => check.ok(current));
+    assert.deepEqual(f.pending.map(call => call.method), []);
+  } finally { await f.cleanup(); }
+});
+
 test("offline About retains actual local update progress and confirms the displayed install version", async () => {
   const f = await fixture(false);
   try {

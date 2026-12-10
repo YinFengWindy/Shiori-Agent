@@ -33,6 +33,12 @@ async function setup() {
 test("instance reads accept a lower updater revision only when its actual main epoch changed", async () => {
   const { owner, next, services } = await setup();
   try {
+    const stale = owner.refreshHost();
+    (await next("instance.host.status")).ok(hostStatus("main-1", 7));
+    await stale;
+    assert.equal(owner.getSnapshot().host?.update?.revision, 8);
+    assert.equal(owner.getSnapshot().hostLoading, false);
+
     const old = owner.refreshHost(), oldRead = await next("instance.host.status");
     const fresh = owner.refresh();
     (await next("instance.info")).ok(info("epoch", "main-2"));
