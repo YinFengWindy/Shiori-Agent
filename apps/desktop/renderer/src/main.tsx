@@ -4,7 +4,6 @@ import { useRemoteAccessController } from "../../../client/src/access/useRemoteA
 import { DesktopAccessProvider } from "./settings/DesktopAccessContext";
 import { DesktopInstanceProvider } from "./settings/DesktopInstanceContext";
 import { useInstanceController } from "../../../client/src/instance/useInstance";
-import { useDiagnosticsController } from "../../../client/src/diagnostics/useDiagnostics";
 import { DesktopHostActionConfirmation } from "./settings/DesktopHostActionConfirmation";
 import { useRoleTasksController } from "../../../client/src/tasks/useRoleTasks";
 import { usePhoneWorkspace } from "../../../client/src/phone/usePhoneWorkspace";
@@ -346,7 +345,6 @@ function App(): React.ReactElement {
   const accounts = useAccountsController(services, bridgeReady);
   const accessOwner = useRemoteAccessController(services, bridgeReady);
   const instanceOwner = useInstanceController(services, bridgeReady);
-  const diagnosticsOwner = useDiagnosticsController(services, desktopClientHost, instanceOwner);
   const pluginCatalog = usePluginCatalogController(services, bridgeReady);
   const pluginTrust = usePluginTrustController(services, pluginCatalog);
   const pluginPackages = usePluginPackageController(services, desktopClientHost, pluginCatalog);
@@ -477,7 +475,7 @@ function App(): React.ReactElement {
   }
 
   return (
-    <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}><DesktopAccessProvider owner={accessOwner}><DesktopInstanceProvider owner={instanceOwner} diagnostics={diagnosticsOwner}><DesktopPluginManagementProvider owners={{ catalog: pluginCatalog, trust: pluginTrust, packages: pluginPackages, selectedEntryRef: pluginEntryRef, selectEntry: selectPluginEntry }}>
+    <ClientApplicationProvider services={services}><SettingsControllerProvider controller={settingsController}><ClientNavigationProvider navigation={navigation}><DesktopAccessProvider owner={accessOwner}><DesktopInstanceProvider owner={instanceOwner}><DesktopPluginManagementProvider owners={{ catalog: pluginCatalog, trust: pluginTrust, packages: pluginPackages, selectedEntryRef: pluginEntryRef, selectEntry: selectPluginEntry }}>
       {waitingForOnboarding ? (
         !startupSplash.phase && <PlainStartupWait health={startupHealth} error={waitingError || bridgeError}
           windowMaximized={windowMaximized} onRestart={bridgeLifecycle.restartBridge} />

@@ -3,7 +3,6 @@ import test from "node:test";
 import { act } from "react";
 import type { DesktopUpdateApi, DesktopUpdateState } from "../../../src/updateContract.js";
 import { createInstanceController } from "../../../../client/src/instance/instanceController";
-import { createDiagnosticsController } from "../../../../client/src/diagnostics/diagnosticsController";
 import { roleHarness, testHost } from "../../../../client/src/roles/roleTestHarness";
 import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
 import { HostActionConfirmation } from "../../../../client/src/instance/HostActionConfirmation";
@@ -28,7 +27,6 @@ async function fixture(connected = true, mascot = true) {
   const updates: DesktopUpdateApi = { getState: async () => localState, onState: listener => { notify = listener; return () => undefined; },
     check: async () => { checks++; return { ...localState, revision: 1, phase: "current" }; }, install: async version => { installs.push(version); } };
   const host = testHost({ openExternal: async url => { opened.push(url); } });
-  const diagnostics = createDiagnosticsController(harness.services, host, instance);
   const status = { available: true, host_ref: "host", host_epoch: "main", update: { host_epoch: "main", revision: 1,
     current_version: "0.2.0", latest_version: "0.3.0", phase: "downloaded", progress: 100, error_code: null, error_phase: null } };
   if (connected) {
@@ -42,11 +40,11 @@ async function fixture(connected = true, mascot = true) {
   }
   const view = await mountTestComponent(null, { windowGlobals: { miraDesktop: { updates } } });
   if (!mascot) window.localStorage.setItem(appearancePrefsStorageKey, JSON.stringify({ version: 1, backdropMotion: true, mascot: false }));
-  const render = () => view.render(<ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}>
+  const render = () => view.render(<ClientHostProvider host={host}><DesktopInstanceProvider owner={instance}>
     <AboutSettingsPage /><HostActionConfirmation owner={instance.actions} />
   </DesktopInstanceProvider></ClientHostProvider>);
   return { ...harness, instance, view, render, status, updates, opened, installs, checks: () => checks, notify: (state: DesktopUpdateState) => notify(state), localState,
-    cleanup: async () => { await view.cleanup(); diagnostics.dispose(); instance.dispose(); resetAppearancePrefsCache(); } };
+    cleanup: async () => { await view.cleanup(); instance.dispose(); resetAppearancePrefsCache(); } };
 }
 
 test("connected native About uses the common exact-version confirmation and the root's single dialog", async () => {
@@ -54,7 +52,7 @@ test("connected native About uses the common exact-version confirmation and the 
   try {
     await f.render();
     assert.ok(f.view.container.querySelector('[data-testid="about-mascot"] [aria-label="Windows 应用更新"]'));
-    assert.match(f.view.container.textContent ?? "", /backend-version/);
+    assert.equal(f.view.container.querySelector('[aria-label="版本"], [aria-label="Windows Shiori"], [aria-label="诊断报告"]'), null);
     assert.equal(f.view.container.querySelector('[aria-label="本机更新救援"]'), null);
     await act(async () => button("重启并安装").click());
     const preparation = await f.next("instance.host.prepare");

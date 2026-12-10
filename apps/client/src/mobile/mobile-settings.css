@@ -50,9 +50,6 @@ html[data-client="android"] .mobile-settings-feature [aria-label="配对码"] { 
 .mobile-settings-feature [data-plugin-row] > :last-child { max-width: 100%; margin-inline-start: auto; justify-content: flex-end; }
 .mobile-settings-feature [data-plugin-row] [aria-haspopup="dialog"] { white-space: normal; overflow-wrap: anywhere; }
 .mobile-settings-feature [data-plugin-row] p[title] { white-space: normal; overflow-wrap: anywhere; }
-.mobile-settings-disclosure { border-block: 1px solid var(--color-line); }
-.mobile-settings-disclosure > summary { padding-block: 14px; color: var(--color-ink); cursor: pointer; font-weight: 600; }
-.mobile-settings-disclosure > summary::marker { color: var(--color-accent); }
 /* Native OTA state remains separate from the connected Windows host updater. */
 .mobile-update-card { display: grid; justify-items: start; gap: 14px; padding: 16px 0; font-size: 13px; }
 .mobile-update-card p { margin: 0; }

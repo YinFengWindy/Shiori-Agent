@@ -33,7 +33,7 @@ Windows 的工作区选择仍由 [`runtimePaths.ts`](../../apps/desktop/src/runt
 | 11 | 角色手机 → 外部会话、聊天信息/成员、旁听设置；角色详情 → 记忆 | 打开角色手机及相同内部页面；角色详情 → 记忆 | `PhoneWorkspace`、`RoleMemoryPage`；`phone.conversation.*`、`phone.member.profile.*`、`phone.listening.*`、`memory.provider`、`roles.memory.*` | [外部会话回归](../../apps/client/src/phone/phoneWorkspace.test.ts)、[后端隔离回归](../../tests/backend/desktop_bridge/test_phone_memory_requests.py)、[活动记忆服务回归](../../tests/backend/desktop_bridge/test_memory_reads.py)。**待真人，步骤 11** |
 | 12 | 设置 → 手机连接 → 连接与设备 | 设置 → 连接与设备 | `remoteAccessController` 与同一进程 `RemoteAccessController`；`remote.status/configure/pairing.create/devices.revoke/check/operation` | [双端管理回归](../../apps/client/src/access/remoteAccessController.test.ts)、[实际监听/自断连回归](../../tests/backend/client_api/test_access_management.py)。**待真人，步骤 12** |
 | 13 | 设置 → 插件、信任对话框、插件注册的设置子页 | 设置 → 插件、同一宿主管理列表 | `pluginCatalog/Trust/PackageController`；`plugins.catalog/enable/trust.confirm/operation`、`plugins.packages.*` | [插件管理回归](../../apps/client/src/plugins/PluginManagementPage.test.tsx)、[实际包事务回归](../../tests/backend/desktop_bridge/runtime/test_plugin_packages_public.py)。**待真人，步骤 13** |
-| 14 | 设置 → 关于、更新、重启、诊断导出；本机打开日志目录 | 设置 → 关于；操作目标明确为 Windows Shiori；诊断保存到手机 | `instanceController`、`diagnosticsController`；`instance.info/host.*`、`diagnostics.export/operation/release`，实际 Windows 主进程固定通道 | [原生主进程回归](../../apps/desktop/src/bridge/nativeHostSupervisor.test.ts)、[后端控制回归](../../tests/backend/client_api/test_native_host.py)、[报告与借用回归](../../tests/backend/client_api/test_diagnostics.py)。**待真人，步骤 14** |
+| 14 | 设置 → 关于 → Windows 更新卡、联系 | 设置 → 关于；检查 Windows 应用更新，查看联系方式 | 共享 `AboutSettingsPage`、`HostUpdateCard`、`instanceController`；`instance.info/host.*` | [桌面关于页回归](../../apps/desktop/renderer/src/settings/AboutSettingsPage.test.tsx)、[Web 导航回归](../../apps/client/src/web/WebApp.test.tsx)。**待真人，步骤 14** |
 | 15 | 源码/发行版都带手机页面；保留本机直接使用 | 域名打开完整页面；移动网络连接同一电脑后端 | 桌面 build → `apps/client/dist` → `client-web`；`ClientWebAssets`；原工作区和配置所有者 | 本轮 **打包边界 2 例 + 资源 HTTP 1 例通过**，详见下文。真实发行物安装、跨公网及数据原地延续仍 **待真人，步骤 15** |
 
 ## 真人操作与观察值
@@ -53,7 +53,7 @@ Windows 的工作区选择仍由 [`runtimePaths.ts`](../../apps/desktop/src/runt
 11. **外部会话和记忆。** 使用已有测试渠道账号打开外部会话，加载旧消息、引用、图片及成员头像；编辑会话备注和成员档案，再检查旁听开关、额度、记录和最近动态。切角色后不得读到前一角色的渠道数据。角色记忆页随实际活动 provider 显示时间线与文档；停用/切换 provider 后旧读取不能覆盖新结果。Windows 插件自己的界面、平台操作和贡献页不是手机 Web 宿主页面，本项不要求在浏览器执行它们。
 12. **连接管理。** 两端读取同一端口、域名和设备状态；检查保存过的域名连通性。撤销其他设备与撤销当前手机分别测试。当前手机关闭远程访问或改变域名可能立即失去权限，此时不能靠断线推断成功，应回到 Windows 查看；更换域名后重新配对。监听失败时已保存配置与失败状态要如实显示，不能显示“已回滚”。
 13. **插件管理。** 核对同 ID 冲突候选仍是独立行；启停和信任操作指向当前候选。Windows 的插件设置入口打开对应候选的设置页。用测试 ZIP 预览、取消、重新预览并确认：只预览不执行代码；取消不删除别的申请者输入；已确认显示待完整应用重启。重启后端不能冒充应用包变更已生效。若禁用成功而卸载日志失败，应显示部分结果，原操作查询可确认“已禁用、未排队”，只允许用户新发起下一次操作。
-14. **关于、目标和诊断。** 区分当前客户端、连接的后端和 Windows 应用版本；未知版本显示未知，开发模式不支持更新时如实显示。导出诊断并在发起端保存，重试保存复用同一报告；失去收集结果先查询原操作，重新收集需明确新动作。重启/安装前确认目标 Windows Shiori、实际活动摘要与中断批准；断线后的 accepted/unknown 不能写成已完成。安装必须针对用户确认的版本。重启、更新只在本轮真人许可的测试环境执行。
+14. **关于与更新。** 打开关于页，检查 Windows 更新卡、更新日志和联系方式。后端离线时，桌面端仍可读取本机更新状态。安装前核对待安装的版本、目标 Windows 应用和活动中断确认。断线后的 accepted/unknown 仍需查询原操作。仅在验收人许可的测试环境执行安装。
 15. **真实发行物与公网。** 记录候选安装包/解压包校验值，检查其 `resources/runtime/_internal/client-web/index.html` 和 `assets`，启动后访问配对页及深层业务页面。关闭 Tunnel 时 Windows 仍能本机聊天；恢复接入后手机关闭 Wi-Fi、使用移动网络，确认连接相同角色和历史，并以一个已授权电脑工具验证回合在电脑后端执行。升级前后角色、会话、配置和记忆继续来自原工作区；真实文件与版本核对完成后才能填写通过。
 
 ## 协议与保留边界

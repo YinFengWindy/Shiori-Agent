@@ -13,7 +13,6 @@ import { createClientResources } from "../../../../client/src/resources/clientRe
 import { createDesktopClientApi } from "../client/desktopClientApi";
 import { useSettingsSubsectionMemory } from "./useSettingsSubsectionMemory";
 import { useInstanceController } from "../../../../client/src/instance/useInstance";
-import { useDiagnosticsController } from "../../../../client/src/diagnostics/useDiagnostics";
 import { testHost } from "../../../../client/src/roles/roleTestHarness";
 import { ClientHostProvider } from "../../../../client/src/platform/ClientHost";
 import { DesktopInstanceProvider } from "./DesktopInstanceContext";
@@ -38,11 +37,10 @@ function SettingsPage({ bridgeReady, ...props }: Omit<ComponentProps<typeof Sett
   const controller = useSettingsPageController({ services, lifetime: "test:local", ready: bridgeReady, activate: pluginUiRegistry.getSettingsSection(props.section)?.kind === "editor" });
   const instance = useInstanceController(services, false);
   const host = useMemo(() => testHost(), []);
-  const diagnostics = useDiagnosticsController(services, host, instance);
   const access = useRemoteAccessController(services, bridgeReady && props.section === "mobile-access");
   const catalog = usePluginCatalogController(services, bridgeReady && props.section === "plugins"), trust = usePluginTrustController(services, catalog);
   const packages = usePluginPackageController(services, host, catalog);
-  return <ClientApplicationProvider services={services}><ClientHostProvider host={host}><DesktopInstanceProvider owner={instance} diagnostics={diagnostics}><DesktopAccessProvider owner={access}><DesktopPluginManagementProvider owners={{ catalog, trust, packages, selectedEntryRef: null,
+  return <ClientApplicationProvider services={services}><ClientHostProvider host={host}><DesktopInstanceProvider owner={instance}><DesktopAccessProvider owner={access}><DesktopPluginManagementProvider owners={{ catalog, trust, packages, selectedEntryRef: null,
     selectEntry: async () => { throw new Error("unused details"); } }}><SettingsControllerProvider controller={controller}>
     <SettingsView {...props} controller={controller} />
   </SettingsControllerProvider></DesktopPluginManagementProvider></DesktopAccessProvider></DesktopInstanceProvider></ClientHostProvider></ClientApplicationProvider>;
@@ -112,7 +110,7 @@ test("the about route stays available while the backend is offline", async () =>
         onChangeSubsection={noopChangeSubsection}
       />,
     );
-    assert.match(view.container.textContent ?? "", /当前客户端0.2.0/);
+    assert.match(view.container.textContent ?? "", /当前版本 v0\.2\.0/);
     assert.doesNotMatch(view.container.textContent ?? "", /开发模式/);
     assert.equal(view.container.querySelector("button")?.disabled, true);
     assert.equal(settingsReads, 0);
