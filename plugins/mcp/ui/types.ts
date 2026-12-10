@@ -1,4 +1,4 @@
-/** Public MCP settings/status projection. Secrets are write-only. */
+/** Public MCP settings/status projection. */
 export type McpServer = {
   id: string; label: string; revision: number; enabled: boolean;
   transport: { kind: "stdio"; cwd: string | null } | { kind: "streamable_http"; auth: "none" | "bearer" | "headers" | "oauth" };
@@ -12,3 +12,9 @@ export type McpServer = {
 };
 /** Snapshot returned by reads and short mutations. */
 export type McpSnapshot = { instance_id: string; servers: McpServer[]; error: string | null; loading: boolean };
+
+/** Manually configured OAuth client, independent of runtime registration and tokens. */
+export type OAuthClient = { client_id: string | null; client_secret: string | null; auth_method: "none" | "client_secret_basic" | "client_secret_post"; redirect_port: number };
+
+/** Private response for the selected server's active transport. */
+export type McpEditorCredentials = { env?: Record<string, string>; headers?: Record<string, string>; bearer?: string | null; oauth?: OAuthClient };

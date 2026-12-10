@@ -187,8 +187,9 @@ class GrokAccounts:
                     "role_id": role_id,
                     "response_rules": rules,
                     "webhook_url": url,
-                    "webhook_key": payload.get("webhook_key")
-                    or (previous.webhook_key if previous else ""),
+                    "webhook_key": payload.get(
+                        "webhook_key", previous.webhook_key if previous else ""
+                    ),
                     "callback_token": (
                         previous.callback_token
                         if previous is not None and same_peer
@@ -278,6 +279,13 @@ class GrokAccounts:
         self._changed(config)
         if connection := self.connections.get(config_ref):
             connection.config = config
+
+    async def credential(self, payload: dict[str, object]) -> dict[str, object]:
+        """Read the selected role's webhook key, preserving environment references."""
+        if not payload.get("role_id"):
+            raise ValueError("请选择 Grok 连接所属角色")
+        config = self._config_for(payload)
+        return {"webhook_key": config.webhook_key}
 
     async def detail(self, payload: dict[str, object]) -> dict[str, object]:
         """Return settings and real transport state without disclosing secrets."""

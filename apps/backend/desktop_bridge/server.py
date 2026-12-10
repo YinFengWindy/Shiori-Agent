@@ -268,6 +268,15 @@ class DesktopBridgeServer:
         request_id = str(request.get("id") or "").strip() or "bridge-request"
         method = str(request.get("method") or "").strip() or "bridge.internal"
         rejection_known = True
+        if method == "models.credential.readLocal" and (
+            caller is None or caller.authority != "local_owner"
+        ):
+            return BridgeResponse(
+                request_id,
+                "response",
+                method,
+                error=BridgeError("forbidden", "仅限桌面设置"),
+            )
         if method == "memory.provider" or memory_target is not None:
             return await self._memory_response(request, memory_target)
         try:

@@ -146,6 +146,7 @@ restyle 之前的一批变量名仍然存在，它们都已指回语义层，渲
 | 常量 | 来源 | 用途 |
 |---|---|---|
 | `cx(...)` | SDK | 零依赖的条件类名拼接 |
+| `CredentialInput` | SDK | 可编辑的凭据字段默认隐藏，每个字段用一个眼睛按钮切换显示或隐藏 |
 | `inputClass` / `textareaClass` | SDK | 聊天输入框以外的所有表单字段 |
 | `settingsInputClass` / `settingsGroupStackClass` | SDK | 设置行里的紧凑字段（`SettingsField`）/ 一个设置页内各 `SettingsGroup` 之间的纵向间距 |
 | `primaryButtonClass` / `compactPrimaryButtonClass` | 宿主 | 主操作（渐变面 + ink 文字）/ 其 36px 紧凑版 |

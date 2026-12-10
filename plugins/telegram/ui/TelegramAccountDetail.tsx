@@ -1,35 +1,45 @@
 import { rpcMethods } from "../rpcMethods.generated";
-import { EyeIcon, EyeSlashIcon, InfoIcon } from "@phosphor-icons/react";
+import { InfoIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useState } from "react";
-import { iconButtonClass, inputClass, useAccountAction, type PluginAccountDetailComponentProps } from "@yinfengwindy/shiori-sdk";
+import { CredentialInput, useAccountAction, type PluginAccountDetailComponentProps } from "@yinfengwindy/shiori-sdk";
 
 type KnownChat = { chat_id: string; chat_type: string; title: string; username: string; topics: number[]; last_seen: string };
 type BotIdentity = { bot_id: string; name: string; username: string };
 
 /** Platform-owned Token, polling and observed-target controls in the shared account detail. */
-export function TelegramAccountDetail({ account, roleId, onChanged, client, host }: PluginAccountDetailComponentProps) {
+export function TelegramAccountDetail(props: PluginAccountDetailComponentProps) {
+  return <AccountForm key={JSON.stringify([props.roleId, props.account?.id])} {...props} />;
+}
+
+function AccountForm({ account, roleId, onChanged, client, host }: PluginAccountDetailComponentProps) {
   const [token, setToken] = useState("");
-  const [showToken, setShowToken] = useState(false);
-  const { pending, error, errorDetail, reportError, run } = useAccountAction(onChanged);
+  const [savedToken, setSavedToken] = useState<string | null>(null);
+  const { pending, busy, error, errorDetail, reportError, run } = useAccountAction(onChanged);
   const [known, setKnown] = useState<KnownChat[]>([]);
   const [identity, setIdentity] = useState<BotIdentity | null>(null);
   const tokenId = useId();
   const accountRef = account?.configRef;
   const connected = account?.connection === "online" || account?.connection === "connecting";
+  const accountId = account?.id;
   useEffect(() => {
-    if (!accountRef) return;
+    if (!accountId || !accountRef) return;
+    let active = true;
+    void client.call<{ token: string }>(rpcMethods["account.credential"], { account_id: accountId, role_id: roleId })
+      .then(({ token }) => { if (active) { setToken(token); setSavedToken(token); } })
+      .catch(() => { if (active) reportError("无法读取所选账号的 Token", "账号信息加载失败"); });
     void client.call<{ chats: KnownChat[] }>(rpcMethods["known.list"], { ref: accountRef })
-      .then((result) => setKnown(result.chats)).catch((failure) => reportError(failure, "会话列表加载失败"));
+      .then((result) => { if (active) setKnown(result.chats); }).catch((failure) => { if (active) reportError(failure, "会话列表加载失败"); });
     void client.call<BotIdentity>(rpcMethods["identity.get"], { ref: accountRef })
-      .then(setIdentity).catch((failure) => reportError(failure, "账号身份加载失败"));
-  }, [accountRef, client, reportError]);
+      .then((result) => { if (active) setIdentity(result); }).catch((failure) => { if (active) reportError(failure, "账号身份加载失败"); });
+    return () => { active = false; };
+  }, [accountId, accountRef, roleId, client, reportError]);
 
-  // An offline saved Bot reconnects with its kept Token unless a new one is typed.
   const save = () => run("connect", async () => {
     const result = await client.call<{ account_id: string }>(rpcMethods["bot.save"], {
-      role_id: roleId, token: token.trim(), ...(account ? { account_id: account.id } : {}),
+      role_id: roleId, ...(token !== savedToken ? { token: token.trim() } : {}), ...(account ? { account_id: account.id } : {}),
     });
-    setToken("");
+    if (account) setSavedToken(token);
+    else setToken("");
     return result.account_id;
   });
   const disconnect = () => run("disconnect", async () => {
@@ -42,21 +52,14 @@ export function TelegramAccountDetail({ account, roleId, onChanged, client, host
     <host.ui.AccountStatusCard account={account} pending={pending}
       action={account && connected
         ? { kind: "disconnect", onClick: () => void disconnect() }
-        : { kind: "connect", onClick: () => void save(), disabled: !account && !token.trim() }}>
+        : { kind: "connect", onClick: () => void save(), disabled: !token.trim() }}>
       <host.ui.Reveal show={Boolean(error)} className="pt-3"><host.ui.InlineError message={error} detail={errorDetail} /></host.ui.Reveal>
     </host.ui.AccountStatusCard>
     {identity?.username ? <p className="m-0 text-body-sm text-ink-secondary">@{identity.username}</p> : null}
     <div className="grid gap-2 text-body-sm text-ink-secondary">
       <label htmlFor={tokenId}>Bot Token</label>
-      <span className="flex items-center gap-2">
-        <input id={tokenId} className={inputClass} type={showToken ? "text" : "password"} value={token}
-          autoComplete="off" placeholder={account ? "保留当前 Token" : ""}
-          onChange={(event) => setToken(event.target.value)} />
-        <button type="button" className={iconButtonClass} onClick={() => setShowToken((value) => !value)}
-          aria-label={showToken ? "隐藏 Token" : "显示 Token"} title={showToken ? "隐藏 Token" : "显示 Token"}>
-          {showToken ? <EyeSlashIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
-        </button>
-      </span>
+      <CredentialInput id={tokenId} value={token} disabled={busy || Boolean(account && savedToken === null)}
+        autoComplete="new-password" onChange={event => setToken(event.target.value)} />
     </div>
     {account && <section className="grid gap-2 border-t border-line-soft pt-4">
       <h3 className="m-0 flex items-center gap-2 text-body font-semibold text-ink">

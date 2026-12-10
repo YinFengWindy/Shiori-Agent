@@ -139,9 +139,15 @@ class TelegramBots:
 
     def _owned_ref(self, payload: dict[str, Any]) -> str:
         ref = self.ref_for_account(str(payload.get("account_id") or ""))
-        if self._store.get(ref).get("role_id") != str(payload.get("role_id") or ""):
+        role_id = payload.get("role_id")
+        if not role_id or self._store.get(ref).get("role_id") != role_id:
             raise ValueError("这个 Bot 已属于另一个角色")
         return ref
+
+    async def credential(self, payload: dict[str, Any]) -> dict[str, object]:
+        """Return the stored literal or reference for the selected, owned Bot."""
+        row = self._store.get(self._owned_ref(payload))
+        return {"token": row["token"]}
 
     async def save(self, payload: dict[str, Any]) -> dict[str, object]:
         """Adds a Bot for ``role_id``, or updates and reconnects one it owns."""
@@ -150,6 +156,8 @@ class TelegramBots:
         if payload.get("account_id"):
             ref = self._owned_ref(payload)
             row = {**self._store.get(ref), "enabled": True}
+            if "token" in payload and not token:
+                raise ValueError("Bot Token 不能为空")
             if token:
                 identity = await self.verify_token({"token": token})
                 if identity["bot_id"] != row["bot_id"]:

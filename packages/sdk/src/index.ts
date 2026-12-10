@@ -29,6 +29,7 @@ export { useManagedRuntime, type ManagedRuntimeAction, type ManagedRuntimeStatus
 export { usePrivateAutosave, type PrivateAutosaveOptions } from "./hooks/usePrivateAutosave";
 export type { PrivateAutosaveOperations } from "./hooks/privateAutosaveSession";
 export type { DraftSavePhase } from "./serialDraftQueue";
+export { CredentialInput } from "./components/CredentialInput";
 export {
   SettingsField,
   SettingsGroup,

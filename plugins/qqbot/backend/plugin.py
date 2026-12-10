@@ -49,6 +49,9 @@ async def setup(ctx: "PluginRuntimeContext") -> None:
     ctx.require(RPC).register(
         ACCOUNT_TARGETS_METHOD, channel.targets, concurrency=Concurrency.READ_ONLY
     )
+    ctx.require(RPC).register(
+        "account.credential", channel.credential, concurrency=Concurrency.READ_ONLY
+    )
     ctx.require(RPC).register("account.save", channel.save_and_connect)
     ctx.require(RPC).register("account.disconnect", channel.disconnect)
     ctx.require(RPC).register(ACCOUNT_SEND_METHOD, channel.account_send)

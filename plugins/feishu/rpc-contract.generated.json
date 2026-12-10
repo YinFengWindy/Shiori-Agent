@@ -2,6 +2,7 @@
   "plugin_id": "feishu",
   "dependencies": [],
   "methods": [
+    "account.credential",
     "account.resolve",
     "account.send",
     "account.targets",
@@ -12,6 +13,11 @@
     "accounts.verify"
   ],
   "registrations": [
+    {
+      "name": "account.credential",
+      "path": "plugins/feishu/backend/plugin.py",
+      "line": 49
+    },
     {
       "name": "account.resolve",
       "path": "plugins/feishu/backend/plugin.py",
@@ -30,7 +36,7 @@
     {
       "name": "accounts.disconnect",
       "path": "plugins/feishu/backend/plugin.py",
-      "line": 50
+      "line": 53
     },
     {
       "name": "accounts.profile",
@@ -40,7 +46,7 @@
     {
       "name": "accounts.save",
       "path": "plugins/feishu/backend/plugin.py",
-      "line": 49
+      "line": 52
     },
     {
       "name": "accounts.send",

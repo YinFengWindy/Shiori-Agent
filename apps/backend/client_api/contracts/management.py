@@ -7,6 +7,7 @@ from . import plugins as plugins
 from . import plugin_config as config
 from . import diagnostics as diagnostics
 from . import instance as instance
+from . import settings as settings
 
 INSTANCE_REQUEST_MODELS = {
     "instance.info": ClientDTO,
@@ -74,12 +75,14 @@ INSTANCE_EVENT_MODELS = {
 }
 
 PRIVATE_INSTANCE_MODELS = {
+    "models.credential.readLocal": settings.ModelCredentialReadLocal,
     "plugin.config.patchLocal": config.PluginConfigPatchLocal,
     "resources.borrowLocal": diagnostics.ResourceBorrowLocalRequest,
     "resources.releaseLocal": diagnostics.ResourceReleaseLocalRequest,
 }
 
 PRIVATE_INSTANCE_RESULTS = {
+    "models.credential.readLocal": settings.ModelCredentialLocalValue,
     "plugin.config.patchLocal": config.PluginConfigLocalResult,
     "resources.borrowLocal": diagnostics.ClientLocalBorrow,
     "resources.releaseLocal": diagnostics.ClientLocalBorrowReleased,

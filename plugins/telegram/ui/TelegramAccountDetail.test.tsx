@@ -17,6 +17,7 @@ type Call = { name: string; payload?: Record<string, unknown> };
 function rpc(calls: Call[], fail = () => false) {
   return createFakePluginClient({ call: async <T,>(name: string, payload?: Record<string, unknown>) => {
     calls.push({ name, payload });
+    if (name === "account.credential") return { token: "${TEST_BOT_TOKEN}" } as T;
     if (name === "known.list") return { chats: [] } as T;
     if (name === "identity.get") return {} as T;
     if (fail()) throw new Error("Bot Token 验证失败");
@@ -68,9 +69,37 @@ test("a connected Bot is disconnected, an offline one reconnects without a new T
       client={rpc(calls)} host={createFakeHostServices().host} />,
   );
   try {
+    const token = offline.container.querySelector<HTMLInputElement>('input[type="password"]');
+    assert.equal(token?.value, "${TEST_BOT_TOKEN}");
     await act(async () => button(offline.container, "连接")?.click());
-    assert.deepEqual(calls.at(-1), { name: "bot.save", payload: { role_id: "mira", token: "", account_id: "telegram:123" } });
+    assert.deepEqual(calls.at(-1), { name: "bot.save", payload: { role_id: "mira", account_id: "telegram:123" } });
   } finally {
     await offline.cleanup();
   }
+});
+
+test("switching roles hides the field and ignores a previous account's late credential", async () => {
+  let finishFirst!: (reply: { token: string }) => void;
+  const first = new Promise<{ token: string }>(resolve => { finishFirst = resolve; });
+  const client = createFakePluginClient({ call: async <T,>(name: string, payload?: Record<string, unknown>) => {
+    if (name === "known.list") return { chats: [] } as T;
+    if (name !== "account.credential") return {} as T;
+    if (payload?.role_id === "mira" && payload.account_id === account.id) return await first as T;
+    assert.deepEqual(payload, { role_id: "other", account_id: "telegram:456" });
+    return { token: "${SECOND_TOKEN}" } as T;
+  } });
+  const host = createFakeHostServices().host;
+  const render = (selected: AccountSnapshot) => <TelegramAccountDetail account={selected} roleId={selected.roleId!}
+    host={host} client={client} onChanged={() => undefined} />;
+  const view = await mountTestComponent(render(account));
+  try {
+    await act(async () => view.container.querySelector<HTMLButtonElement>('button[aria-label="显示密钥"]')?.click());
+    await view.render(render({ ...account, id: "telegram:456", configRef: "456", platformAccountId: "456", roleId: "other" }));
+    await act(async () => finishFirst({ token: "first-account-literal" }));
+    const input = view.container.querySelector<HTMLInputElement>('input[type="password"]');
+    assert.equal(input?.value, "${SECOND_TOKEN}");
+    await act(async () => view.container.querySelector<HTMLButtonElement>('button[aria-label="显示密钥"]')?.click());
+    assert.equal(input.type, "text");
+    assert.equal(input.value, "${SECOND_TOKEN}");
+  } finally { await view.cleanup(); }
 });

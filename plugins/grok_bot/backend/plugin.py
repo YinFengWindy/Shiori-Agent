@@ -22,6 +22,9 @@ async def setup(ctx: PluginRuntimeContext) -> None:
     ctx.require(RPC).register(
         "account.detail", accounts.detail, concurrency=Concurrency.READ_ONLY
     )
+    ctx.require(RPC).register(
+        "account.credential", accounts.credential, concurrency=Concurrency.READ_ONLY
+    )
     ctx.require(RPC).register("account.save", accounts.save)
     ctx.require(RPC).register("account.disconnect", accounts.disconnect)
     ctx.require(RPC).register(

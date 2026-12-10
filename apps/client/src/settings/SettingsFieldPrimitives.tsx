@@ -1,42 +1,10 @@
 import React from "react";
 import { useState } from "react";
-import { Eye, EyeSlash } from "@phosphor-icons/react";
 import { compactPressableClass, cx, settingsInputClass } from "@yinfengwindy/shiori-sdk";
 import { parseCompleteSettingsNumber } from "./settingsSectionUtils";
 
 /** Shared icon-only action styling for compact settings controls. */
 export const settingsIconButtonClass = cx(compactPressableClass, "grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink");
-
-/** Renders a password input whose value can be revealed locally. */
-export function SettingsSecretInput({
-  value,
-  onChange,
-  ariaLabel,
-  autoFocus,
-  onBlur,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  ariaLabel?: string;
-  autoFocus?: boolean;
-  onBlur?: () => void;
-}) {
-  const [visible, setVisible] = useState(false);
-  return (
-    <div className="flex items-center gap-2">
-      <input aria-label={ariaLabel} className={cx(settingsInputClass, "min-w-0 flex-1")} type={visible ? "text" : "password"} autoComplete="off" spellCheck={false} autoFocus={autoFocus} value={value} onBlur={onBlur} onChange={(event) => onChange(event.target.value)} />
-      <button
-        className={settingsIconButtonClass}
-        type="button"
-        onClick={() => setVisible((current) => !current)}
-        aria-label={visible ? "隐藏密钥" : "显示密钥"}
-        title={visible ? "隐藏密钥" : "显示密钥"}
-      >
-        {visible ? <EyeSlash className="h-3.5 w-3.5" weight="bold" /> : <Eye className="h-3.5 w-3.5" weight="bold" />}
-      </button>
-    </div>
-  );
-}
 
 /**
  * Numeric settings input with an optional unit suffix. The typed text is kept

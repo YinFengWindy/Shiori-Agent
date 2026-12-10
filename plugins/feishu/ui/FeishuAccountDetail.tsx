@@ -1,6 +1,6 @@
 import { rpcMethods } from "../rpcMethods.generated";
-import { useEffect, useState } from "react";
-import { inputClass, Select, useAccountAction, type PluginAccountDetailComponentProps } from "@yinfengwindy/shiori-sdk";
+import { useEffect, useId, useState } from "react";
+import { CredentialInput, inputClass, Select, useAccountAction, type PluginAccountDetailComponentProps } from "@yinfengwindy/shiori-sdk";
 
 type FeishuDomain = "feishu" | "lark";
 type FeishuProfile = { identity: { open_id?: string }; targets: Array<{ chat_id: string; open_id: string }> };
@@ -12,34 +12,45 @@ function parseRef(ref: string | undefined): { domain: FeishuDomain; appId: strin
 }
 
 /** Plugin-owned credentials and observed private targets in the shared account detail. */
-export function FeishuAccountDetail({ account, roleId, onChanged, client, host }: PluginAccountDetailComponentProps) {
+export function FeishuAccountDetail(props: PluginAccountDetailComponentProps) {
+  return <AccountForm key={JSON.stringify([props.roleId, props.account?.id])} {...props} />;
+}
+
+function AccountForm({ account, roleId, onChanged, client, host }: PluginAccountDetailComponentProps) {
   const accountRef = account?.platformAccountId;
   const saved = parseRef(accountRef);
   const [domain, setDomain] = useState<FeishuDomain>(saved?.domain ?? "feishu");
   const [appId, setAppId] = useState(saved?.appId ?? "");
   const [secret, setSecret] = useState("");
+  const secretId = useId();
+  const [savedSecret, setSavedSecret] = useState<string | null>(null);
   const [profile, setProfile] = useState<FeishuProfile | null>(null);
   const { pending, busy, error, errorDetail, reportError, run } = useAccountAction(onChanged);
 
+  const accountId = account?.id;
   useEffect(() => {
-    if (!accountRef) return;
+    if (!accountRef || !accountId) return;
     let active = true;
+    void client.call<{ app_secret: string }>(rpcMethods["account.credential"], { account_id: accountId, role_id: roleId })
+      .then(({ app_secret }) => { if (active) { setSecret(app_secret); setSavedSecret(app_secret); } })
+      .catch(() => { if (active) reportError("无法读取所选账号的 App Secret", "账号信息加载失败"); });
     void client.call<FeishuProfile>(rpcMethods["accounts.profile"], { ref: accountRef })
       .then((result) => { if (active) setProfile(result); })
       .catch((failure) => { if (active) reportError(failure, "账号信息加载失败"); });
     return () => { active = false; };
-  }, [accountRef, client, reportError]);
+  }, [accountId, accountRef, roleId, client, reportError]);
 
   // Connecting saves the app; a saved app reconnects with its kept secret unless a new one is typed.
   async function save() {
     if (!appId.trim()) return;
     const ok = await run("connect", async () => {
       const result = await client.call<{ account_id: string }>(rpcMethods["accounts.save"], {
-        role_id: roleId, domain, app_id: appId.trim(), ...(secret.trim() ? { app_secret: secret.trim() } : {}),
+        role_id: roleId, domain, app_id: appId.trim(), ...(secret !== savedSecret ? { app_secret: secret.trim() } : {}),
       });
       return result.account_id;
     });
-    if (ok) setSecret("");
+    if (ok && account) setSavedSecret(secret);
+    if (ok && !account) setSecret("");
   }
 
   async function disconnect() {
@@ -56,7 +67,7 @@ export function FeishuAccountDetail({ account, roleId, onChanged, client, host }
     <host.ui.AccountStatusCard account={account} pending={pending}
       action={account && connected
         ? { kind: "disconnect", onClick: () => void disconnect() }
-        : { kind: "connect", onClick: () => void save(), disabled: !appId.trim() || (!account && !secret.trim()) }}>
+        : { kind: "connect", onClick: () => void save(), disabled: !appId.trim() || !secret.trim() }}>
       <host.ui.Reveal show={Boolean(error || loginError)} className="grid gap-2 pt-3">
         {error ? <host.ui.InlineError message={error} detail={errorDetail} /> : null}
         {loginError ? <host.ui.InlineError message={loginError} /> : null}
@@ -70,9 +81,11 @@ export function FeishuAccountDetail({ account, roleId, onChanged, client, host }
     <label className="grid gap-2 text-body-sm text-ink-secondary">App ID
       <input className={inputClass} value={appId} disabled={busy || Boolean(account)} onChange={(event) => setAppId(event.target.value)} autoComplete="off" />
     </label>
-    <label className="grid gap-2 text-body-sm text-ink-secondary">App Secret
-      <input className={inputClass} type="password" value={secret} disabled={busy} onChange={(event) => setSecret(event.target.value)} autoComplete="new-password" placeholder={account ? "已保存" : ""} />
-    </label>
+    <div className="grid gap-2 text-body-sm text-ink-secondary">
+      <label htmlFor={secretId}>App Secret</label>
+      <CredentialInput id={secretId} value={secret} disabled={busy || Boolean(account && savedSecret === null)}
+        onChange={event => setSecret(event.target.value)} autoComplete="new-password" />
+    </div>
     {profile?.identity.open_id ? <p className="m-0 break-all text-body-sm text-ink-muted">机器人 open_id（本应用） · {profile.identity.open_id}</p> : null}
     {profile?.targets.length ? <div className="grid gap-2 border-t border-line-soft pt-4 text-body-sm">
       <h3 className="m-0 font-medium text-ink">已交互私聊（本应用）</h3>

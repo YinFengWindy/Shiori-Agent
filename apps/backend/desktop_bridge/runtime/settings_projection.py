@@ -98,26 +98,21 @@ def credential_value(edit: dict[str, Any] | None, existing: str | None) -> str:
     return edit["value"]
 
 
+def stored_model_credential(text: str, registration_id: str) -> str:
+    """Read one registration's stored literal or reference without expanding it."""
+    for model in tomllib.loads(text).get("llm", {}).get("registrations", []):
+        if model["id"].strip() == registration_id:
+            return str(model.get("api_key", ""))
+    raise RuntimeApplyRejected(
+        "runtime_invalid_request", "模型注册不存在", request_outcome="rejected"
+    )
+
+
 def model_probe_payload(payload: dict[str, Any], text: str) -> dict[str, Any]:
     """Resolve only the selected probe's credential at its backend execution boundary."""
-    raw = None
-    if registration_id := payload.get("registration_id"):
-        raw = next(
-            (
-                item
-                for item in tomllib.loads(text).get("llm", {}).get("registrations", [])
-                if item["id"].strip() == registration_id
-            ),
-            None,
-        )
-        if raw is None:
-            raise RuntimeApplyRejected(
-                "runtime_invalid_request", "模型注册不存在", request_outcome="rejected"
-            )
-    key = credential_value(
-        payload.get("credential"),
-        str(raw.get("api_key", "")) if raw is not None else None,
-    )
+    registration_id = payload.get("registration_id")
+    stored = stored_model_credential(text, registration_id) if registration_id else None
+    key = credential_value(payload.get("credential"), stored)
     return {
         "provider": payload["provider"],
         "base_url": payload["base_url"],

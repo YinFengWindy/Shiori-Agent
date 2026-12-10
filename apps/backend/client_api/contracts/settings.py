@@ -155,6 +155,20 @@ class SettingsOperationRequest(ClientDTO):
     expected_epoch: SettingsIdentity
 
 
+class ModelCredentialReadLocal(ClientDTO):
+    """Identify one registration in the editor's current settings snapshot."""
+
+    id: SettingsIdentity
+    expected_epoch: SettingsIdentity
+    expected_generation: NonnegativeInt
+
+
+class ModelCredentialLocalValue(ClientDTO):
+    """Raw TOML field returned to the requesting local editor only."""
+
+    credential: str
+
+
 class ModelRemovalPlanRequest(ClientDTO):
     """Read current references without reserving or deleting the registration."""
 

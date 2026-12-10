@@ -29,7 +29,7 @@ export class SettingsSaveQueue {
     const life = this.life;
     return new SerialDraftQueue<SettingsFormData, Applied>({
       debounceMs: autosaveDebounceMs,
-      isEqual: settingsEqual, clone: structuredClone,
+      isEqual: settingsEqual, clone: draft => structuredClone(draft),
       attempt: (draft, operationId) => this.attempt(draft, operationId, life),
       onApplied: ({ snapshot }, submitted) => {
         if (life !== this.life) return;
@@ -42,6 +42,14 @@ export class SettingsSaveQueue {
   }
 
   get hasPendingWork() { return this.core.hasPendingWork; }
+  /** An undo after dispatch needs its own patch if the earlier write may have landed. */
+  hasSubmittedCredential(id: string): boolean {
+    const attempt = this.attemptState;
+    if (!attempt || (!attempt.uncertain && !attempt.applied)) return false;
+    const models = attempt.request.patch.models;
+    return Boolean(models?.create?.some(model => model.id === id)
+      || models?.update?.some(model => model.id === id && model.patch.credential));
+  }
   /** Reads may seed only a clean queue; caller retains dirty drafts separately. */
   seed(snapshot: SettingsSnapshot) { this.baseline = snapshot; }
   setConnected(connected: boolean) { this.connected = connected; if (!connected) this.readVersion++; }

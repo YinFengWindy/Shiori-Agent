@@ -3,6 +3,7 @@
 export const rpcMethods = {
   "operations.cancel": "operations.cancel",
   "servers.delete": "servers.delete",
+  "servers.edit": "servers.edit",
   "servers.list": "servers.list",
   "servers.login": "servers.login",
   "servers.logout": "servers.logout",

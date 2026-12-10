@@ -29,7 +29,7 @@ type TextLanguage = Literal[
 
 
 class Settings(BaseModel):
-    """Credentials never leave the plugin through a settings read."""
+    """Stored connection settings for the Fish provider and its private editor."""
 
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     api_key: str = Field(default="", max_length=4096, repr=False)

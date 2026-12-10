@@ -4,6 +4,7 @@
   "methods": [
     "role.get",
     "role.set",
+    "settings.edit",
     "settings.get",
     "settings.set",
     "transcribe_file"
@@ -12,27 +13,32 @@
     {
       "name": "role.get",
       "path": "plugins/fish_audio/backend/rpc.py",
-      "line": 61
+      "line": 68
     },
     {
       "name": "role.set",
       "path": "plugins/fish_audio/backend/rpc.py",
-      "line": 62
+      "line": 69
+    },
+    {
+      "name": "settings.edit",
+      "path": "plugins/fish_audio/backend/rpc.py",
+      "line": 64
     },
     {
       "name": "settings.get",
       "path": "plugins/fish_audio/backend/rpc.py",
-      "line": 57
+      "line": 61
     },
     {
       "name": "settings.set",
       "path": "plugins/fish_audio/backend/rpc.py",
-      "line": 60
+      "line": 67
     },
     {
       "name": "transcribe_file",
       "path": "plugins/fish_audio/backend/rpc.py",
-      "line": 63
+      "line": 70
     }
   ],
   "services": [

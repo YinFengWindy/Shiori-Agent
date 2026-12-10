@@ -1,18 +1,22 @@
 import { rpcMethods } from "../rpcMethods.generated";
-import { Eye, EyeSlash } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
-import { iconButtonClass, inputClass, useAccountAction, type PluginAccountDetailComponentProps } from "@yinfengwindy/shiori-sdk";
+import { useEffect, useId, useState } from "react";
+import { CredentialInput, inputClass, useAccountAction, type PluginAccountDetailComponentProps } from "@yinfengwindy/shiori-sdk";
 
-type Detail = { app_id: string; has_secret: boolean; secret_reference: string; connected: boolean; identity: string; bot_id: string; bot_name: string };
+type Detail = { app_id: string; connected: boolean; identity: string; bot_id: string; bot_name: string };
 type Targets = { coverage: "observed_c2c_only"; targets: Array<{ chat_id: string; user_openid: string }> };
 
 /** QQBot-owned application credentials, C2C targets, and connection commands. */
-export function QQBotAccountDetail({ account, roleId, onChanged, client, host }: PluginAccountDetailComponentProps) {
+export function QQBotAccountDetail(props: PluginAccountDetailComponentProps) {
+  return <AccountForm key={JSON.stringify([props.roleId, props.account?.id])} {...props} />;
+}
+
+function AccountForm({ account, roleId, onChanged, client, host }: PluginAccountDetailComponentProps) {
   const accountId = account?.id;
   const [appId, setAppId] = useState(account?.platformAccountId ?? "");
-  const [secret, setSecret] = useState("");
-  const [showSecret, setShowSecret] = useState(false);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [secretDraft, setSecretDraft] = useState<string | null>(null);
+  const secretId = useId();
+  const [detail, setDetail] = useState<(Detail & { client_secret: string }) | null>(null);
+  const secret = secretDraft ?? detail?.client_secret ?? "";
   const [targets, setTargets] = useState<Targets | null>(null);
   const { pending, busy, error, errorDetail, reportError, run } = useAccountAction(onChanged);
 
@@ -21,19 +25,21 @@ export function QQBotAccountDetail({ account, roleId, onChanged, client, host }:
     let active = true;
     void Promise.all([
       client.call<Detail>(rpcMethods["account.detail"], { account_id: accountId }),
+      client.call<{ client_secret: string }>(rpcMethods["account.credential"], { account_id: accountId, role_id: roleId }),
       client.call<Targets>(rpcMethods["account.targets"], { account_id: accountId }),
-    ]).then(([nextDetail, nextTargets]) => {
-      if (active) { setDetail(nextDetail); setTargets(nextTargets); setAppId(nextDetail.app_id); }
-    }).catch((failure: unknown) => { if (active) reportError(failure, "账号信息加载失败"); });
+    ]).then(([nextDetail, credential, nextTargets]) => {
+      if (active) { setDetail({ ...nextDetail, client_secret: credential.client_secret }); setTargets(nextTargets); setAppId(nextDetail.app_id); }
+    }).catch(() => { if (active) reportError("无法读取所选账号信息", "账号信息加载失败"); });
     return () => { active = false; };
-  }, [accountId, client, reportError]);
+  }, [accountId, roleId, client, reportError]);
 
   const save = () => run("connect", async () => {
     const result = await client.call<{ account_id: string }>(rpcMethods["account.save"], {
-      app_id: appId.trim(), client_secret: secret, role_id: roleId,
+      app_id: appId.trim(), role_id: roleId,
+      ...(secret !== detail?.client_secret ? { client_secret: secret.trim() } : {}),
     });
-    setSecret("");
-    setDetail((current) => current ? { ...current, connected: true } : current);
+    setDetail(current => current ? { ...current, connected: true, client_secret: secret.trim() } : current);
+    setSecretDraft(null);
     return result.account_id;
   });
 
@@ -48,21 +54,18 @@ export function QQBotAccountDetail({ account, roleId, onChanged, client, host }:
     <host.ui.AccountStatusCard account={account} pending={pending}
       action={account && detail?.connected
         ? { kind: "disconnect", onClick: () => void disconnect() }
-        : { kind: "connect", onClick: () => void save(), disabled: !appId.trim() || (!secret.trim() && !detail?.has_secret) }}>
+        : { kind: "connect", onClick: () => void save(), disabled: !appId.trim() || !secret.trim() }}>
       <host.ui.Reveal show={Boolean(error)} className="pt-3"><host.ui.InlineError message={error} detail={errorDetail} /></host.ui.Reveal>
     </host.ui.AccountStatusCard>
     <p className="m-0 font-medium text-ink">QQ 官方机器人应用</p>
     <label className="grid gap-2 text-ink-secondary">App ID
       <input className={inputClass} value={appId} disabled={busy || Boolean(account)} onChange={(event) => setAppId(event.target.value)} autoComplete="off" />
     </label>
-    <label className="grid gap-2 text-ink-secondary">App Secret
-      <span className="flex items-center gap-2">
-        <input className={inputClass} type={showSecret ? "text" : "password"} value={secret} disabled={busy} onChange={(event) => setSecret(event.target.value)} placeholder={detail?.secret_reference || (detail?.has_secret ? "已保存" : "")} autoComplete="new-password" />
-        <button type="button" className={iconButtonClass} title={showSecret ? "隐藏密钥" : "显示密钥"} aria-label={showSecret ? "隐藏密钥" : "显示密钥"} onClick={() => setShowSecret((value) => !value)}>
-          {showSecret ? <EyeSlash className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-        </button>
-      </span>
-    </label>
+    <div className="grid gap-2 text-ink-secondary">
+      <label htmlFor={secretId}>App Secret</label>
+      <CredentialInput id={secretId} value={secret} disabled={busy || Boolean(account && !detail)}
+        onChange={event => setSecretDraft(event.target.value)} autoComplete="new-password" />
+    </div>
     {account ? <section className="grid gap-2 border-t border-line-soft pt-4" aria-label="已交互 C2C 用户">
       <h3 className="m-0 text-body font-medium text-ink">已交互 C2C 用户</h3>
       <p className="m-0 text-ink-muted">仅包含此应用已处理消息的用户 OpenID</p>

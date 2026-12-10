@@ -1,21 +1,8 @@
 /// <reference types="node" />
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { it } from "node:test";
 import { act } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { SettingsSecretInput } from "./SettingsFieldPrimitives.js";
-
-describe("SettingsFieldPrimitives", () => {
-  it("renders secrets hidden", () => {
-    const secretMarkup = renderToStaticMarkup(
-      <SettingsSecretInput value="secret-value" onChange={() => undefined} />,
-    );
-
-    assert.match(secretMarkup, /type="password"/);
-    assert.match(secretMarkup, /value="secret-value"/);
-  });
-});
 
 it("SettingsNumberInput accepts a decimal ratio typed from an empty box", async () => {
   const { mountTestComponent, changeInputValue } = await import("@yinfengwindy/shiori-sdk/testing");

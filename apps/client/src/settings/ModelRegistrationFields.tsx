@@ -4,7 +4,7 @@ import { Select, SettingsField, settingsInputClass } from "@yinfengwindy/shiori-
 import type { ModelRegistrationFormData } from "./settingsPageTypes";
 import { modelEffortOptions } from "../shared/modelEffortLabels";
 import type { ModelConnectionTestOutcome } from "./modelConnectionTest";
-import { SettingsSecretInput } from "./SettingsFieldPrimitives";
+import { ModelCredentialField } from "./ModelCredentialField";
 import { ModelConnectionTestAction } from "./ModelConnectionTestAction";
 import { modelCapacityErrors } from "./settingsValidation";
 import { ClientNotice } from "../feedback/ClientNotice";
@@ -27,7 +27,6 @@ export function ModelRegistrationFields({ registration, onChange, compact = fals
   onConnectionTested?: (result: ModelConnectionTestOutcome) => void;
 }) {
   const settings = useSettingsController();
-  const existing = Boolean(settings.snapshot?.models.some(model => model.id === registration.id));
   const capacityErrors = modelCapacityErrors(registration);
   const fieldLayout = { layout: compact ? "stack" : "side", dense: compact } as const;
   const inputClass = settingsInputClass;
@@ -56,18 +55,8 @@ export function ModelRegistrationFields({ registration, onChange, compact = fals
         <input aria-label="Base URL" className={inputClass} placeholder="https://example.com/v1" value={registration.base_url} onChange={(event) => onChange((current) => ({ ...current, base_url: event.target.value }))} />
       </SettingsField>
       <SettingsField {...fieldLayout} label="API Key">
-        <div className="grid gap-2">
-          <Select aria-label="密钥处理" className={inputClass} value={registration.credentialEdit.action}
-            options={[...(existing ? [{ value: "keep", label: "保留现有密钥" }] : []), { value: "replace", label: "填写新密钥" }, { value: "clear", label: "不使用密钥" }]}
-            onValueChange={action => {
-              if (action === "keep" || action === "clear") onChange(current => ({ ...current, credentialEdit: { action } }));
-              else if (action === "replace") onChange(current => ({ ...current, credentialEdit: { action, value: "" } }));
-            }} />
-          {registration.credentialEdit.action === "replace" ? <SettingsSecretInput ariaLabel="API Key" value={registration.credentialEdit.value}
-            onChange={value => onChange(current => ({ ...current, credentialEdit: { action: "replace", value } }))} /> : null}
-          {existing ? <span className="text-caption text-ink-muted">{registration.credential.kind === "empty" ? "未设置密钥"
-            : registration.credential.kind === "reference" ? registration.credential.available ? "已配置环境变量" : "环境变量不可用" : "已配置密钥"}</span> : null}
-        </div>
+        <ModelCredentialField key={`${settings.snapshot?.epoch}:${registration.id}:${settings.isConnected()}`} registration={registration} onboarding={compact}
+          onEdit={credentialEdit => onChange(current => ({ ...current, credentialEdit }))} />
       </SettingsField>
       <SettingsField {...fieldLayout} label="模型">
         <input aria-label="模型" className={inputClass} placeholder={preset?.modelHint} value={registration.model} onChange={(event) => onChange((current) => ({ ...current, model: event.target.value }))} />
