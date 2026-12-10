@@ -72,3 +72,20 @@ test("the first token survives a failed save and retry without overwriting other
     assert.equal(view.container.querySelector('[role="alert"]'), null);
   } finally { await view.cleanup(); }
 });
+
+test("leaving with focus still in the token field saves the latest draft exactly once", async () => {
+  const fake = createFakeHostServices({ config: { token: "fixture-old", max_steps: 21 } });
+  const view = await openSettings(fake);
+  try {
+    const input = view.container.querySelector("input");
+    assert.ok(input);
+    input.focus();
+    await changeInputValue(input, "");
+    await changeInputValue(input, "fixture-new");
+    assert.equal(document.activeElement, input);
+    // A navigation shortcut replaces the page without moving focus out of the editor first.
+    await view.render(null);
+    assert.deepEqual(fake.config(), { token: "fixture-new", max_steps: 21 });
+    assert.equal(fake.calls.filter((call) => call.service === "config.save").length, 1);
+  } finally { await view.cleanup(); }
+});

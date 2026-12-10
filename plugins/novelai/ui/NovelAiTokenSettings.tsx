@@ -9,15 +9,14 @@ import {
   type PluginConfigValues,
   type PluginSettingsSectionComponentProps,
 } from "@yinfengwindy/shiori-sdk";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 function tokenField(values: PluginConfigValues) {
   return { token: typeof values.token === "string" ? values.token : "" };
 }
 
-/** NovelAI 的凭据子页。离开编辑区时只提交 Token，由宿主保存并重载插件。 */
+/** NovelAI 的凭据子页。输入即更新 Token 草稿，失焦或卸载时提交待保存的编辑。 */
 export function NovelAiTokenSettings({ client, host }: PluginSettingsSectionComponentProps) {
-  const input = useRef<HTMLInputElement>(null);
   const [visible, setVisible] = useState(false);
   const state = usePrivateAutosave(client, "token", {
     load: async () => tokenField(await host.config.get()),
@@ -31,19 +30,19 @@ export function NovelAiTokenSettings({ client, host }: PluginSettingsSectionComp
       <SettingsField label={<label htmlFor="novelai-api-token">API Token</label>}>
         {state.draft && (
           <div className="flex items-center gap-2" onBlur={(event) => {
-            // 输入框与显隐按钮属于同一编辑区，切换显隐无需触发插件重载。
-            if (event.currentTarget.contains(event.relatedTarget) || !input.current) return;
-            const token = input.current.value;
-            state.commit(() => ({ token }));
+            if (!event.currentTarget.contains(event.relatedTarget)) state.commit();
           }}>
             <input
               id="novelai-api-token"
-              ref={input}
               type={visible ? "text" : "password"}
               autoComplete="off"
               spellCheck={false}
               className={settingsInputClass}
-              defaultValue={state.draft.token}
+              value={state.draft.token}
+              onChange={(event) => {
+                const token = event.currentTarget.value;
+                state.update(() => ({ token }));
+              }}
             />
             <button type="button" className={iconButtonClass} aria-label={toggleLabel} title={toggleLabel}
               onClick={() => setVisible((value) => !value)}>
