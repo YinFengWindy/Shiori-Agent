@@ -61,6 +61,7 @@ def test_dedicated_handlers_cover_exactly_the_settings_and_role_task_methods():
         "settings.read",
         "settings.apply",
         "settings.operation",
+        "models.credential.readLocal",
         "models.removalPlan",
         "models.test",
     }
