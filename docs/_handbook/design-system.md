@@ -176,6 +176,8 @@ restyle 之前的一批变量名仍然存在，它们都已指回语义层，渲
 不要复制粘贴整串再改。**只叠加不冲突的类**：同一属性的两个工具类（如 `px-[18px]` 和 `px-3.5`）都会落到元素上、由样式表顺序决定谁赢，
 要换尺寸就用上面的 `*SurfaceClass` 自己配尺寸。
 
+客户端的字段单选用 SDK `Select`，设置和详情里的折叠信息用 `SettingsDisclosureToggle` + `SettingsDisclosure`。原生 `<dialog>` 打开后，挂在 `body` 的选项无法接收点击或焦点，共享选择器会将弹层挂到触发器所属的 dialog。手机 Sheet 需要支持系统返回时，用 `host-internal` 的 `SelectControl` 将开合接入 `useClientOverlay`。验收时实际点选一项，并确认 Back 和 Escape 都先收起选项、还原字段焦点，再次操作才关闭外层。
+
 溢出菜单（「…」）用 `@yinfengwindy/shiori-sdk` 的 `ActionMenu`（Base UI Menu + SDK `menuStyles.ts` 的视觉词汇；宿主的 `shared/ui/Menu.tsx` 也用同一套）。
 聊天输入框上的弹层（模型菜单、常用表情面板）用 `chat/useChatComposerPopover`：渲染进 body portal、`position: fixed` 定位在按钮上方，
 高度不超过按钮到窗口顶部的空间、放不下就在面板内滚动。输入框卡片是 `overflow: hidden` 且带 `backdrop-filter`（会成为 fixed 后代的包含块），

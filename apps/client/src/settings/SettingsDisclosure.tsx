@@ -18,16 +18,20 @@ export function SettingsDisclosure({ open, id, children }: { open: boolean; id?:
 }
 
 /** The caret header that opens and closes a `SettingsDisclosure` (pass the body's id as `controls`). */
-export function SettingsDisclosureToggle({ open, controls, onToggle, children }: {
+export function SettingsDisclosureToggle({ open, controls, onToggle, fullWidth, children }: {
   open: boolean;
   controls: string;
+  /** Make the entire row a target when the disclosure has its own panel. */
+  fullWidth?: boolean;
   onToggle: () => void;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
-      className="-mx-1 flex w-fit items-center gap-2 rounded-md px-1 py-0.5 text-left text-body-sm font-semibold text-ink-secondary hover:bg-surface-hover"
+      className={cx("flex items-center gap-2 rounded-md text-left text-body-sm font-semibold text-ink-secondary hover:bg-surface-hover",
+        fullWidth ? "min-h-11 w-full px-3 py-2" : "-mx-1 w-fit px-1 py-0.5",
+      )}
       aria-expanded={open}
       aria-controls={controls}
       onClick={onToggle}

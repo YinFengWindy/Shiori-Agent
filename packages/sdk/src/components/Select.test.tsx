@@ -50,6 +50,18 @@ describe("Select", () => {
     } finally { await view.cleanup(); }
   });
 
+  it("keeps the portalled options inside the trigger's native dialog", async () => {
+    const view = await mountTestComponent(<dialog><Picker onChange={() => undefined} /></dialog>);
+    try {
+      const dialog = view.container.querySelector("dialog");
+      assert.ok(dialog);
+      dialog.showModal();
+      await act(async () => trigger().click());
+      const option = document.querySelector<HTMLElement>('[role="option"]');
+      assert.ok(option && dialog.contains(option), "options outside the modal cannot receive input");
+    } finally { await view.cleanup(); }
+  });
+
   it("shows an option's trigger label when closed and its full label in the list", async () => {
     const annotated: SelectOption[] = [{ value: "qqbot", label: "QQBot（未配置）", triggerLabel: "QQBot" }, { value: "desktop", label: "桌面端" }];
     const view = await mountTestComponent(<Select aria-label="Input device" value="qqbot" options={annotated} onValueChange={() => undefined} />);

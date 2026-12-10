@@ -24,3 +24,6 @@ export { SerialDraftQueue, autosaveDebounceMs, type SerialDraftQueueOptions } fr
 // Host dialog chrome, shared with the SDK's capability settings dialog (#719).
 export { dialogBackdropClass } from "./styles";
 export { DialogFrame } from "./components/DialogFrame";
+
+// The host may register the picker popup in its navigation stack.
+export { SelectControl } from "./components/Select";
