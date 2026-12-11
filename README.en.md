@@ -7,10 +7,12 @@
   <p>
     <a href="https://github.com/YinFengWindy/Shiori-Agent/releases/latest"><strong>Download for Windows</strong></a>
     ·
+    <a href="https://github.com/YinFengWindy/Shiori-Agent/releases/tag/android-v0.1.3"><strong>Download the Android APK</strong></a>
+    ·
     <a href="https://www.windchant.online/en/">Website</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/platform-Windows%20x64-2563eb?style=flat-square" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-2563eb?style=flat-square" alt="Windows x64 / Android" />
     <a href="https://github.com/YinFengWindy/Shiori-Agent/releases/latest"><img src="https://img.shields.io/github/v/release/YinFengWindy/Shiori-Agent?style=flat-square" alt="Latest release" /></a>
     <a href="https://www.npmjs.com/package/@yinfengwindy/shiori-sdk"><img src="https://img.shields.io/npm/v/@yinfengwindy/shiori-sdk?style=flat-square&amp;label=npm%20SDK" alt="npm SDK version" /></a>
     <a href="https://pypi.org/project/shiori-sdk/"><img src="https://img.shields.io/pypi/v/shiori-sdk?style=flat-square&amp;label=PyPI%20SDK" alt="PyPI SDK version" /></a>
@@ -62,7 +64,9 @@ QQ group: Shiori-Agent交流群, group number `1129810364`.
 2. On first launch, follow the "Model → Character → Start" guide: enter your model service, API key and model parameters, create your first character, then start chatting.
 3. For more capabilities, enable the matching plugins under "Settings → Plugins"; external chat accounts are added under "Accounts" in the character's details.
 
-**Upgrading from 0.5.x:** Version 0.5.7 bundles SDK 4.1 and retains characters, conversations, memories, plugin data and enablement preferences. Legacy settings move into the corresponding plugin settings when needed. Packages without `api: 4` are blocked, with their files and data retained. External plugin authors must check SDK 4.1 compatibility and rebuild; plugins using the removed MCP interfaces need code migration, not just a manifest version change.
+**On Android 8.0 or later**, install the APK. Open Settings → Mobile Connection on Windows, enable mobile access, then scan the pairing code on your phone to continue the same character conversations. [Mobile connection guide](./docs/_handbook/mobile-access.md)
+
+Windows 0.6.0 bundles SDK 4.2.1. Your existing characters, conversations and plugin data carry over. External plugins must declare support for SDK 4.2. Plugins that used the old schema-based settings page need to register a settings component.
 
 Shiori checks for updates on startup; you can also check manually under "Settings → About". Using the Agent's shell tool on Windows requires PowerShell 7, with `pwsh` on the PATH.
 
@@ -130,14 +134,14 @@ Desktop unit tests can take `--file` several times to combine filters, `--test-n
 
 ### Plugin SDK
 
-**This source tree targets SDK 4.2.0.** The frontend package is [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk) and the backend package is [shiori-sdk](https://pypi.org/project/shiori-sdk/) (Python 3.12+). Use the workspace package in this repository. External developers can use matching local artifacts or install the ranges below once published.
+**The current SDK version is 4.2.1.** The frontend package is [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk) and the backend package is [shiori-sdk](https://pypi.org/project/shiori-sdk/) (Python 3.12+). Use the workspace package in this repository. For external plugins, install the packages using the ranges below.
 
 ```sh
-pnpm add -D "@yinfengwindy/shiori-sdk@>=4.2.0 <4.3.0"
-uv add "shiori-sdk>=4.2.0,<4.3.0"
+pnpm add -D "@yinfengwindy/shiori-sdk@>=4.2.1 <4.3.0"
+uv add "shiori-sdk>=4.2.1,<4.3.0"
 ```
 
-Plugins live in `plugins/<id>/`: `manifest.yaml` declares `api: 4` and `sdk: ">=4.2.0 <4.3.0"`, `backend/` holds the Python backend, and `tests/` the plugin's tests. One `frontend.entry` provides named `ui`, `background` and/or `surface` exports. Keep the SDK, React and React DOM external; declare their ranges in `package.json` peerDependencies, which the builder writes to `frontend.peers`.
+Plugins live in `plugins/<id>/`: `manifest.yaml` declares `api: 4` and `sdk: ">=4.2.1 <4.3.0"`, `backend/` holds the Python backend, and `tests/` the plugin's tests. One `frontend.entry` provides named `ui`, `background` and/or `surface` exports. Keep the SDK, React and React DOM external; declare their ranges in `package.json` peerDependencies, which the builder writes to `frontend.peers`.
 
 From the repository root, `pnpm new-plugin example --ui` creates a plugin template. After backend RPC changes, run `pnpm rpc:generate` and `pnpm rpc:check`; `pnpm plugins:contract` checks plugin lifecycles in the real host.
 
