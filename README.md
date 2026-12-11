@@ -7,10 +7,12 @@
   <p>
     <a href="https://github.com/YinFengWindy/Shiori-Agent/releases/latest"><strong>下载 Windows 版</strong></a>
     ·
+    <a href="https://github.com/YinFengWindy/Shiori-Agent/releases/tag/android-v0.1.3"><strong>下载 Android APK</strong></a>
+    ·
     <a href="https://www.windchant.online/">官网</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/platform-Windows%20x64-2563eb?style=flat-square" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-2563eb?style=flat-square" alt="Windows x64 / Android" />
     <a href="https://github.com/YinFengWindy/Shiori-Agent/releases/latest"><img src="https://img.shields.io/github/v/release/YinFengWindy/Shiori-Agent?style=flat-square" alt="最新 Release" /></a>
     <a href="https://www.npmjs.com/package/@yinfengwindy/shiori-sdk"><img src="https://img.shields.io/npm/v/@yinfengwindy/shiori-sdk?style=flat-square&amp;label=npm%20SDK" alt="npm SDK 版本" /></a>
     <a href="https://pypi.org/project/shiori-sdk/"><img src="https://img.shields.io/pypi/v/shiori-sdk?style=flat-square&amp;label=PyPI%20SDK" alt="PyPI SDK 版本" /></a>
@@ -60,7 +62,9 @@ QQ 群：Shiori-Agent交流群，群号 `1129810364`。
 2. 首次启动后，跟随「模型 → 角色 → 开始」引导：填写模型服务、API Key 与模型参数，创建第一个角色，再进入聊天。
 3. 需要其他能力时，在「设置 → 插件」启用对应插件；外部聊天账号在角色详情的「账号」中添加。
 
-**从 0.5.x 升级：** 0.5.7 内置 SDK 4.1，继续沿用角色、会话、记忆、插件数据和启用偏好，旧配置会按需迁入对应插件设置。非 `api: 4` 的插件会被阻止加载，文件和数据保留。外部插件需由作者检查 SDK 4.1 兼容性并重新构建；使用已移除 MCP 接口的插件需要迁移代码，不能只修改 manifest 中的版本号。
+**在 Android 上使用：** 安装 Android 8.0 或更高版本适用的 APK，然后在 Windows 的「设置 → 手机连接」开启手机接入。用手机扫描配对码，即可继续同一角色的对话。[手机连接指南](./docs/_handbook/mobile-access.md)
+
+Windows 0.6.0 内置 SDK 4.2.1。升级后可以继续使用已有角色、会话和插件数据。外部插件需声明兼容 SDK 4.2。使用旧版通用配置页的插件需改为注册自己的设置组件。
 
 启动时会自动检查更新，也可以在「设置 → 关于」手动检查。Windows 上使用 Agent 的 shell 工具需要安装 PowerShell 7，并确保 `pwsh` 在 PATH 中。
 
@@ -128,14 +132,14 @@ pnpm run desktop:test --file RoleDetailPage.test.tsx
 
 ### 插件 SDK
 
-**当前源码对应 SDK 4.2.0。** 前端包为 [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk)，后端包为 [shiori-sdk](https://pypi.org/project/shiori-sdk/)（Python 3.12+）。仓库内开发使用 workspace 包。外部开发可使用同版本的本地构建产物，或在该版本发布后按下列范围安装。
+**当前 SDK 版本为 4.2.1。** 前端包为 [@yinfengwindy/shiori-sdk](https://www.npmjs.com/package/@yinfengwindy/shiori-sdk)，后端包为 [shiori-sdk](https://pypi.org/project/shiori-sdk/)（Python 3.12+）。仓库内开发使用 workspace 包。外部插件可按下列范围安装。
 
 ```sh
-pnpm add -D "@yinfengwindy/shiori-sdk@>=4.2.0 <4.3.0"
-uv add "shiori-sdk>=4.2.0,<4.3.0"
+pnpm add -D "@yinfengwindy/shiori-sdk@>=4.2.1 <4.3.0"
+uv add "shiori-sdk>=4.2.1,<4.3.0"
 ```
 
-插件位于 `plugins/<id>/`：`manifest.yaml` 写 `api: 4` 和 `sdk: ">=4.2.0 <4.3.0"`，`backend/` 放 Python 后端，`tests/` 放插件测试。前端由一个 `frontend.entry` 具名导出 `ui`、`background`、`surface`；SDK、React 和 React DOM 保留为 external，依赖范围写在 `package.json` 的 `peerDependencies`，构建时生成 `frontend.peers`。
+插件位于 `plugins/<id>/`：`manifest.yaml` 写 `api: 4` 和 `sdk: ">=4.2.1 <4.3.0"`，`backend/` 放 Python 后端，`tests/` 放插件测试。前端由一个 `frontend.entry` 具名导出 `ui`、`background`、`surface`；SDK、React 和 React DOM 保留为 external，依赖范围写在 `package.json` 的 `peerDependencies`，构建时生成 `frontend.peers`。
 
 在仓库根目录运行 `pnpm new-plugin example --ui` 可生成插件模板。后端 RPC 变更后运行 `pnpm rpc:generate`、`pnpm rpc:check`；`pnpm plugins:contract` 验证真实宿主下的插件生命周期。
 
