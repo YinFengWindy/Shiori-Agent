@@ -22,6 +22,7 @@ import { primaryButtonClass } from "../shared/styles";
 import { useWebClient, type WebClient } from "./useWebClient";
 import { useWebClientHost } from "./useWebClientHost";
 import { useWebNavigation } from "./useWebNavigation";
+import { useWebViewport } from "./useWebViewport";
 import { webRoleListView, type WebViewState, type WebSettingsSection } from "./webHistory";
 import { useRoleEditor } from "../roles/useRoleEditor";
 import { useRoleCreation } from "../roles/useRoleCreation";
@@ -126,11 +127,7 @@ export function WebApp() {
   const onboarding = useOnboardingController({ services: client.services, settings: settings.owner, host: onboardingHost,
     ready: client.status === "ready" && Boolean(snapshot.scope), lifetime: client.lifetime });
   const openConnection = () => { void navigation.request({ retainedEditors: [], commit: async () => { await androidRequest("openConnection", {}); } }).catch(error => host.reportError(String(error))); };
-  useEffect(() => {
-    const update = () => document.documentElement.style.setProperty("--client-height", (window.visualViewport?.height ?? window.innerHeight) + "px");
-    update(); window.visualViewport?.addEventListener("resize", update);
-    return () => window.visualViewport?.removeEventListener("resize", update);
-  }, []);
+  useWebViewport();
   return <ClientApplicationProvider services={client.services}>
     <ClientHostProvider host={host}><SettingsControllerProvider controller={settings}>
       <ClientNavigationProvider navigation={navigation}>

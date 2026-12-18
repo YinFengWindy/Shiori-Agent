@@ -40,20 +40,20 @@ export function useChatMessageContextMenu() {
 
   useEffect(() => {
     if (!menu) return undefined;
-    const handlePointerDown = (event: PointerEvent) => {
-      const panel = menuRef.current;
-      if (panel && event.target instanceof Node && panel.contains(event.target)) return;
+    // Short viewports may require scrolling within the menu to reach the last action.
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       dismiss();
     };
-    window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("pointerdown", dismissOutside, true);
+    window.addEventListener("scroll", dismissOutside, true);
     window.addEventListener("resize", dismiss);
     return () => {
-      window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("pointerdown", dismissOutside, true);
+      window.removeEventListener("scroll", dismissOutside, true);
       window.removeEventListener("resize", dismiss);
     };
-  }, [close, dismiss, menu]);
+  }, [dismiss, menu]);
 
   const open = useCallback((
     event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>,

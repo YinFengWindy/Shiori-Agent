@@ -29,10 +29,10 @@ export function getChatComposerPopoverPosition(
   const preferredLeft = align === "end" ? anchor.right - popoverWidth : anchor.left;
   const spaceAbove = anchor.top - gap - viewportMargin;
   return {
-    left: Math.max(viewportMargin, Math.min(preferredLeft, viewport.width - popoverWidth - viewportMargin)),
+    left: `clamp(var(--phone-left, ${viewportMargin}px), ${preferredLeft}px, calc(${viewport.width - popoverWidth}px - var(--phone-right, ${viewportMargin}px)))`,
     bottom: viewport.height - anchor.top + gap,
     // Body portals inherit native insets even when the system bars change while open.
-    maxHeight: `max(var(--composer-popover-min-height, 120px), calc(${spaceAbove}px - var(--mobile-safe-top, 0px)))`,
+    maxHeight: `max(var(--composer-popover-min-height, 120px), calc(${spaceAbove}px - var(--client-top, 0px) - var(--mobile-safe-top, env(safe-area-inset-top, 0px))))`,
   };
 }
 

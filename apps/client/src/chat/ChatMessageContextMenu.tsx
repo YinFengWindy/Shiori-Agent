@@ -48,12 +48,13 @@ export function ChatMessageContextMenu({
     moveMenuFocus(event, enabledItemSelector);
   }
 
+  const position = { left: menu.x, top: menu.y, "--menu-x": `${menu.x}px`, "--menu-y": `${menu.y}px` };
   return (
     <MenuPanel
       ref={menuRef}
       data-testid="message-context-menu"
-      className="fixed z-50 min-w-[132px]"
-      style={{ left: menu.x, top: menu.y }}
+      className="message-context-menu fixed z-50 min-w-[132px]"
+      style={position}
       role="menu"
       aria-label="消息操作"
       onClick={(event) => event.stopPropagation()}
