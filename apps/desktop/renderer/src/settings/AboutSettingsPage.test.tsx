@@ -132,7 +132,8 @@ test("offline QQ contact copies and opens a dismissible QR dialog from the group
     await act(async () => trigger.click());
     assert.deepEqual(written, ["1129810364"]);
     const dialog = document.querySelector('[role="dialog"]');
-    assert.ok(dialog?.querySelector('img[alt="Shiori-Agent交流群二维码，群号 1129810364"]'));
+    assert.ok(dialog);
+    assert.ok(dialog.querySelector('img[alt="Shiori-Agent交流群二维码，群号 1129810364"]'));
     assert.equal(dialog.querySelector('[role="status"]')?.textContent, "群号已复制");
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     assert.equal(document.querySelector('[role="dialog"]'), null);
