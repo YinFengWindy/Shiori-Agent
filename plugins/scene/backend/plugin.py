@@ -42,7 +42,8 @@ async def setup(ctx: PluginRuntimeContext) -> None:
         state=SceneStateStore(ctx.require(WORKSPACE), host.legacy_state_paths()),
         light_provider=light_provider,
         light_model=str(light_model or ""),
-        spawn=lambda coro, name: background.spawn(coro, name=name),
+        # Observation outlives its triggering turn and publishes work for CG consumers.
+        spawn=lambda coro, name: background.spawn_runtime(coro, name=name),
         publish=_publish(events),
         events=events,
         observation_enabled=config.observation_enabled,

@@ -77,7 +77,9 @@ class _Background:
     def __init__(self) -> None:
         self.names: list[str] = []
 
-    def spawn(self, coro: Coroutine[Any, Any, None], *, name: str) -> asyncio.Task:
+    def spawn_runtime(
+        self, coro: Coroutine[Any, Any, None], *, name: str
+    ) -> asyncio.Task:
         self.names.append(name)
         coro.close()
         return asyncio.create_task(asyncio.sleep(0))

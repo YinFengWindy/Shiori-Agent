@@ -18,6 +18,10 @@ describe("findRetryableChatErrorKey", () => {
     assert.equal(findRetryableChatErrorKey([user, error, { id: "m9", role: "user", content: "算了", render_id: "u2" }]), "");
   });
 
+  it("refuses an error restored after a persisted proactive reply", () => {
+    assert.equal(findRetryableChatErrorKey([user, { id: "proactive", role: "assistant", content: "在吗？" }, error]), "");
+  });
+
   it("is empty when no user message was sent before the error", () => {
     assert.equal(findRetryableChatErrorKey([{ role: "assistant", content: "hi", render_id: "a" }, error]), "");
   });
