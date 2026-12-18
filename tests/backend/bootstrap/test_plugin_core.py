@@ -197,7 +197,7 @@ async def test_scene_demand_is_reregistered_after_reload_or_re_enable(
         coro.close()
         return asyncio.create_task(asyncio.sleep(0))
 
-    monkeypatch.setattr(BackgroundCapability, "spawn", record_spawn)
+    monkeypatch.setattr(BackgroundCapability, "spawn_runtime", record_spawn)
     kernel = host_kernel(
         [tmp_path / "plugins"],
         settings=PluginGenerationSettings(workspace=workspace),
@@ -308,3 +308,86 @@ def test_core_module_provide_failure_aborts_startup(tmp_path: Path) -> None:
             communication=rpc.communication,
             resolve_reference=resolve_config_reference,
         )
+
+
+@pytest.mark.asyncio
+async def test_scene_observation_retains_runtime_for_delayed_consumer(
+    tmp_path: Path,
+) -> None:
+    """Scene consumers can start retained work after the original turn releases."""
+    from bootstrap.runtime.generations import RuntimeCandidate
+    from core.common.runtime_scope import bind_runtime
+    from core.common.runtime_tasks import create_runtime_task
+    from session.manager import SessionManager
+    from shiori_sdk.core.conversation import (
+        ConversationMessage,
+        InitiatedMessageCommitted,
+    )
+    from shiori_sdk.core.scene import SCENE, SCENE_HOST
+    from shiori_sdk.testing.packages import plugin_directory, stage_plugin_package
+
+    stage_plugin_package(plugin_directory("scene"), tmp_path / "plugins" / "scene")
+    workspace = tmp_path / "workspace"
+    roles = RoleStore(workspace)
+    roles.create_role(role_id="mira", name="Mira", system_prompt="stay")
+    bus = EventBus()
+    kernel = host_kernel(
+        [tmp_path / "plugins"],
+        settings=PluginGenerationSettings(workspace=workspace),
+        role_store=roles,
+        session_manager=SessionManager(workspace),
+        light_provider=SimpleNamespace(),
+        light_model="light",
+        conversation=SimpleNamespace(
+            recent_thread_messages=lambda *args, **kwargs: (
+                ConversationMessage(role="user", content="hi"),
+            )
+        ),
+        event_bus=bus,
+    )
+    await kernel.load_all()
+    candidate = RuntimeCandidate(
+        generation=1, core=SimpleNamespace(), config=SimpleNamespace()
+    )
+    parent = candidate.acquire()
+    proceed = asyncio.Event()
+    children = []
+
+    async def delayed_observation(*args, **kwargs):
+        await proceed.wait()
+        child = create_runtime_task(
+            asyncio.sleep(0, result="cg-started"), name="cg-consumer"
+        )
+        children.append(child)
+        await child
+
+    try:
+        scene = kernel.kernel.get(SCENE)
+        scene.request(lambda role: role.id == "mira")
+        # Keep real setup, background capability, and lease ownership; isolate model I/O.
+        scene._controller._run = delayed_observation
+        kernel.kernel.get(SCENE_HOST).publish()
+        with bind_runtime(parent):
+            await bus.fanout(
+                InitiatedMessageCommitted(
+                    session_key="role:mira",
+                    channel="desktop",
+                    role_id="mira",
+                    thread_id="desktop:mira",
+                    assistant_response="hi",
+                    source="proactive",
+                )
+            )
+        observation = scene._controller.tasks["role:mira"]
+        await parent.release()
+        proceed.set()
+        await observation
+        assert len(children) == 1
+        assert children[0].result() == "cg-started"
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert candidate.references == 0
+    finally:
+        proceed.set()
+        await parent.release()
+        await kernel.terminate_all(force=True)

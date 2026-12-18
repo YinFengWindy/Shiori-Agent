@@ -40,6 +40,9 @@ export function createChatRetry(options: {
         options.owner.complete(roleId, turnId);
         if (row) options.updateSession(roleId, current => current && { ...current, messages: [...current.messages, row] });
         options.report(error instanceof Error ? error.message : String(error), roleId, error);
+        // Admission can race a newer persisted reply. Reconcile the failure
+        // against the authoritative timeline instead of leaving it retryable.
+        await options.owner.sync(roleId);
       }
       return false;
     }

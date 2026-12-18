@@ -240,6 +240,8 @@ test("a failed turn survives rejected and uncertain retry, then retires after th
     const errorKey = () => findRetryableChatErrorKey(view.store.readSession("joye")!.messages);
     const rejected = view.store.retry("joye", errorKey()), rejection = await view.next("chat.retry");
     rejection.fail({ code: "invalid_request", message: "retry rejected", details: { request_outcome: "rejected" } });
+    const rejectedSync = await view.next("session.sync");
+    rejectedSync.ok(snapshot("joye", { page, watermark: 1, observed_watermark: 1 }));
     assert.equal(await rejected, false);
     await view.open({ page, watermark: 1, observed_watermark: 1 });
     assert.equal(view.store.readSession("joye")?.messages.at(-1)?.content, "old failure");
@@ -417,3 +419,36 @@ test("a local quote preserves its visible content without sending a synthetic DO
   wire.ok(accepted(wire.payload)); assert.equal(await work,true);
  } finally {view.close();}
 });
+
+for (const deliveredBeforeRetry of [true, false]) {
+  test(`proactive reply retires failed turn ${deliveredBeforeRetry ? "on update" : "after retry rejection"}`, async () => {
+    const view = harness();
+    const user: ClientMessage = { id: "u1", seq: 1, role: "user", content: "hello" };
+    const page = { ...snapshot().page, messages: [user] };
+    const advanced = { ...page, messages: [user, { id: "p1", seq: 2, role: "assistant" as const, content: "在吗？" }] };
+    try {
+      await view.open({ page, active_turn: { turn_id: "failed", status: "running" } });
+      view.store.receive({ method: "chat.error", connection_id: "connection-1", epoch: "epoch-1", watermark: 1,
+        payload: { session_key: "role:joye", turn_id: "failed", message: "old failure" } });
+      (await view.next("session.sync")).ok(snapshot("joye", { page, watermark: 1, observed_watermark: 1 }));
+      await tick();
+      const key = findRetryableChatErrorKey(view.store.readSession("joye")!.messages);
+      assert.ok(key);
+      if (deliveredBeforeRetry) {
+        view.store.receive({ method: "session.updated", connection_id: "connection-1", epoch: "epoch-1", watermark: 2,
+          payload: { session: summary(), session_key: "role:joye", role_id: "joye", message: advanced.messages[1], messages: [advanced.messages[1]], change: "message_appended" } });
+        (await view.next("session.sync")).ok(snapshot("joye", { page: advanced, watermark: 2, observed_watermark: 2 }));
+        await tick();
+      } else {
+        const retrying = view.store.retry("joye", key);
+        (await view.next("chat.retry")).fail({ code: "invalid_request", message: "只能重试最近一次失败的回合", details: { request_outcome: "rejected" } });
+        (await view.next("session.sync")).ok(snapshot("joye", { page: advanced, watermark: 2, observed_watermark: 2 }));
+        assert.equal(await retrying, false);
+      }
+      assert.deepEqual(view.store.readSession("joye")!.messages.map(message => message.id), ["u1", "p1"]);
+      assert.equal(findRetryableChatErrorKey(view.store.readSession("joye")!.messages), "");
+      await view.open({ page: advanced, watermark: 2, observed_watermark: 2 });
+      assert.deepEqual(view.store.readSession("joye")!.messages.map(message => message.id), ["u1", "p1"]);
+    } finally { view.close(); }
+  });
+}

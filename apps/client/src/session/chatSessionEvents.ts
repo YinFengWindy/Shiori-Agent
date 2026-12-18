@@ -96,10 +96,9 @@ export function createChatSessionEvents<S extends ChatSession>(
     const user = [...session.messages].reverse().find(message => message.role === "user");
     if (!user || !(failure.userId && user.id === failure.userId
       || failure.clientId && user.metadata?.client_message_id === failure.clientId)) { failures.delete(roleId); return; }
-    // Retry keeps the same persisted user. A newer persisted assistant result
-    // retires the old failure even when its terminal event was missed.
-    if (session.messages.slice(session.messages.lastIndexOf(user) + 1).some(message => message.role === "assistant" && message.id
-      && message.metadata?.turn_id && message.metadata.turn_id !== failure.turnId && !message.metadata.interrupted_reply)) {
+    // Match chat.retry admission: any persisted reply advances the desktop
+    // conversation, including proactive messages without a turn_id.
+    if (session.messages.slice(session.messages.lastIndexOf(user) + 1).some(message => message.role === "assistant" && message.id)) {
       failures.delete(roleId); return;
     }
     if (operations.active(roleId)) return;

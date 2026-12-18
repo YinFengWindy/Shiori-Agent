@@ -19,7 +19,7 @@ function findFailedTurn(messages: readonly SessionMessage[]): ChatRetryTarget | 
   // user message and the error row; the nearest user message is what was sent.
   for (let index = lastIndex - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
-    if (message.role === "error") return null;
+    if (message.role === "error" || (message.role === "assistant" && message.id)) return null;
     if (message.role !== "user") continue;
     // Only a persisted message (it has a bridge id) can be re-run in place.
     const userMessageId = String(message.id ?? "").trim();
