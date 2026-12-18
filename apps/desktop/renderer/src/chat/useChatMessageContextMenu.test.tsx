@@ -135,6 +135,20 @@ describe("useChatMessageContextMenu", () => {
     } finally { await view.cleanup(); }
   });
 
+  it("keeps actions reachable while scrolling inside a short menu, but dismisses on chat scroll", async () => {
+    const view = await mountTestComponent(<Harness log={[]} />);
+    try {
+      await act(async () => { article().focus(); });
+      await keyDown("ContextMenu");
+      const panel = menu();
+      assert.ok(panel);
+      await act(async () => { panel.dispatchEvent(new Event("scroll")); });
+      assert.equal(menu(), panel);
+      await act(async () => { article().dispatchEvent(new Event("scroll")); });
+      assert.equal(menu(), null);
+    } finally { await view.cleanup(); }
+  });
+
   it("ignores other keys on a focused message", async () => {
     const view = await mountTestComponent(<Harness log={[]} />);
     try {

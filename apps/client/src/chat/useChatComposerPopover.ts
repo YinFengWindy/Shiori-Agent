@@ -63,9 +63,13 @@ export function useChatComposerPopover({
       setPosition(getChatComposerPopoverPosition(rect, { width: window.innerWidth, height: window.innerHeight }, width, { align, gap }));
     };
     updatePosition();
+    window.visualViewport?.addEventListener("resize", updatePosition);
+    window.visualViewport?.addEventListener("scroll", updatePosition);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
+      window.visualViewport?.removeEventListener("resize", updatePosition);
+      window.visualViewport?.removeEventListener("scroll", updatePosition);
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };

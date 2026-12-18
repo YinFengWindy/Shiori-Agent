@@ -33,7 +33,7 @@ export function RoleCardExportDialog({ controller }: { controller: ReturnType<ty
           <button type="button" aria-label="关闭导出" className={compactIconButtonClass} disabled={busy} onClick={close}><X className="h-4 w-4" aria-hidden="true" /></button>
         </header>
         <Dialog.Description className="sr-only">角色卡导出预览</Dialog.Description>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6" aria-busy={content?.status === "loading"}>
+        <div className="role-card-export-content min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6" aria-busy={content?.status === "loading"}>
           {content ? <div className="grid items-start gap-6 sm:grid-cols-[240px_minmax(0,1fr)] md:grid-cols-[280px_minmax(0,1fr)]">
             <RoleCardExportPreview key={preview?.export_id ?? `${content.roleId}-${content.format}`} preview={preview ?? null} format={content.format} loading={content.status === "loading"} />
             <div className="grid min-w-0 gap-5">

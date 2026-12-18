@@ -32,7 +32,7 @@ export function getChatComposerPopoverPosition(
     left: Math.max(viewportMargin, Math.min(preferredLeft, viewport.width - popoverWidth - viewportMargin)),
     bottom: viewport.height - anchor.top + gap,
     // Body portals inherit native insets even when the system bars change while open.
-    maxHeight: `max(var(--composer-popover-min-height, 120px), calc(${spaceAbove}px - var(--mobile-safe-top, 0px)))`,
+    maxHeight: `max(var(--composer-popover-min-height, 120px), calc(${spaceAbove}px - var(--client-top, 0px) - var(--mobile-safe-top, 0px)))`,
   };
 }
 

@@ -1,0 +1,69 @@
+/* Android and touch phones in the web client, including portals outside the app root. */
+html[data-phone] {
+  --phone-inset-top: calc(var(--mobile-safe-top, env(safe-area-inset-top)) + 12px);
+  --phone-inset-bottom: calc(var(--mobile-safe-bottom, env(safe-area-inset-bottom)) + 12px);
+  --phone-top: calc(var(--client-top) + var(--phone-inset-top));
+  --phone-room: calc(var(--client-height) - var(--phone-inset-top) - var(--phone-inset-bottom));
+  --composer-popover-min-height: 0px;
+  touch-action: pan-x pan-y;
+  -webkit-touch-callout: none;
+}
+
+html[data-phone] :is(body, dialog, .select-all) {
+  touch-action: pan-x pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-phone] :is(input, textarea, select, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* The two Android Tailwind bundles center with both transform and translate.
+   Apply one displacement, relative to the area above the keyboard. */
+html[data-phone] .motion-dialog {
+  top: calc(var(--phone-top) + var(--phone-room) / 2);
+  transform: none;
+  translate: -50% -50%;
+  max-width: calc(100vw - 24px);
+  max-height: var(--phone-room);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Let the whole dialog scroll if its header and footer alone would displace the body. */
+html[data-phone] :is([data-dialog-body], .role-card-export-content, .mobile-sheet > div:last-child) {
+  min-height: 6rem;
+}
+html[data-phone] .confirm-dialog { grid-template-columns: minmax(0, 1fr); }
+html[data-phone] .confirm-dialog > :last-child { flex-wrap: wrap; }
+html[data-phone] .motion-dialog > img { max-height: calc(var(--phone-room) - 44px); }
+html[data-phone] :is(.role-card-import-dialog, .chat-image-lightbox, dialog:has(.mobile-sheet)) {
+  top: var(--client-top);
+  height: var(--client-height);
+}
+html[data-phone] .role-card-import-dialog {
+  padding-block: var(--phone-inset-top) var(--phone-inset-bottom);
+  overflow-wrap: anywhere;
+}
+html[data-phone] .role-card-import-dialog > section {
+  max-height: 100%;
+  grid-template: auto minmax(6rem, 1fr) auto / minmax(0, 1fr);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Percentages use the rendered menu size, including optional retry and larger touch rows. */
+html[data-phone] .message-context-menu {
+  max-width: calc(100vw - 24px);
+  max-height: var(--phone-room);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  translate: min(0px, 100vw - 12px - var(--menu-x) - 100%)
+    clamp(var(--phone-top) - var(--menu-y), 0px, var(--phone-top) + var(--phone-room) - var(--menu-y) - 100%);
+}
+html[data-phone] :is(.motion-popover-enter > [role], .context-ring-tooltip) {
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
+}

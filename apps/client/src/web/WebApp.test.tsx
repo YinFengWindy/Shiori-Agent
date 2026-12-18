@@ -164,6 +164,17 @@ test("the actual Web shell preserves chat and failed settings drafts across brow
   } finally { await h.cleanup(); }
 });
 
+test("phone long presses suppress the browser menu outside editors and leave native editing available", async () => {
+  const h = await mountWebShell([role], [], true);
+  try {
+    const row = h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!;
+    const longPress = (target: Element) => target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    assert.equal(longPress(row), false);
+    await act(async () => row.click());
+    assert.equal(longPress(h.view.container.querySelector("textarea")!), true);
+  } finally { await h.cleanup(); }
+});
+
 test("Android presentation keeps the shared connection and chat draft through its native menu and role pages", async t => {
   const h = await mountWebShell([role], [], true);
   const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };

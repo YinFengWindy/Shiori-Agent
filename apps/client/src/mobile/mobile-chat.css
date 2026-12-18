@@ -62,11 +62,11 @@
 .mobile-chat-role-link strong { display: block; overflow: hidden; font-family: var(--font-sans); font-size: 18px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-chat-role-link small { display: block; margin-top: 3px; color: var(--color-mute); font-size: 10px; }
 .mobile-chat-menu .mobile-row { min-height: 57px; }
-html[data-client="android"] [data-testid="message-context-menu"] { min-width: 172px; max-width: calc(100vw - 24px); border-radius: var(--ui-r-sm); }
-html[data-client="android"] [data-testid="message-context-menu"] [role="menuitem"] { min-height: 44px; padding: 10px 15px; font-size: 13px; }
+html[data-client="android"] .message-context-menu { min-width: min(172px, 100vw - 24px); border-radius: var(--ui-r-sm); }
+html[data-client="android"] .message-context-menu [role="menuitem"] { min-height: 44px; padding: 10px 15px; font-size: 13px; }
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭当前状态"]),
 html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色任务"]),
-html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色手机"]) { inset: 0; width: 100%; max-width: none; height: var(--client-height, 100dvh); max-height: var(--client-height, 100dvh); transform: none; border: 0; border-radius: 0; padding-top: calc(16px + var(--mobile-safe-top)); padding-bottom: calc(16px + var(--mobile-safe-bottom)); background: var(--color-paper); }
+html[data-client="android"] .motion-dialog:has(button[aria-label="关闭角色手机"]) { inset: var(--client-top) 0 0; width: 100%; max-width: none; height: var(--client-height, 100dvh); max-height: var(--client-height, 100dvh); translate: none; border: 0; border-radius: 0; padding-top: calc(16px + var(--mobile-safe-top)); padding-bottom: calc(16px + var(--mobile-safe-bottom)); background: var(--color-paper); }
 html[data-client="android"] .chat-image-lightbox { padding: var(--mobile-safe-top) 0 var(--mobile-safe-bottom); background: var(--color-canvas); }
 html[data-client="android"] .chat-image-lightbox > section { width: 100%; max-width: none; height: 100%; max-height: 100%; padding: 8px; border-radius: 0; }
 @media (prefers-reduced-motion: reduce) { .mobile-workspace *, .mobile-chat-layout * { scroll-behavior: auto; } }

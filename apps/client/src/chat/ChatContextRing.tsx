@@ -44,7 +44,7 @@ export function ChatContextRing({ status, busy, notice, unavailable, onCompact }
     </button>
     <span className="sr-only" role="status" aria-live="polite">{notice || unavailable}</span>
     {open && position ? createPortal(
-      <div ref={panel} id={id} role="tooltip" className="fixed z-50 w-[280px] rounded-md border border-line bg-surface p-3 text-caption text-ink shadow-soft" style={{ left: position.left, bottom: position.bottom }}>
+      <div ref={panel} id={id} role="tooltip" className="context-ring-tooltip fixed z-50 overflow-y-auto overscroll-contain w-[280px] rounded-md border border-line bg-surface p-3 text-caption text-ink shadow-soft" style={position}>
         <div>{usage.label}</div>
         <div className="mt-1 text-ink-muted">{reason}</div>
       </div>, document.body,
