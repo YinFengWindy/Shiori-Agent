@@ -1,12 +1,14 @@
 """Public HTTP and WebSocket routes enforce live device authority."""
 
 import asyncio
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from PIL import Image
 from starlette.websockets import WebSocket
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
@@ -15,6 +17,7 @@ from client_api.access import AccessDenied, COOKIE_NAME, RemoteAccessController
 from client_api.caller import ClientCaller
 from client_api.gateway import RemoteGateway
 from client_api.remote_server import create_remote_app
+from desktop_bridge.resource_descriptors import message_resource
 from tests.backend.client_api.test_access import (
     HEADERS,
     ORIGIN,
@@ -260,6 +263,80 @@ async def test_stalled_companion_write_cannot_pin_a_lease(tmp_path, monkeypatch)
             with pytest.raises(ConnectionClosed):
                 await _text_frame(companion)
         await _assert_detached(controller)
+
+
+async def test_notification_thumbnail_only_serves_the_current_authorized_cg(
+    local_bridge, tmp_path, monkeypatch
+):
+    await create_role(local_bridge)
+    manager = local_bridge.runtime.session_manager
+    gateway = RemoteGateway(local_bridge)
+    original = tmp_path / "scene.png"
+    # A valid CG larger than the original Android download ceiling.
+    Image.new("RGB", (2600, 1800), "purple").save(original, compress_level=0)
+    session = manager.get_or_create("role:mira")
+    session.add_message(
+        "assistant", "cg", media=[str(original)], metadata={"scene_cg": True}
+    )
+    session.add_message("assistant", "ordinary", media=[str(original)])
+    manager.save(session)
+    cg, ordinary = [
+        message_resource(gateway.files.resources, "mira", row["id"], 0, str(original))
+        for row in session.messages
+    ]
+    assert cg.size_bytes and cg.size_bytes > 12 * 1024 * 1024
+    revoked = False
+
+    def authorize(token):
+        if token != "test-cookie" or revoked:
+            raise AccessDenied("revoked")
+        return {"id": "test-device"}
+
+    controller = SimpleNamespace(
+        origin=ORIGIN,
+        gateway=gateway,
+        require_enabled=lambda: None,
+        authenticate=authorize,
+    )
+    app = create_remote_app(controller)
+    headers = {**HEADERS, "cookie": f"{COOKIE_NAME}=test-cookie"}
+    url = f"/api/notification-thumbnails/{cg.id}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url=ORIGIN, headers=headers
+    ) as client:
+        response = await client.get(url, params={"version": cg.version})
+        assert response.status_code == 200, response.text[:120]
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.headers["cache-control"] == "no-store"
+        assert len(response.content) < 256 * 1024
+        with Image.open(io.BytesIO(response.content)) as preview:
+            assert preview.size == (600, 326)
+            pixel = preview.getpixel((300, 163))
+            assert isinstance(pixel, tuple) and pixel[0] > 100
+        assert (await client.get(url, params={"version": "old"})).status_code == 404
+        assert (
+            await client.get(
+                f"/api/notification-thumbnails/{ordinary.id}",
+                params={"version": ordinary.version},
+            )
+        ).status_code == 404
+        assert (
+            await client.get(f"/api/resources/{cg.id}")
+        ).content == original.read_bytes()
+
+        save = Image.Image.save
+
+        def revoke_during_encode(*args, **kwargs):
+            nonlocal revoked
+            save(*args, **kwargs)
+            revoked = True
+
+        monkeypatch.setattr(Image.Image, "save", revoke_during_encode)
+        denied = await client.get(url, params={"version": cg.version})
+        assert (
+            denied.status_code == 401
+            and denied.headers["content-type"] == "application/json"
+        )
 
 
 async def test_http_upload_and_resource_download_use_same_owned_file_then_stop_on_revocation(

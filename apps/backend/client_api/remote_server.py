@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -30,6 +30,7 @@ from client_api.frames import ClientEventTooLarge, encode_frame
 from client_api.media_projection import project_remote_media
 from client_api.notification_socket import NotificationSocket
 from client_api.observation import ClientObservation
+from client_api.remote_resources import notification_thumbnail, stream_resource
 from client_api.web_assets import ClientWebAssets
 from desktop_bridge.operation_context import PROCESS_EPOCH
 
@@ -101,6 +102,8 @@ async def _wait_for_disconnect(tasks: list[asyncio.Task]) -> None:
 def create_remote_app(controller, *, web_root=None) -> Starlette:
     """Build the public routes; none exposes the private bridge/control namespace."""
     assets = ClientWebAssets(web_root)
+    # Limit concurrent full-resolution decodes, including across devices.
+    thumbnail_slots = asyncio.Semaphore(2)
 
     async def http(request: Request) -> Response:
         try:
@@ -181,69 +184,28 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                         device_id=device_scope(device["id"]),
                     )
                     result = Response(status_code=204)
-                elif path.startswith("/api/resources/"):
+                elif "resource_id" in request.path_params:
                     resource_ref = request.path_params["resource_id"]
                     scope = device_scope(device["id"])
                     resources = controller.gateway.files.resources
-                    descriptor = resources.local(resource_ref, scope)
                     token = request.cookies.get(COOKIE_NAME)
 
-                    async def read_resource():
+                    def authorize() -> None:
                         controller.authenticate(token)
-                        lease = resources.borrow(resource_ref, scope)
-                        try:
-                            current = lease.resource
-                            with open(current.path, "rb") as stream:
-                                opened = os.fstat(stream.fileno())
-                                if (
-                                    str(opened.st_dev),
-                                    str(opened.st_ino),
-                                    opened.st_size,
-                                    f"{opened.st_mtime_ns}:{opened.st_size}",
-                                ) != (
-                                    current.device,
-                                    current.inode,
-                                    current.size_bytes,
-                                    current.version,
-                                ):
-                                    raise FileNotFoundError("资源已变化")
-                                while True:
-                                    controller.authenticate(token)
-                                    latest = lease.validate()
-                                    now = os.fstat(stream.fileno())
-                                    if (
-                                        latest != current
-                                        or now.st_size != opened.st_size
-                                        or now.st_mtime_ns != opened.st_mtime_ns
-                                        or os.path.realpath(current.path)
-                                        != current.canonical_path
-                                    ):
-                                        raise FileNotFoundError("资源已变化")
-                                    chunk = await asyncio.to_thread(
-                                        stream.read, 64 * 1024
-                                    )
-                                    if not chunk:
-                                        break
-                                    controller.authenticate(token)
-                                    yield chunk
-                        finally:
-                            lease.release()
 
-                    from urllib.parse import quote
-
-                    result = StreamingResponse(
-                        read_resource(),
-                        media_type=descriptor.mime_type,
-                        headers={
-                            "Content-Disposition": (
-                                "inline"
-                                if descriptor.mime_type.startswith(("image/", "audio/"))
-                                else "attachment"
+                    if path.startswith("/api/notification-thumbnails/"):
+                        async with thumbnail_slots:
+                            result = await notification_thumbnail(
+                                resources,
+                                resource_ref,
+                                scope,
+                                request.query_params["version"],
+                                authorize,
                             )
-                            + "; filename*=UTF-8''"
-                            + quote(descriptor.name)
-                        },
-                    )
+                    else:
+                        result = stream_resource(
+                            resources, resource_ref, scope, authorize
+                        )
                 else:
                     result = Response(status_code=404)
         except AccessDenied:
@@ -491,6 +453,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             Route("/api/session", http),
             Route("/api/check/{nonce}", http),
             Route("/api/resources/{resource_id}", http),
+            Route("/api/notification-thumbnails/{resource_id}", http),
             Route("/api/uploads", http, methods=["POST"]),
             Route("/api/uploads/{upload_id}", http, methods=["DELETE"]),
             WebSocketRoute("/api/ws", websocket),

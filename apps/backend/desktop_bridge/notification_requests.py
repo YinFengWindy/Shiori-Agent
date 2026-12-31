@@ -131,6 +131,8 @@ class DesktopNotificationRequestHandler:
         }
 
     def _projector(self, role: RoleRecord):
+        # Bound repeated display text before paging it across the notification socket.
+        title = role.name[:100]
         avatar = (
             role_resource(self._resources, role.id, "avatar", role.avatar)
             if role.avatar
@@ -160,7 +162,7 @@ class DesktopNotificationRequestHandler:
             return {
                 "message_id": row["id"],
                 "seq": row["seq"],
-                "role_name": role.name,
+                "role_name": title,
                 "preview": _preview(row["content"], kind),
                 "kind": kind,
                 "avatar": (

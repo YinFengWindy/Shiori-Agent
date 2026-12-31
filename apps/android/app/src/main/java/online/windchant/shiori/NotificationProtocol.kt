@@ -26,17 +26,19 @@ internal data class NotificationKey(val scope: NotificationScope, val id: String
 
 /** Only canonical, same-server references are usable. Never resolve a server-supplied URL. */
 @ConsistentCopyVisibility
-internal data class NotificationResource private constructor(val path: String, val version: String) {
+internal data class NotificationResource private constructor(
+    val id: String, val version: String, val thumbnail: Boolean,
+) {
     companion object {
         private val opaque = Regex("[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*")
 
-        fun parse(value: JSONObject?): NotificationResource? {
+        fun parse(value: JSONObject?, thumbnail: Boolean = false): NotificationResource? {
             if (value?.opt("kind") != "image" || value.opt("availability") != "available") return null
             val id = value.opt("id") as? String ?: return null
             val version = value.opt("version") as? String ?: return null
             if (id.length > 4096 || !opaque.matches(id) || version.isBlank() || version.length > 256) return null
             val path = "/api/resources/$id"
-            return if (value.opt("url") == path) NotificationResource(path, version) else null
+            return if (value.opt("url") == path) NotificationResource(id, version, thumbnail) else null
         }
     }
 }
@@ -52,10 +54,14 @@ internal data class NotificationItem(
             require(kind == "text" || kind == "image" || kind == "cg")
             val preview = value.opt("preview") as? String ?: throw IllegalArgumentException()
             require(preview.codePointCount(0, preview.length) <= 160)
+            // A user-supplied display name is not an opaque identifier. Bound it like the Windows title.
+            val name = value.opt("role_name") as? String ?: throw IllegalArgumentException()
+            val title = name.substring(0, name.offsetByCodePoints(0, minOf(100, name.codePointCount(0, name.length))))
+                .replace(Regex("[\\p{Cc}]"), " ")
             return NotificationItem(
-                NotificationKey.parse(value, scope), value.identifier("role_name"), preview, kind,
+                NotificationKey.parse(value, scope), title, preview, kind,
                 NotificationResource.parse(value.optJSONObject("avatar")),
-                if (kind == "cg") NotificationResource.parse(value.optJSONObject("image")) else null,
+                if (kind == "cg") NotificationResource.parse(value.optJSONObject("image"), thumbnail = true) else null,
             )
         }
     }

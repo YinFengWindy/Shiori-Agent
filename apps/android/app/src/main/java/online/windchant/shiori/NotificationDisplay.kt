@@ -2,7 +2,7 @@ package online.windchant.shiori
 
 import android.content.Context
 import android.graphics.Bitmap
-import okhttp3.Call
+import android.os.SystemClock
 
 /**
  * Keep pixels ephemeral. A successful download only schedules another sync: it cannot update an OS
@@ -25,16 +25,14 @@ internal class NotificationDisplay(
         var picture: Bitmap? = null
         var shownAvatar: Bitmap? = null
         var shownPicture: Bitmap? = null
-        var avatarCall: Call? = null
-        var pictureCall: Call? = null
+        val avatarLoad = NotificationDownload()
+        val pictureLoad = NotificationDownload()
         var epoch = 0L
 
         fun cancel() {
             epoch++
-            avatarCall?.cancel()
-            pictureCall?.cancel()
-            avatarCall = null
-            pictureCall = null
+            avatarLoad.cancel()
+            pictureLoad.cancel()
             picture = null
         }
     }
@@ -65,28 +63,28 @@ internal class NotificationDisplay(
             card.shownPicture = card.picture
         }
         if (!unlocked) return
-        if (card.avatar == null && card.avatarCall == null && latest.avatar != null) {
-            card.avatarCall = load(card, latest.avatar, avatar = true)
-        }
-        if (card.picture == null && card.pictureCall == null && latest.cg != null) {
-            card.pictureCall = load(card, latest.cg, avatar = false)
-        }
+        if (card.avatar == null && latest.avatar != null) load(card, latest.avatar, card.avatarLoad)
+        if (card.picture == null && latest.cg != null) load(card, latest.cg, card.pictureLoad)
     }
 
-    private fun load(card: Card, resource: NotificationResource, avatar: Boolean): Call {
+    private fun load(card: Card, resource: NotificationResource, slot: NotificationDownload) {
         val role = card.group.latest.scope.role
         val epoch = card.epoch
-        val limit = if (avatar) 4L * 1024 * 1024 else 12L * 1024 * 1024
-        return resources.fetch(resource, limit, context::notificationUnlocked, {
-            dispatch { if (cards[role] === card) revoked() }
-        }) { bytes ->
-            val bitmap = bytes?.let { notificationBitmap(it, avatar) }
-            dispatch {
-                if (cards[role] !== card || card.epoch != epoch || !context.notificationUnlocked()) return@dispatch
-                val call = if (avatar) card.avatarCall else card.pictureCall
-                if (call == null || call.isCanceled()) return@dispatch
-                if (avatar) card.avatar = bitmap else card.picture = bitmap
-                if (bitmap != null) revalidate()
+        slot.start(SystemClock.elapsedRealtime()) {
+            resources.fetch(resource, context::notificationUnlocked, {
+                dispatch { if (cards[role] === card) revoked() }
+            }) { bytes, retryable ->
+                val bitmap = bytes?.let { notificationBitmap(it, avatar = !resource.thumbnail) }
+                dispatch {
+                    if (cards[role] !== card || card.epoch != epoch) return@dispatch
+                    if (!context.notificationUnlocked()) {
+                        slot.cancel()
+                        return@dispatch
+                    }
+                    slot.finish(SystemClock.elapsedRealtime(), retryable)
+                    if (resource.thumbnail) card.picture = bitmap else card.avatar = bitmap
+                    if (bitmap != null) revalidate()
+                }
             }
         }
     }

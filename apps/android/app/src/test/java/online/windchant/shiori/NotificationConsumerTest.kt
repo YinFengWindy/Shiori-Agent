@@ -73,6 +73,18 @@ class NotificationConsumerTest {
         assertEquals(1, alerts)
     }
 
+    @Test fun `a long role display name cannot stall other roles or split a surrogate pair`() {
+        val service = restart()
+        service.begin()
+        service.begin(head(a, 0), head(b, 0))
+        service.receive(page(0, item(0).put("role_name", "a" + "🌙".repeat(600))))
+        service.receive(page(0, item(0)))
+        val name = shown.getValue("a").single().name
+        assertTrue(name.startsWith("a🌙") && !name.last().isHighSurrogate())
+        assertEquals(setOf(a, b), ledger.cursors.keys)
+        assertEquals(2, alerts)
+    }
+
     @Test fun `failed OS submission and invalid pages do not consume sparse replay`() {
         restart().begin(head(a, -1))
         val service = restart()

@@ -11,6 +11,7 @@ import androidx.core.graphics.createBitmap
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -28,18 +29,27 @@ internal class NotificationResources(
         val media = CompanionLink.http.newBuilder().dispatcher(Dispatcher().apply { maxRequests = 2 }).build()
     }
 
-    /** Callbacks run on OkHttp workers so decoding cannot stall the heartbeat or screen-off handling. */
+    /** A CG never uses the original asset route, including on retry or an older server. */
     fun fetch(
-        resource: NotificationResource, limit: Long, unlocked: () -> Boolean,
-        revoked: () -> Unit, complete: (ByteArray?) -> Unit,
+        resource: NotificationResource, unlocked: () -> Boolean, revoked: () -> Unit,
+        complete: (bytes: ByteArray?, retryable: Boolean) -> Unit,
     ): Call {
-        val request = Request.Builder().url(owner.origin + resource.path)
+        val limit = if (resource.thumbnail) 256L * 1024 else 4L * 1024 * 1024
+        val url = owner.origin.toHttpUrl().newBuilder()
+            .addPathSegment("api")
+            .addPathSegment(if (resource.thumbnail) "notification-thumbnails" else "resources")
+            .addPathSegment(resource.id)
+            .apply { if (resource.thumbnail) addQueryParameter("version", resource.version) }
+            .build()
+        val request = Request.Builder().url(url)
             .header("Origin", owner.origin).header("Cookie", cookie).build()
         val call = client.newCall(request)
         call.timeout().timeout(18, TimeUnit.SECONDS)
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (!call.isCanceled()) complete(null)
+                // OkHttp also marks timed-out calls cancelled. Explicit cancellation is
+                // fenced by the card epoch, so always settle the live request slot.
+                complete(null, true)
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -52,15 +62,40 @@ internal class NotificationResources(
                         val body = it.body ?: return@use null
                         if (it.code != 200 || body.contentType()?.type != "image" || body.contentLength() > limit ||
                             !unlocked()) return@use null
-                        // The server streams without Content-Length. Bound decompressed bytes as well.
+                        // Bound decoded bytes even if the server streams without Content-Length.
                         val source = body.source()
                         if (source.request(limit + 1)) null else source.readByteArray()
                     }
-                } catch (_: IOException) { null }
-                if (!call.isCanceled()) complete(bytes?.takeIf { unlocked() })
+                } catch (_: IOException) {
+                    complete(null, true)
+                    return
+                }
+                val transient = response.code == 408 || response.code == 429 || response.code in 500..599
+                complete(bytes?.takeIf { unlocked() }, transient)
             }
         })
         return call
+    }
+}
+
+/** One in-flight download per card slot. Only a later authorized sync can retry a transient failure. */
+internal class NotificationDownload {
+    private var call: Call? = null
+    private var retryAt = 0L
+
+    fun start(now: Long, fetch: () -> Call) {
+        if (call == null && now >= retryAt) call = fetch()
+    }
+
+    fun finish(now: Long, retryable: Boolean) {
+        call = null
+        retryAt = if (retryable) now + 15000L else Long.MAX_VALUE
+    }
+
+    fun cancel() {
+        call?.cancel()
+        call = null
+        retryAt = 0L
     }
 }
 
