@@ -189,7 +189,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const currentMedia = media.scope === snapshot.scope && media.roleId === view.roleId && client.status === "ready";
   const mediaError = currentMedia ? media.error : "", mediaNotice = currentMedia ? media.notice : "";
   const { navigator, error: navigationError, highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
-    useWebMessageNavigation(view.roleId, client.status === "ready" && view.kind === "chat", (roleId, current) => routes.openRole(roleId, current));
+    useWebMessageNavigation(view.roleId, client.status === "ready" && view.kind === "chat", routes.openRole);
   useAndroidNotificationNavigation({
     active: client.nativeNotifications && client.status === "ready" && activity.visible && activity.focused,
     instanceId: client.instanceId, deviceId: client.deviceId, request: client.services.request, navigator, report: setError,

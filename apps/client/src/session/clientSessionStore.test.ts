@@ -478,6 +478,109 @@ test("viewing a chat does not read unseen sequenced rows; partial reads only cle
   } finally { h.close(); }
 });
 
+function replyEvents(store: ReturnType<typeof createClientSessionStore>) {
+  let watermark = 0;
+  const rows = [1, 2].map(seq => ({ id: `m${seq}`, seq, role: "assistant", content: `reply ${seq}`, timestamp: `t${seq}` }));
+  function receive(method: string, payload: Record<string, unknown>) {
+    assert.equal(store.receive({ method, connection_id: "connection-1", epoch: "epoch-1", watermark: ++watermark, payload }), true);
+  }
+  return {
+    rows,
+    append(messages: ClientMessage[], created_at = "") {
+      receive(messages.length === 1 ? "chat.message" : "session.updated", {
+        session: { ...summary(), created_at }, session_key: "role:joye", role_id: "joye", turn_id: "turn",
+        change: "message_appended", message: messages.at(-1), messages,
+      });
+    },
+    read(seq: number, generation = "g") {
+      receive("notifications.changed", { role_id: "joye", session_key: "role:joye", generation, read_through_seq: seq });
+    },
+  };
+}
+
+for (const source of ["remote", "local"] as const) {
+  test(`a ${source} partial read between chat.message deliveries survives the complete session.updated projection`, async () => {
+    const h = harness();
+    try {
+      if (source === "local") await h.open(); else await h.store.identify();
+      const { rows, append, read } = replyEvents(h.store);
+      append([rows[0]]);
+      assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+      if (source === "local") {
+        const sync = await h.next("session.sync");
+        sync.ok(snapshot("joye", { watermark: 1, observed_watermark: 1, page: { ...snapshot().page, messages: [rows[0]] } }));
+        await tick();
+        h.store.reportRead("joye", "role:joye", h.store.readSession("joye")!.messages[0]);
+      } else read(1);
+      assert.equal(h.store.getSnapshot().unreadCounts.joye, 0);
+      append([rows[1]]);
+      assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+      append(rows);
+      assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+      read(2);
+      read(1);
+      append(rows);
+      assert.equal(h.store.getSnapshot().unreadCounts.joye, 0, "older progress must not move the cursor backwards");
+    } finally { h.close(); }
+  });
+}
+
+test("progress before the first projection is scoped to one session lifetime and grant", async () => {
+  let identity = "one:device";
+  const h = harness(() => identity);
+  try {
+    await h.store.identify();
+    const { rows, append, read } = replyEvents(h.store);
+    read(1);
+    append(rows, "first");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+    read(2);
+    append([rows[0]], "rebuilt");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1, "a recreated unopened session starts with its own rows");
+    read(2, "old");
+    read(1, "new");
+    append(rows, "rebuilt");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1, "a new notification generation has an independent cursor");
+    read(2, "new");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 0);
+    h.store.retainRoles([]);
+    append([rows[0]], "rebuilt");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+    read(1, "new");
+    identity = "two:device";
+    await h.store.identify();
+    append([rows[0]], "rebuilt");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+    read(1, "new");
+    h.store.revoke();
+    h.store.resetConnection({ connectionId: "connection-1", epoch: "epoch-1" });
+    await h.store.identify();
+    append([rows[0]], "rebuilt");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+  } finally { h.close(); }
+});
+
+test("a rebuilt session's first unread survives the old visible row and the replacement snapshot", async () => {
+  const h = harness();
+  try {
+    const { rows, append, read } = replyEvents(h.store);
+    await h.open({ page: { ...snapshot().page, messages: [rows[1]] } });
+    const stale = h.store.readSession("joye")!.messages[0];
+    h.store.reportRead("joye", "role:joye", stale);
+    append([rows[0]], "rebuilt");
+    h.store.reportRead("joye", "role:joye", stale);
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+    const sync = await h.next("session.sync");
+    sync.ok(snapshot("joye", { session: { ...summary(), created_at: "rebuilt" }, watermark: 1, observed_watermark: 1,
+      page: { ...snapshot().page, messages: [rows[0]] } }));
+    await tick();
+    assert.equal(h.store.readSession("joye")!.created_at, "rebuilt");
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+    read(1);
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 0);
+  } finally { h.close(); }
+});
+
 test("an offline read survives reconnect in its own grant; old completion cannot discard a newer receipt", async () => {
   let scope = "one:device";
   const h = harness(() => scope);

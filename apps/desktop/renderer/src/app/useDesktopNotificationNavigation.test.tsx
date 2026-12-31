@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { act } from "react";
 import { createClientApi } from "../../../../client/src/api/clientApi";
 import { createMessageNavigator } from "../../../../client/src/chat/messageNavigator";
+import { createClientLeaveGuard } from "../../../../client/src/navigation/clientLeaveGuard";
 import { roleHarness } from "../../../../client/src/roles/roleTestHarness";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
 import type { DesktopNotificationsApi, NotificationChatTarget } from "../../../src/notifications/contract";
@@ -16,7 +17,11 @@ function destination(id: number, roleId: string): NotificationChatTarget {
 async function harness({ ready = true, guarded = false, pending = null as NotificationChatTarget | null } = {}) {
   let target = pending;
   let clickListener: (() => void) | undefined;
-  let pendingGuard: (() => void) | undefined;
+  const draft = { identity: { key: "edit", lifetime: 1 }, label: "draft", dirty: guarded,
+    pending: false, unknown: false, discard() { this.dirty = false; } };
+  const guard = createClientLeaveGuard(() => ({ lifetime: "pc", editorSources: [
+    { getSnapshot: () => [draft], subscribe: () => () => {} },
+  ] }));
   let openResult: boolean | Promise<boolean> = true;
   const opened: string[] = [];
   const views: unknown[] = [];
@@ -44,9 +49,9 @@ async function harness({ ready = true, guarded = false, pending = null as Notifi
       : { items: [], active: [row], scanned_through: 1, read_through_seq: -1 };
     return { id: "one", type: "response", method, payload, error: null };
   });
-  const navigator = createMessageNavigator({ sessions, async navigate(roleId, current) {
-    if (guarded) await new Promise<void>(resolve => { pendingGuard = resolve; });
-    if (!current()) return false;
+  const navigator = createMessageNavigator({ sessions, async navigate(roleId, current, onCancelLeave) {
+    const allowed = await guard.request({ retainedEditors: [], onCancelLeave, commit() {} });
+    if (!allowed || !current()) return false;
     views.push({ recordHistory: false });
     opened.push(roleId);
     if (!await openResult || !current()) return false;
@@ -62,7 +67,7 @@ async function harness({ ready = true, guarded = false, pending = null as Notifi
   Object.defineProperty(window, "miraDesktop", { configurable: true, value: { notifications: api } });
   await view.render(<Harness />);
   return {
-    view, api, opened, views, acknowledged, feedback, navigator,
+    view, api, opened, views, acknowledged, feedback, navigator, guard, draft,
     pending: () => target,
     subscribed: () => Boolean(clickListener),
     openResult: (result: boolean | Promise<boolean>) => { openResult = result; },
@@ -71,7 +76,7 @@ async function harness({ ready = true, guarded = false, pending = null as Notifi
       target = next;
       await act(async () => clickListener?.());
     },
-    confirm: async () => { await act(async () => pendingGuard?.()); },
+    confirm: async () => { await act(async () => { await guard.confirmLeave(); }); },
   };
 }
 
@@ -100,6 +105,40 @@ test("unsaved edits defer both role and view changes; the latest clicked role wi
     await h.confirm();
     assert.deepEqual(h.opened, ["second"]);
     assert.deepEqual(h.acknowledged, [2]);
+  } finally { await h.view.cleanup(); }
+});
+
+test("cancelling the draft prompt consumes only the latest click, even after saving and unlocking", async () => {
+  const h = await harness({ guarded: true });
+  try {
+    await h.click(destination(8, "mira"));
+    await h.click(destination(9, "mira"));
+    assert.ok(h.guard.getSnapshot());
+    assert.deepEqual(h.acknowledged, []);
+    await act(async () => h.guard.cancelLeave());
+    assert.equal(h.draft.dirty, true);
+    await h.setReady(false);
+    h.draft.dirty = false;
+    await h.setReady(true);
+    assert.deepEqual(h.opened, []);
+    assert.deepEqual(h.acknowledged, [9]);
+    assert.equal(h.pending(), null);
+  } finally { await h.view.cleanup(); }
+});
+
+test("a retired editor invalidates the prompt without consuming the pending click", async () => {
+  const h = await harness({ guarded: true, pending: destination(10, "mira") });
+  try {
+    assert.ok(h.guard.getSnapshot());
+    h.draft.identity = { key: "edit", lifetime: 2 };
+    await act(async () => h.guard.invalidate());
+    assert.equal(h.guard.getSnapshot(), null);
+    assert.deepEqual(h.acknowledged, []);
+    await h.setReady(false);
+    h.draft.dirty = false;
+    await h.setReady(true);
+    assert.deepEqual(h.opened, ["mira"]);
+    assert.deepEqual(h.acknowledged, [10]);
   } finally { await h.view.cleanup(); }
 });
 

@@ -17,7 +17,7 @@ import {ClientHostProvider} from "../../../client/src/platform/ClientHost";
 import {desktopClientHost, desktopResources} from "./client/desktopClientHost";
 import { createChatMediaOwner } from "../../../client/src/chat/chatMediaOwner";
 import { createChatContextOwner } from "../../../client/src/chat/chatContextOwner";
-import { createMessageNavigator } from "../../../client/src/chat/messageNavigator";
+import { createMessageNavigator, type NavigateMessageRole } from "../../../client/src/chat/messageNavigator";
 import type { ChatMessageReference } from "../../../client/src/shared/types";
 import { ClientApplicationProvider } from "../../../client/src/application/ClientApplication";
 import { ClientNavigationProvider, useClientNavigation, type ClientEditorIdentity } from "../../../client/src/navigation/ClientNavigation";
@@ -373,8 +373,8 @@ function App(): React.ReactElement {
     ...accounts.retainedEditors(roleId),
   ];
   const retainedCreationEditors = () => roleCreation.editorSource.getSnapshot().map(item => item.identity);
-  function guardLeave(commit: () => void | Promise<void>, retainedEditors: readonly ClientEditorIdentity[] = []): Promise<boolean> {
-    return navigation.request({ retainedEditors, commit: async () => {
+  function guardLeave(commit: () => void | Promise<void>, retainedEditors: readonly ClientEditorIdentity[] = [], onCancelLeave?: () => void): Promise<boolean> {
+    return navigation.request({ retainedEditors, onCancelLeave, commit: async () => {
       phoneOwner.close(); setPhoneRoleId("");
       for (const roleId of new Set(accounts.getSnapshot().editors.filter(editor => !retainedEditors.includes(editor.identity)).map(editor => editor.account.role_id))) accounts.closeRole(roleId);
       await commit();
@@ -419,17 +419,17 @@ function App(): React.ReactElement {
     dismissSidebarOverlay();
   }, [dismissSidebarOverlay, sidebarNavigationKey]);
 
-  const navigateMessageRole = useLatestRef(async (roleId: string, current: () => boolean) => {
+  const navigateMessageRole = useLatestRef<NavigateMessageRole>(async (roleId, current, onCancelLeave) => {
     let opened = false;
     const allowed = await guardLeave(async () => {
       if (!current()) return;
       setShowSearchDialog(false); setSearchQuery("");
       opened = await openMessageRole(roleId, current, openChatView);
-    });
+    }, [], onCancelLeave);
     return allowed && opened && current();
   });
   const [messageNavigator] = useState(() => createMessageNavigator({ sessions: clientSession,
-    navigate: (roleId, current) => navigateMessageRole.current(roleId, current) }));
+    navigate: (...args) => navigateMessageRole.current(...args) }));
   useDesktopNotificationNavigation({
     ready: bridgeLifecycle.ready && health === "online" && !bridgeLifecycle.locked,
     request, navigator: messageNavigator, feedback,

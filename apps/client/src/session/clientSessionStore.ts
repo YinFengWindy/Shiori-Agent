@@ -22,6 +22,9 @@ export type ClientSessionStoreOptions = {
   onMedia?(item: ClientResource): void;
 };
 
+// Session projections carry created_at; read notifications carry the server generation.
+type UnreadLifetime = { createdAt?: string; generation?: string };
+
 /** Owns shared role/session/turn/error state for one authenticated client connection. */
 export function createClientSessionStore(options: ClientSessionStoreOptions) {
   const state = createClientSessionState();
@@ -43,17 +46,34 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   }
   function report(message: string, roleId = visibleRole, failure?: unknown) { publishError(message, roleId, failure, "action"); }
   const receipts = createNotificationReads(options.storage, options.request, report);
-  // Rows with a durable sequence are not read just because their role was selected.
-  const unread = new Map<string, Map<string, number>>();
+  // Keep the high-water mark even when no rows remain: the final turn projects earlier chat.message rows again.
+  const unread = new Map<string, UnreadLifetime & { through: number; rows: Map<string, number> }>();
   function showCount(roleId: string, count: number) {
     const snapshot = state.getSnapshot();
     if ((snapshot.unreadCounts[roleId] ?? 0) !== count) {
       state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [roleId]: count } });
     }
   }
-  function markThrough(roleId: string, seq: number) {
-    const rows = unread.get(roleId);
-    if (!rows) return;
+  function unreadFor(roleId: string, lifetime: UnreadLifetime) {
+    const previous = unread.get(roleId);
+    const rebuilt = previous?.createdAt !== undefined && lifetime.createdAt !== undefined && previous.createdAt !== lifetime.createdAt;
+    const regenerated = previous?.generation && lifetime.generation && previous.generation !== lifetime.generation;
+    if (previous && !rebuilt && !regenerated) {
+      previous.createdAt ??= lifetime.createdAt;
+      previous.generation ??= lifetime.generation;
+      return previous;
+    }
+    const next = { ...lifetime, through: -1, rows: new Map<string, number>() };
+    unread.set(roleId, next);
+    if (previous) { receipts.forget(roleId); showCount(roleId, 0); }
+    return next;
+  }
+  function markThrough(roleId: string, seq: number, lifetime: UnreadLifetime) {
+    const progress = unreadFor(roleId, lifetime);
+    if (seq <= progress.through) return;
+    progress.through = seq;
+    const { rows } = progress;
+    if (!rows.size) return;
     for (const [id, position] of rows) if (position <= seq) rows.delete(id);
     showCount(roleId, rows.size);
   }
@@ -61,8 +81,11 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     const session = state.getSnapshot().sessions[roleId];
     if (!session || session.key !== sessionKey || !session.messages.includes(message)
       || !message.id || !message.timestamp || message.seq === undefined || message.role !== "assistant" || message.streaming) return;
+    // A new session's first append can arrive before its snapshot replaces the old UI.
+    const createdAt = unread.get(roleId)?.createdAt;
+    if (createdAt !== undefined && createdAt !== session.created_at) return;
     receipts.observe(roleId, sessionKey, message);
-    markThrough(roleId, message.seq);
+    markThrough(roleId, message.seq, { createdAt: session.created_at });
   }
   function beginRead(roleId: string) {
     const previous = errorOwners.get(roleId);
@@ -80,8 +103,12 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   function updateSession(roleId: string, update: (current: SessionPayload | null) => SessionPayload | null) {
     const snapshot = state.getSnapshot(), current = snapshot.sessions[roleId] ?? null, next = update(current);
     if (next === current) return;
-    const replaced = current && (!next || current.created_at !== next.created_at);
-    if (replaced) { receipts.forget(roleId); unread.delete(roleId); }
+    // A first append may have already established the replacement session's badge.
+    const projected = unread.get(roleId)?.createdAt ?? current?.created_at;
+    const changed = current?.created_at !== next?.created_at;
+    const replaced = changed && projected !== undefined && projected !== next?.created_at;
+    if (changed && current) receipts.forget(roleId);
+    if (replaced) unread.delete(roleId);
     const sessions = { ...snapshot.sessions };
     if (next) sessions[roleId] = next; else delete sessions[roleId];
     state.update({ ...snapshot, sessions, ...(replaced ? { unreadCounts: { ...snapshot.unreadCounts, [roleId]: 0 } } : {}) });
@@ -194,7 +221,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   }
   function observeRole(roleId: string, isVisible = true) {
     visibleRole = roleId; visible = isVisible;
-    if (isVisible) showCount(roleId, unread.get(roleId)?.size ?? 0);
+    if (isVisible) showCount(roleId, unread.get(roleId)?.rows.size ?? 0);
   }
   function consumeEvent(event: ClientEvent) {
     // Only main-chat events enter turn reconciliation. Domain events are
@@ -203,16 +230,20 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     if (event.method === "runtime.applied" || event.method === "roles.updated" || event.method === "session.updated" || event.method === "chat.message") {
       if (refreshTimer === undefined) refreshTimer = setTimeout(() => { refreshTimer = undefined; void refreshRoles().catch(error => report(String(error))); }, 200);
     }
-    if (event.method === "notifications.changed") markThrough(event.payload.role_id, event.payload.read_through_seq);
+    if (event.method === "notifications.changed") {
+      const { role_id, session_key, generation, read_through_seq } = event.payload;
+      if (session_key === `role:${role_id}`) markThrough(role_id, read_through_seq, { generation });
+    }
     if ((event.method === "session.updated" || event.method === "chat.message") && event.payload.change === "message_appended") {
       const id = event.payload.role_id;
+      if (event.payload.session_key !== `role:${id}` || event.payload.session.key !== event.payload.session_key) return;
+      const progress = unreadFor(id, { createdAt: event.payload.session.created_at });
       for (const row of event.payload.messages) {
         if (row.role !== "assistant") continue;
         if (row.id && row.seq !== undefined && row.timestamp) {
-          const rows = unread.get(id) ?? new Map<string, number>();
-          rows.set(row.id, row.seq);
-          unread.set(id, rows);
-          showCount(id, rows.size);
+          if (row.seq <= progress.through) continue;
+          progress.rows.set(row.id, row.seq);
+          showCount(id, progress.rows.size);
         } else if (row.metadata?.proactive && (!visible || id !== visibleRole)) {
           // A legacy event with no persisted position cannot produce a cross-device receipt.
           showCount(id, (state.getSnapshot().unreadCounts[id] ?? 0) + 1);

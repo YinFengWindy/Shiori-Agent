@@ -19,7 +19,7 @@ export function useClientNavigation(options: ClientNavigationContext) {
     guard.invalidate();
     return () => { for (const unsubscribe of unsubscribes) unsubscribe(); };
   }, [guard, options.lifetime, options.editorSources]);
-  useEffect(() => () => guard.cancelLeave(), [guard]);
+  useEffect(() => guard.dispose, [guard]);
   const requestBack = useCallback(async (intent: NavigationIntent | null): Promise<"handled" | "root"> => {
     if (overlays.dismissTop() !== "empty") return "handled";
     if (!intent) return "root";

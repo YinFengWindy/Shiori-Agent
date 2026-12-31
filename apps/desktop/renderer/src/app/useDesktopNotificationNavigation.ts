@@ -5,7 +5,7 @@ import { locateNotification } from "../../../../client/src/chat/locateNotificati
 import type { MessageNavigator } from "../../../../client/src/chat/messageNavigator";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
 
-/** A click is acknowledged only after the shared draft guard and message lookup both succeed. */
+/** Only the current renderer may settle a click, using the original pending token. */
 export function useDesktopNotificationNavigation({ ready, request, navigator, feedback }: {
   ready: boolean; request: ClientRequest; navigator: MessageNavigator; feedback: FeedbackReporter;
 }) {
@@ -21,7 +21,7 @@ export function useDesktopNotificationNavigation({ ready, request, navigator, fe
       if (cancelled || version !== requestVersion || !target || target.id === lastTargetId) return;
       lastTargetId = target.id;
       const current = () => !cancelled && lastTargetId === target.id;
-      if (await locateNotification(target, request, navigator, current) && current()) await api.acknowledge(target.id);
+      await locateNotification(target, request, navigator, current, () => api.acknowledge(target.id));
     }
     const onClicked = () => {
       void navigate().catch(error => {

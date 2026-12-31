@@ -22,22 +22,20 @@ export function useAndroidNotificationNavigation(options: {
   const latest = useLatestRef(options.report);
   useEffect(() => {
     if (!active || !instanceId || !deviceId) return;
-    let disposed = false, reading = false, last = "";
+    let disposed = false, requestVersion = 0, last = "";
     async function check() {
-      if (reading || disposed) return;
-      reading = true;
+      // A new tap can replace the current one while its leave prompt is still open.
+      const version = ++requestVersion;
       try {
         const { target } = await androidRequest("pendingNotification", {});
-        if (!target || disposed || target.id === last) return;
+        if (disposed || version !== requestVersion || !target || target.id === last) return;
         last = target.id;
         if (target.instanceId !== instanceId || target.deviceId !== deviceId) throw new Error("原设备授权已失效");
         const current = () => !disposed && last === target.id;
-        if (await locateNotification(target, request, navigator, current) && current()) {
-          await androidRequest("acknowledgeNotification", { id: target.id });
-        }
+        await locateNotification(target, request, navigator, current, () => androidRequest("acknowledgeNotification", { id: target.id }));
       } catch (error) {
         if (!disposed) latest.current(`打开通知会话失败：${errorMessage(error)}`);
-      } finally { reading = false; }
+      }
     }
     const refresh = () => { void check(); };
     refresh();
