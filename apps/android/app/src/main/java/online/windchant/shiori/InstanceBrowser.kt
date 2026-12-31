@@ -50,7 +50,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         bootSession?.bootRemainingMillis = 0L
         bootTicket?.let { failBundle(it) }
     }
-    private var authenticated = false
+    private var authenticated: CompanionTarget? = null
     private var drawsBehindBars = false
     private var pageInsets: Pair<Int, Int>? = null
 
@@ -197,9 +197,9 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
     fun documentIdentity(view: WebView): Long? = documentGeneration.takeIf { view === browser && documentReady }
 
     /** Authentication and a healthy bundle can arrive in either order. */
-    fun connectionReady() {
-        authenticated = true
-        if (bootAcknowledged) activity.confirmLogin(this)
+    fun connectionReady(target: CompanionTarget) {
+        authenticated = target
+        if (bootAcknowledged) activity.confirmLogin(this, target)
     }
 
     /** Only the current document receives its own startup token. */
@@ -220,7 +220,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
                 drawsBehindBars = payload.opt("drawsBehindBars") == true
                 activity.refreshSafeArea()
                 stopBootClock()
-                if (authenticated) activity.confirmLogin(this)
+                authenticated?.let { activity.confirmLogin(this, it) }
                 bootCover?.let { root.removeView(it) }; bootCover = null
             }
             respond(JSONObject().put("accepted", accepted), null)
@@ -240,7 +240,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         drawsBehindBars = false
         pageInsets = null
         activity.refreshSafeArea()
-        authenticated = false
+        authenticated = null
         bootSession = selected
         bootTicket = OtaBootTicket(selected.id)
         bootAcknowledged = false

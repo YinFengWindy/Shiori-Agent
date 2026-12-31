@@ -27,6 +27,7 @@ from desktop_bridge.operation_context import PROCESS_EPOCH
 logger = logging.getLogger(__name__)
 COOKIE_NAME = "__Host-shiori-device"
 COOKIE_MAX_AGE = 90 * 24 * 60 * 60
+SOCKET_LEASE_SECONDS = 90
 
 
 def _now() -> datetime:
@@ -223,7 +224,7 @@ class RemoteAccessController:
     def touch(self, connection_id: str) -> None:
         """Refresh only this live socket's short lease after an authenticated frame."""
         if connection_id in self._connections:
-            self._leases[connection_id] = time.monotonic() + 90
+            self._leases[connection_id] = time.monotonic() + SOCKET_LEASE_SECONDS
 
     def detach(self, connection_id: str) -> None:
         """Release one connection's lease without cancelling its accepted chat."""

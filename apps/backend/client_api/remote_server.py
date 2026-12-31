@@ -19,7 +19,12 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
+from client_api.access import (
+    AccessDenied,
+    COOKIE_MAX_AGE,
+    COOKIE_NAME,
+    SOCKET_LEASE_SECONDS,
+)
 from client_api.caller import ClientCaller, device_scope
 from client_api.frames import ClientEventTooLarge, encode_frame
 from client_api.media_projection import project_remote_media
@@ -29,6 +34,9 @@ from desktop_bridge.operation_context import PROCESS_EPOCH
 
 logger = logging.getLogger(__name__)
 MAX_MESSAGE_BYTES = 64 * 1024
+SOCKET_WRITE_SECONDS = 10
+# Allow three missed 25s pings and reserve one write budget for the close frame.
+NOTIFICATION_IDLE_SECONDS = SOCKET_LEASE_SECONDS - SOCKET_WRITE_SECONDS
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -78,6 +86,26 @@ async def _json_body(request: Request) -> dict:
     if not isinstance(result, dict):
         raise ValueError("请求必须是对象")
     return result
+
+
+def _is_notification_ping(raw: object) -> bool:
+    # A heartbeat has a single field. Keep parsing shallow and reject duplicate
+    # keys instead of letting a trailing "type" overwrite an earlier command.
+    if not isinstance(raw, str) or len(raw) > 256:
+        return False
+    try:
+        return json.loads(raw, object_pairs_hook=tuple) == (("type", "ping"),)
+    except ValueError:
+        return False
+
+
+async def _wait_for_disconnect(tasks: list[asyncio.Task]) -> None:
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, AccessDenied, ConnectionError, TimeoutError):
+        pass
 
 
 def create_remote_app(controller, *, web_root=None) -> Starlette:
@@ -244,7 +272,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
         result.headers.update(SECURITY_HEADERS)
         return result
 
-    async def websocket(connection: WebSocket) -> None:
+    async def accept_socket(connection: WebSocket):
         try:
             _check_proxy(connection, controller.origin, mutation=True)
             token = connection.cookies.get(COOKIE_NAME)
@@ -252,17 +280,75 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             connection_id, stopped = controller.attach(device["id"])
         except AccessDenied:
             await connection.close(code=1008)
-            return
+            return None
         try:
-            await connection.accept(
-                headers=[
-                    (key.lower().encode(), value.encode())
-                    for key, value in SECURITY_HEADERS.items()
-                ]
-            )
+            async with asyncio.timeout(SOCKET_WRITE_SECONDS):
+                await connection.accept(
+                    headers=[
+                        (key.lower().encode(), value.encode())
+                        for key, value in SECURITY_HEADERS.items()
+                    ]
+                )
         except BaseException:
             controller.detach(connection_id)
             raise
+        return token, device, connection_id, stopped
+
+    async def close_socket(connection, connection_id, tasks, close_code=1008):
+        controller.detach(connection_id)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
+            async with asyncio.timeout(SOCKET_WRITE_SECONDS):
+                await connection.close(
+                    code=close_code,
+                    reason=(
+                        "Business event too large; resync required"
+                        if close_code == 1009
+                        else ""
+                    ),
+                )
+
+    async def notifications(connection: WebSocket) -> None:
+        grant = await accept_socket(connection)
+        if grant is None:
+            return
+        token, device, connection_id, stopped = grant
+
+        async def heartbeat() -> None:
+            # No business subscription, RPC dispatcher or queue on this socket.
+            controller.authenticate(token)
+            reply = {
+                "type": "ready",
+                "protocol": 1,
+                "instance_id": controller.status()["instance_id"],
+                "device_id": device["id"],
+            }
+            while not stopped.is_set():
+                # A slow reply must not extend the heartbeat deadline.
+                async with asyncio.timeout(NOTIFICATION_IDLE_SECONDS):
+                    async with asyncio.timeout(SOCKET_WRITE_SECONDS):
+                        await connection.send_json(reply)
+                    frame = await connection.receive()
+                if not _is_notification_ping(frame.get("text")):
+                    return
+                controller.authenticate(token)
+                controller.touch(connection_id)
+                reply = {"type": "pong"}
+
+        tasks = [asyncio.create_task(heartbeat()), asyncio.create_task(stopped.wait())]
+        try:
+            await _wait_for_disconnect(tasks)
+        finally:
+            stopped.set()
+            await close_socket(connection, connection_id, tasks)
+
+    async def websocket(connection: WebSocket) -> None:
+        grant = await accept_socket(connection)
+        if grant is None:
+            return
+        token, device, connection_id, stopped = grant
         outgoing: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
         pending: set[asyncio.Task] = set()
         observation = ClientObservation(connection_id)
@@ -336,7 +422,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
 
         async def read() -> None:
             while True:
-                async with asyncio.timeout(90):
+                async with asyncio.timeout(SOCKET_LEASE_SECONDS):
                     message = await connection.receive()
                 if message["type"] == "websocket.disconnect":
                     return
@@ -386,7 +472,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             while True:
                 raw = await outgoing.get()
                 controller.authenticate(token)
-                async with asyncio.timeout(10):
+                async with asyncio.timeout(SOCKET_WRITE_SECONDS):
                     await connection.send_text(raw)
 
         controller.bridge.service.add_event_listener(publish, plugin_events=False)
@@ -406,27 +492,13 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             asyncio.create_task(stopped.wait()),
         ]
         try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                task.result()
-        except (WebSocketDisconnect, AccessDenied, ConnectionError, TimeoutError):
-            pass
+            await _wait_for_disconnect(tasks)
         finally:
             stopped.set()
             controller.bridge.service.remove_event_listener(publish)
-            controller.detach(connection_id)
-            for task in (*tasks, *pending):
-                task.cancel()
-            await asyncio.gather(*tasks, *pending, return_exceptions=True)
-            with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
-                await connection.close(
-                    code=close_code,
-                    reason=(
-                        "Business event too large; resync required"
-                        if close_code == 1009
-                        else ""
-                    ),
-                )
+            await close_socket(
+                connection, connection_id, (*tasks, *pending), close_code
+            )
 
     return Starlette(
         routes=[
@@ -440,6 +512,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             Route("/api/uploads", http, methods=["POST"]),
             Route("/api/uploads/{upload_id}", http, methods=["DELETE"]),
             WebSocketRoute("/api/ws", websocket),
+            WebSocketRoute("/api/notifications/ws", notifications),
         ]
     )
 

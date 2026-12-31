@@ -47,16 +47,33 @@ node scripts/android-release/prepare.mjs "android-v$version" "$env:TEMP/shiori-a
 
 原生消息对象 `ShioriAndroid` 只允许选定 origin，回调另校验主框架和当前 APK 入口。其他主页面导航转到系统浏览器；HTTPS 证书错误取消，不提供忽略入口。未开启任意 JavaScript interface、file URL 访问或明文传输。
 
+## 吟风陪伴（B2.1）
+
+手机「设置 → 吟风陪伴」默认关闭。首次开启时允许通知；拒绝后可从「通知设置」返回重试。小米手机可以从「后台运行与省电」进入应用详情，按系统版本检查后台省电策略。开关只在应用设置里，常驻通知不带操作按钮。退出界面不会关闭服务，手机重启后首次打开 Shiori 才尝试恢复。主动关闭后不恢复。
+
+验收要使用带有 `/api/notifications/ws` 的同分支电脑后端和新 APK。旧后端仍可聊天，但没有陪伴入口。当前只显示电脑连接状态，不会弹出角色消息。连接协议和失效边界见[决策记录](../../docs/decisions/2026-12-31-android-companion.md)。
+
+真机验收：
+
+1. 拒绝通知权限后确认没有常驻通知，返回系统授权后显式开启。检查 Shiori 图标、吟风头像和连接文案，浅色和深色各看一次。
+2. 退出应用界面、锁屏，Wi-Fi 与移动网络互切；中断并恢复隧道、重启电脑。确认通知在等待和已连接之间切换，恢复时没有重复通知。
+3. 取消候选登录应保留原连接；登录新实例不继承旧开关。撤销手机授权后检查连接关闭，旧通知消失。
+4. 分开记录清后台、进程回收、手动强停、重启的结果。再次打开时，原来启用的应尝试恢复；在设置中关闭后重复上述步骤，不应再出现常驻通知。
+5. 同机、同网络和相近待机时长对比开启与关闭的耗电，记录机型、系统版本、后台策略、断线及恢复时间。JVM 测试不能替代这些数据。
+
 ## 原生消息协议
 
 请求为 JSON 字符串：`{id, method, payload}`；响应为 `{id, result}` 或 `{id, error: {message}}`。所有动作由当前共享客户端显式调用。
 
 | 方法 | 结果/行为 |
 |---|---|
-| `info` | `{version, platform: "android", protocol: 1, ota, capabilities: {connectionReady: true}}`；版本始终是 APK 版本，`ota` 单独标识客户端资源 |
+| `info` | `{version, platform: "android", protocol: 1, ota, capabilities: {connectionReady: true, companion: true}}`；版本始终是 APK 版本，`ota` 单独标识客户端资源 |
 | `otaCheck` | 检查并下载兼容更新，返回 `ota` 状态；不会重启或替换正在编辑的页面 |
 | `bundleReady` | 当前文档以原生 `bootToken` 和精确 runtime/API/storage epoch 确认实际 React 提交；结果 `{accepted}` |
-| `connectionReady` | `{}`。共享客户端进入已认证的 `ready` 状态后调用。`{accepted: true}` 表示原生端已记录当前文档的登录确认，与 `bundleReady` 都到达后才切换实例 |
+| `connectionReady` | 支持陪伴的 APK 接收 `{instanceId, deviceId}`，旧版仍为 `{}`。共享客户端进入已认证的 `ready` 状态后调用。`{accepted: true}` 表示原生端已记录当前文档的登录确认，与 `bundleReady` 都到达后才切换实例 |
+| `companionStatus` | 返回当前已确认实例的 `{enabled, state}`，开关意愿与实际连接状态分开 |
+| `setCompanion` | `{enabled}`，需要时等待通知权限结果，返回与状态查询相同的结构 |
+| `openCompanionSettings` | `{section: "notifications" \| "battery"}`，只允许应用通知设置或应用详情 |
 | `bundleFailed` | 当前文档报告根界面启动失败；启动试运行回退，已经确认的会话只安排下次启动恢复 |
 | `saveFile` | `{name,mime,base64}`，最多 64 MiB；系统创建文档，完成写入后返回 `saved`，取消返回 `cancelled` |
 | `shareFile` | 同上；FileProvider 临时只读授权；用户选择分享目标后返回 `shared`，退出选择返回 `cancelled`。选中目标不代表对方已经上传或发送完成 |
@@ -71,7 +88,7 @@ node scripts/android-release/prepare.mjs "android-v$version" "$env:TEMP/shiori-a
 
 ## 客户端资源更新
 
-`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。APK 0.1.3（code 4）使用 runtime 2 / API 8 / storage 1。API 7 客户端需安装新 APK 才能连接 API 8 后端。runtime 2 仍要求客户端确认登录成功。桥接协议版本仍为 1。
+`ota.json` 是公开的更新源与 RSA-3072 公钥配置，不包含私钥。Debug 使用 `preview`，Release 使用 `stable`；原生运行时、Client API、网页存储兼容代必须精确匹配。本地构建 0.1.4（code 5）使用 runtime 3 / API 8 / storage 1。0.1.3（code 4）仍在 runtime 2，不能通过界面 OTA 获得原生陪伴服务。桥接协议版本仍为 1，按能力协商新增方法。
 
 原生端访问独立静态更新源的签名 `latest.json`，使用固定 RSA PKCS#1 v1.5 / SHA-256 验证原始 payload 字节。验证完整 ZIP 的长度、SHA-256、全部路径、文件数、实际解压字节数与 CRC 后，才把资源写为待应用状态。ZIP 直接按条目读取，绝不解压到文件系统。发布序号的最高记录不会因本地回退下降；相同序号只允许完全相同的签名 payload。网络请求不接受来自页面的 URL、不跟随重定向，也不使用业务配对凭据。
 

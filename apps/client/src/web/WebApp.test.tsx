@@ -20,8 +20,9 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
 async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false,
-  { pairing, host = null }: { pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"] } = {}) {
+  { pairing, host = null, companion }: { pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"]; companion?: boolean } = {}) {
   let connections = 0;
+  const nativeIdentities: unknown[] = [];
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
   let acknowledgeRules: (() => void) | undefined;
@@ -89,9 +90,11 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
       if (mobile) {
         // The selected native session is committed only after the candidate is authorized.
         window.ShioriAndroid = { onmessage: null, postMessage(text) {
-          const { id, method } = JSON.parse(text);
+          const { id, method, payload } = JSON.parse(text);
           methods.push(method);
-          const result = method === "info" ? { platform: "android", protocol: 1, version: "0.1.2", capabilities: { connectionReady: true } } : { accepted: true };
+          if (method === "connectionReady") nativeIdentities.push(payload);
+          const result = method === "info" ? { platform: "android", protocol: 1, version: "0.1.2", capabilities: { connectionReady: true, companion } }
+            : method === "companionStatus" ? { enabled: true, state: "reconnecting" } : { accepted: true };
           queueMicrotask(() => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id, result }) }));
         } };
         document.documentElement.dataset.client = "android";
@@ -118,7 +121,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     return <WebApp />;
   }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
+  return { view, methods, nativeIdentities, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
     accounts = next;
     deliverEvent({ type: "event", method: "accounts.updated", payload: { account_id: account.id }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
   }, async cleanup() {
@@ -182,6 +185,7 @@ test("Android presentation keeps the shared connection and chat draft through it
   try {
     const rolesRead = h.methods.indexOf("roles.list");
     assert.ok(rolesRead >= 0 && h.methods.indexOf("connectionReady") > rolesRead);
+    assert.deepEqual(h.nativeIdentities, [{}], "an older APK still gets an empty connection receipt");
     assert.equal(window.history.state.mobilePage, "chats");
     assert.ok(document.querySelector('[aria-label="主要导航"]'));
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
@@ -288,6 +292,29 @@ test("Android recovers an issued device cookie when reading the pairing response
   } finally { await h.cleanup(); }
 });
 
+test("Android binds the verified device but reads the companion only in settings", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true });
+  try {
+    assert.deepEqual(h.nativeIdentities, [{ instanceId: "instance", deviceId: "device" }]);
+    assert.equal(h.methods.includes("companionStatus"), false);
+    await act(async () => Array.from(document.querySelectorAll("button")).find(item => item.textContent === "设置")!.click());
+    const toggle = document.querySelector('[role="switch"][aria-label="吟风陪伴"]');
+    assert.equal(toggle?.getAttribute("aria-checked"), "true");
+    assert.match(h.view.container.textContent ?? "", /重新连接电脑/);
+    assert.equal(h.methods.includes("setCompanion"), false, "opening settings never starts a service");
+  } finally { await h.cleanup(); }
+});
+
+test("Android cannot bind an HTTP session to another socket's device", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, pairing: {
+    ticket: "different-device", fetch: async () => Response.json({ instance_id: "instance", device: { id: "other" } }),
+  } });
+  try {
+    assert.deepEqual(h.nativeIdentities, []);
+    assert.ok(document.querySelector('button[type="submit"]'), "a mismatched identity requires pairing again");
+  } finally { await h.cleanup(); }
+});
+
 test("Android instance changes protect an unfinished model while ordinary settings navigation keeps it", async () => {
   const h = await mountWebShell([role], [], true);
   const calls: string[] = [];
@@ -303,6 +330,8 @@ test("Android instance changes protect an unfinished model while ordinary settin
   const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.querySelector(".mobile-row-text > span")?.textContent === "账号")!.click(); });
   try {
     await act(async () => named("设置").click());
+    assert.equal(document.querySelector('[aria-label="吟风陪伴"]'), null);
+    assert.equal(calls.includes("companionStatus"), false);
     await act(async () => named("模型与服务").click());
     await act(async () => named("添加模型").click());
     await changeInputValue(model()!, "unfinished-model");
@@ -612,7 +641,7 @@ test("Android About announces a download and allows retry after a failed status 
   let finishCheck: (() => void) | undefined;
   let observedReadFailure!: () => void;
   const readFailure = new Promise<void>(resolve => { observedReadFailure = resolve; });
-  window.ShioriAndroid = { onmessage: null, postMessage(text) {
+  const updater: Window["ShioriAndroid"] = { onmessage: null, postMessage(text) {
     const { id, method } = JSON.parse(text);
     const reply = (response: object) => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id, ...response }) });
     if (method === "otaCheck") finishCheck = () => reply({ result: { ...ota, phase: "idle" } });
@@ -623,7 +652,9 @@ test("Android About announces a download and allows retry after a failed status 
   } };
   try {
     const open = (name: string) => Array.from(document.querySelectorAll("button")).find(button => button.textContent === name)!.click();
-    await act(() => open("设置"));
+    await act(async () => open("设置"));
+    // Only About's own first read starts this simulated download.
+    window.ShioriAndroid = updater;
     await act(async () => open("关于 Shiori"));
     const card = document.querySelector('[aria-label="Android 客户端"]')!;
     const button = card.querySelector("button")!;

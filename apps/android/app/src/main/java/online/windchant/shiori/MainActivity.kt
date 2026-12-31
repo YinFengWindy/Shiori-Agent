@@ -26,12 +26,11 @@ import com.google.zxing.client.android.Intents
 
 /** Owns the selected instance and keeps it alive until another login succeeds. */
 class MainActivity : Activity() {
-    companion object { private const val PREFERENCE = "selected_origin" }
+    internal val companionControls by lazy { CompanionControls(this) }
     private data class PendingUpload(val requestCode: Int, val callback: ValueCallback<Array<Uri>>)
     lateinit var transfers: FileTransfers
         private set
     private lateinit var root: FrameLayout
-    private val preferences by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
     private var editor: ConnectionScreen? = null
     private var confirmation: AlertDialog? = null
     private lateinit var pages: LinearLayout
@@ -83,6 +82,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
         ) { back() }
+        companionControls.reportPreviousExit()
         deferredOrigin = savedOrigin()?.let { runCatching { ConnectionPolicy.parse(it) }.getOrNull() }
         if (!consumeConnectionIntent(intent)) restoreOrigin()
     }
@@ -90,7 +90,7 @@ class MainActivity : Activity() {
     /** A page or native header can change while the system bars stay still. */
     internal fun refreshSafeArea() = ViewCompat.requestApplyInsets(root)
 
-    private fun savedOrigin() = preferences.getString(PREFERENCE, null)
+    private fun savedOrigin() = companionControls.selectedOrigin
 
     private fun restoreOrigin() {
         val target = deferredOrigin
@@ -221,12 +221,16 @@ class MainActivity : Activity() {
 
     internal fun isVisible(instance: InstanceBrowser) = editor == null && sessions.visible === instance
 
-    internal fun confirmLogin(instance: InstanceBrowser) {
-        if (!sessions.confirm(instance)) return
-        deferredOrigin = null
-        preferences.edit().putString(PREFERENCE, instance.origin).apply()
-        removeCancelBar()
+    internal fun confirmLogin(instance: InstanceBrowser, target: CompanionTarget) {
+        if (sessions.confirm(instance)) {
+            deferredOrigin = null
+            removeCancelBar()
+        } else if (sessions.current !== instance || !isVisible(instance)) return
+        // A restored browser is already current, but its grant may have changed after pairing again.
+        companionControls.confirm(target, resumed)
     }
+
+    internal fun isSelected(instance: InstanceBrowser) = sessions.current === instance && isVisible(instance)
 
     private fun removeCancelBar() {
         cancelBar?.let(pages::removeView)
@@ -326,9 +330,26 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        companionControls.permissionResult(requestCode)
+    }
+
     override fun onPause() { resumed = false; sessions.visible?.pause(); super.onPause() }
-    override fun onResume() { super.onResume(); resumed = true; if (editor == null) sessions.visible?.resume() }
-    override fun onDestroy() { connectionRequest++; cancelFileOperations(); sessions.close(); transfers.close(); super.onDestroy() }
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        companionControls.restore()
+        if (editor == null) sessions.visible?.resume()
+    }
+    override fun onDestroy() {
+        companionControls.cancelPermission()
+        connectionRequest++
+        cancelFileOperations()
+        sessions.close()
+        transfers.close()
+        super.onDestroy()
+    }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("systemRequestSerial", requestSerial)
         super.onSaveInstanceState(outState)

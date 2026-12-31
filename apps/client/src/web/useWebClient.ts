@@ -68,7 +68,8 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
       const changed = Boolean(authorization.scope && authorization.scope !== nextScope);
       if (changed) clearAuthorization();
       authorization.identify(nextScope);
-      setIdentity({ instanceId: auth.instance_id, deviceId: auth.device.id });
+      const nextIdentity = { instanceId: auth.instance_id, deviceId: auth.device.id };
+      setIdentity(nextIdentity);
       const ready = await connection.connect();
       if (generation !== authorization.generation) return;
       if (ready.instance_id !== auth.instance_id || !isRecord(ready.device) || ready.device.id !== auth.device.id
@@ -85,7 +86,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
         const info = await androidRequest("info", {});
         if (generation !== authorization.generation) return;
         if (info.capabilities?.connectionReady) {
-          const receipt = await androidRequest("connectionReady", {});
+          const receipt = await androidRequest("connectionReady", info.capabilities.companion === true ? nextIdentity : {});
           if (!receipt.accepted) throw new Error("登录已取消，请重新选择实例");
         }
       }
