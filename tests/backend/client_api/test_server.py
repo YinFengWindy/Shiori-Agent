@@ -65,7 +65,7 @@ async def test_local_and_paired_accounts_share_incarnation_and_merge_only_change
         connection="error",
         error="token=private-token at private/path",
     )
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     remote = await call(
         gateway, "accounts.get", {"role_id": "mira", "account_id": record.id}
     )
@@ -145,7 +145,7 @@ async def test_identity_account_label_comes_from_the_shared_published_account(
     local = await local_bridge.invoke(
         {"id": "identities", "method": "identities.list", "payload": {}}
     )
-    gateway = RemoteGateway(local_bridge, roles.workspace)
+    gateway = RemoteGateway(local_bridge)
     remote = await call(gateway, "identities.list")
     assert local.error is remote["error"] is None
     assert local.payload == remote["payload"]
@@ -632,7 +632,7 @@ async def test_paired_memory_queued_old_provider_never_reads_successor_and_error
     from client_api.gateway import RemoteGateway
     from tests.backend.client_api.test_gateway import call
 
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     lock = local_bridge._dispatcher._mutation_lock
     await lock.acquire()
     pending = asyncio.create_task(

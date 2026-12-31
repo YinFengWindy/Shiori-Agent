@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from desktop_bridge.server import DesktopBridgeServer
@@ -11,19 +10,15 @@ from shiori_sdk.bridge import BridgeError, BridgeResponse
 from .caller import ClientCaller
 from .contracts.events import EVENT_MODELS
 from .contracts.protocol import response_model
-from .media import RemoteMedia
-from .media_projection import RemoteMediaProjection
+from .media_projection import project_remote_media
 
 
 class RemoteGateway:
     """Validate public commands and project output before crossing the boundary."""
 
-    def __init__(self, bridge: DesktopBridgeServer, workspace: Path) -> None:
+    def __init__(self, bridge: DesktopBridgeServer) -> None:
         self.bridge = bridge
-        self.media = RemoteMedia(workspace)
-        self.uploads = bridge.files.uploads
         self.files = bridge.files
-        self._projection = RemoteMediaProjection(self.media)
 
     async def invoke(
         self, request: dict[str, Any], *, caller: ClientCaller
@@ -35,28 +30,20 @@ class RemoteGateway:
             request,
             caller=caller,
         )
-        return self._response(
-            response.id,
-            response.method,
-            response,
-        )
+        return self._response(response)
 
-    def _response(
-        self,
-        request_id: str,
-        method: str,
-        response: BridgeResponse,
-    ) -> dict[str, Any]:
+    @staticmethod
+    def _response(response: BridgeResponse) -> dict[str, Any]:
         """Only media locations differ from the business owner's formal result."""
         projected: dict[str, Any] = {}
         if response.error is None:
-            projected = self._projection.project(
-                response_model(method, response.payload)
+            projected = project_remote_media(
+                response_model(response.method, response.payload)
             ).model_dump(exclude_unset=True)
         return BridgeResponse(
-            id=request_id,
+            id=response.id,
             type="response",
-            method=method,
+            method=response.method,
             payload=projected,
             error=(
                 BridgeError(
@@ -84,7 +71,7 @@ class RemoteGateway:
         model = EVENT_MODELS.get(method)
         if model is None:
             return None
-        projected = self._projection.project(model.model_validate(payload)).model_dump(
+        projected = project_remote_media(model.model_validate(payload)).model_dump(
             exclude_unset=True
         )
         return {

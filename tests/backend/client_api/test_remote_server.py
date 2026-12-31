@@ -13,8 +13,7 @@ async def test_http_upload_and_resource_download_use_same_owned_file_then_stop_o
     local_bridge,
 ):
     await create_role(local_bridge)
-    service = local_bridge.service._current.service
-    gateway = RemoteGateway(local_bridge, service.workspace)
+    gateway = RemoteGateway(local_bridge)
     origin = "https://shiori.example.com"
     calls, revoke_at = 0, 0
 

@@ -12,22 +12,19 @@ import type { RoleDetailTabId } from "./RoleDetailTabs";
 import { RoleDetailToolbar } from "./RoleDetailToolbar";
 import { RoleProfilePanel } from "./RoleProfilePanel";
 
-export type RoleDetailPageProps = {
+/** Role editor data and actions shared across wide and mobile navigation. */
+export type RoleDetailContentProps = {
   /** A shell may control the tab to restore a serialized destination. */
   activeTab?: RoleDetailTabId;
   slots?: {memory?: React.ReactNode; affection?: React.ReactNode; accounts?: React.ReactNode; capabilities?: React.ReactNode};
   activeRole: RoleRecord | null;
-  activeRoleId: string;
   bridgeReady: boolean;
   previewAvatar: string | null;
   /** The role's current mood (its chat's, else its default); empty when it has none. */
   currentMood: string;
-  /** The illustration bound to that mood, as a URL; empty when there is none. */
-  moodIllustrationUrl: string;
   roleForm: RoleFormState;
   roleFormDirty: boolean;
   savingRole: boolean;
-  onBackToList: () => void;
   /** Switches to the chat with this role. */
   onGoToChat: () => void;
   onOpenAssetsPage: () => void;
@@ -36,6 +33,12 @@ export type RoleDetailPageProps = {
   onUpdateRoleForm: React.Dispatch<React.SetStateAction<RoleFormState>>;
   onResetRoleForm: () => void;
   onSaveRole: () => void;
+};
+
+/** Wide layout controls its tabs locally until the shell approves a change. */
+export type RoleDetailPageProps = RoleDetailContentProps & {
+  moodIllustrationUrl: string;
+  onBackToList: () => void;
   /** Retain root-owned drafts and apply this entire tab change only after approval. */
   onRequestTabChange: (next: RoleDetailTabId, commit: () => void) => Promise<boolean>;
 };
@@ -85,7 +88,6 @@ export function RoleDetailPage({
   const content = tab === "profile" ? (
     <RoleProfilePanel
       roleId={activeRole?.id ?? ""}
-      roleRevision={activeRole?.updated_at ?? ""}
       bridgeReady={bridgeReady}
       roleForm={roleForm}
       onUpdate={updateRoleForm}
@@ -98,7 +100,7 @@ export function RoleDetailPage({
   ) : tab === "affection" ? (
     slots.affection
   ) : (
-    <RoleCapabilitiesPanel extensions={slots.capabilities} activeRole={activeRole} bridgeReady={bridgeReady} roleForm={roleForm} onUpdate={updateRoleForm} />
+    <RoleCapabilitiesPanel extensions={slots.capabilities} roleForm={roleForm} onUpdate={updateRoleForm} />
   );
 
   return (

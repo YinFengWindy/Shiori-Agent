@@ -38,7 +38,7 @@ def attempt(bridge, identity, patch):
 async def test_settings_credentials_scoped_receipts_and_safe_publication(
     local_bridge, monkeypatch
 ):
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     runtime = local_bridge.service
     events = []
     runtime.add_event_listener(events.append, plugin_events=False)
@@ -187,7 +187,7 @@ async def test_settings_credentials_scoped_receipts_and_safe_publication(
 async def test_removal_rechecks_live_references_after_prepare_and_preserves_moved_slots(
     local_bridge, monkeypatch
 ):
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     registered = await call(
         gateway,
         "settings.apply",
@@ -279,7 +279,7 @@ async def test_removal_rechecks_live_references_after_prepare_and_preserves_move
 async def test_accepted_settings_save_survives_request_waiter_loss(
     local_bridge, monkeypatch
 ):
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     started, release, published = asyncio.Event(), asyncio.Event(), asyncio.Event()
     runtime = local_bridge.service
     original_prepare = runtime.app.prepare
@@ -322,7 +322,7 @@ async def test_accepted_settings_save_survives_request_waiter_loss(
 async def test_unsaved_probe_scrubs_replacement_and_always_closes(
     local_bridge, monkeypatch
 ):
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     key, closed = "fake-unsaved-secret", []
     original = local_bridge.service.settings.config_text
 
@@ -362,7 +362,7 @@ async def test_model_removal_commit_failure_restores_config_and_role_bindings(
 ):
     from desktop_bridge import config_transaction
 
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     registered = await call(
         gateway,
         "settings.apply",
@@ -421,7 +421,7 @@ async def test_model_removal_commit_failure_restores_config_and_role_bindings(
 async def test_prepare_failure_cannot_echo_new_credential_or_claim_rejection(
     local_bridge, monkeypatch
 ):
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     secret = "fake-new-sensitive-value"
     monkeypatch.setenv("A56_NEW_KEY", secret)
 

@@ -46,9 +46,7 @@ async def test_owner_role_views_share_configuration_and_hide_private_session_sta
     await create_role(
         local_bridge, runtime_config={"secret": "private config", "path": str(managed)}
     )
-    gateway = RemoteGateway(
-        local_bridge, local_bridge.runtime.session_manager.workspace
-    )
+    gateway = RemoteGateway(local_bridge)
     roles = await call(gateway, "roles.list")
     assert roles["error"] is None and roles["payload"]["roles"][0]["id"] == "mira"
     local_roles = await local_bridge.invoke(
@@ -151,7 +149,8 @@ async def test_owner_role_views_share_configuration_and_hide_private_session_sta
             "total_tokens": 321,
             "thinking_duration_ms": 40,
         }
-    assert not gateway.media._grants
+        # Paths in tool arguments and results must not create attachment grants.
+        assert not reply["media_items"] and not reply["media"]
     service = local_bridge.service._current.service
     published = []
     service.add_event_listener(published.append)
@@ -185,9 +184,7 @@ async def test_owner_role_views_share_configuration_and_hide_private_session_sta
 
 async def test_public_requests_cannot_spoof_local_controls_or_paths(local_bridge):
     await create_role(local_bridge)
-    gateway = RemoteGateway(
-        local_bridge, local_bridge.runtime.session_manager.workspace
-    )
+    gateway = RemoteGateway(local_bridge)
     for method, payload in (
         ("remote.configure", {"enabled": True}),
         ("plugins.communication.open", {"owner": "fake", "renderer": "desktop"}),
@@ -213,9 +210,7 @@ async def test_revoked_command_waiting_on_shared_lane_cannot_persist(
     local_bridge, monkeypatch
 ):
     await create_role(local_bridge)
-    gateway = RemoteGateway(
-        local_bridge, local_bridge.runtime.session_manager.workspace
-    )
+    gateway = RemoteGateway(local_bridge)
     entered, release = asyncio.Event(), asyncio.Event()
     original = local_bridge.service.handle
 
@@ -290,8 +285,8 @@ async def test_repeated_public_send_resolves_receipt_before_expired_upload(
         )
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", turn)
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
-    upload_id, _, _ = await gateway.uploads.receive(
+    gateway = RemoteGateway(local_bridge)
+    upload_id, _, _ = await gateway.files.uploads.receive(
         chunks(image_bytes()),
         device_id="test-device",
         role_id="mira",
@@ -309,7 +304,7 @@ async def test_repeated_public_send_resolves_receipt_before_expired_upload(
     first = await call(gateway, "chat.send", payload)
     assert first["error"] is None
     await asyncio.wait_for(started.wait(), 2)
-    gateway.uploads._record_path(upload_id).unlink()
+    gateway.files.uploads._record_path(upload_id).unlink()
     try:
         repeated = await call(gateway, "chat.send", {**payload, "turn_id": "retry"})
         assert repeated["error"] is None
@@ -328,8 +323,8 @@ async def test_expired_upload_is_rejected_without_a_message_or_receipt(local_bri
 
     await create_role(local_bridge)
     service = local_bridge.service._current.service
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
-    upload_id, _, _ = await gateway.uploads.receive(
+    gateway = RemoteGateway(local_bridge)
+    upload_id, _, _ = await gateway.files.uploads.receive(
         chunks(image_bytes()),
         device_id="test-device",
         role_id="mira",
@@ -337,7 +332,7 @@ async def test_expired_upload_is_rejected_without_a_message_or_receipt(local_bri
         name="picture.png",
         authorize=lambda: None,
     )
-    record_path = gateway.uploads._record_path(upload_id)
+    record_path = gateway.files.uploads._record_path(upload_id)
     record = json.loads(record_path.read_text(encoding="utf-8"))
     record_path.write_text(json.dumps({**record, "created_at": 0}), encoding="utf-8")
     failed = await call(
@@ -363,7 +358,7 @@ async def test_domain_refusal_leaves_no_receipt_and_allows_corrected_send(
         return None
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    gateway = RemoteGateway(local_bridge)
     failed = await call(
         gateway,
         "chat.send",
@@ -392,7 +387,7 @@ async def test_unconfigured_model_is_rejected_before_acceptance(local_bridge):
     """The real model-selection gate can refuse a send without leaving a receipt."""
     await create_role(local_bridge)
     service = local_bridge.service._current.service
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    gateway = RemoteGateway(local_bridge)
     failed = await call(
         gateway,
         "chat.send",
@@ -428,7 +423,7 @@ async def test_paired_retry_reuses_the_original_user_row(local_bridge, monkeypat
         )
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", failed_turn)
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    gateway = RemoteGateway(local_bridge)
     sent = await call(
         gateway,
         "chat.send",
@@ -473,8 +468,8 @@ async def test_failed_upload_retention_does_not_reject_an_accepted_send(
         return None
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", finished_turn)
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
-    upload_id, _, _ = await gateway.uploads.receive(
+    gateway = RemoteGateway(local_bridge)
+    upload_id, _, _ = await gateway.files.uploads.receive(
         chunks(image_bytes()),
         device_id="test-device",
         role_id="mira",
@@ -486,7 +481,7 @@ async def test_failed_upload_retention_does_not_reject_an_accepted_send(
     def fail_retention(*_args, **_kwargs):
         raise ValueError("controlled failure after message persistence")
 
-    monkeypatch.setattr(gateway.uploads, "retain", fail_retention)
+    monkeypatch.setattr(gateway.files.uploads, "retain", fail_retention)
     failed = await call(
         gateway,
         "chat.send",
@@ -546,7 +541,7 @@ async def test_existing_public_receipt_with_omitted_media_survives_shared_admiss
     )
     assert existing.error is None
     await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
-    gateway = RemoteGateway(local_bridge, service.session_manager.workspace)
+    gateway = RemoteGateway(local_bridge)
     repeated = await call(
         gateway, "chat.send", {**wire_payload, "turn_id": "new-attempt"}
     )
@@ -633,7 +628,7 @@ async def test_paired_chat_runs_existing_agent_and_local_tool(tmp_path, monkeypa
                 "dialogue_model_registration_id": config.model_registrations[0].id
             },
         )
-        gateway = RemoteGateway(bridge, tmp_path / "workspace")
+        gateway = RemoteGateway(bridge)
         events = asyncio.Queue()
 
         async def receive(event):
@@ -732,7 +727,7 @@ async def test_search_around_and_complete_media_index_share_main_chat_isolation(
     await create_role(local_bridge)
     await create_role(local_bridge, "second")
     manager = local_bridge.runtime.session_manager
-    gateway = RemoteGateway(local_bridge, manager.workspace)
+    gateway = RemoteGateway(local_bridge)
     # A legitimate bound private thread remains model context, but never UI history.
     identities = UserIdentityStore(manager.workspace)
     identities._write(
@@ -844,9 +839,7 @@ async def test_context_events_and_unavailable_status_are_safe_control_state(
 
     await create_role(local_bridge)
     service = local_bridge.service._current.service
-    gateway = RemoteGateway(
-        local_bridge, local_bridge.runtime.session_manager.workspace
-    )
+    gateway = RemoteGateway(local_bridge)
     events = []
     service.add_event_listener(events.append, plugin_events=False)
     for key in ("user", "external:private-group", ""):
@@ -900,9 +893,7 @@ async def test_accepted_compact_survives_waiter_loss_and_reconnect_only_reads(
     from core.compaction import CompactionResult
     from core.compaction_feedback import compaction_feedback
 
-    gateway = RemoteGateway(
-        local_bridge, local_bridge.runtime.session_manager.workspace
-    )
+    gateway = RemoteGateway(local_bridge)
     configured = await call(
         gateway,
         "settings.apply",

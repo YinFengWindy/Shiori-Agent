@@ -9,15 +9,16 @@ import type { AccountsController } from "../../../../../client/src/accounts/acco
 import type { ClientEditorIdentity } from "../../../../../client/src/navigation/ClientNavigation";
 
 /** The shared archive receives only the extension panels available on Windows. */
-export function DesktopRoleDetailPage({ accountsOwner, retainedRoleEditors, ...props }: RoleDetailPageProps & {
+export function DesktopRoleDetailPage({ activeRoleId, accountsOwner, retainedRoleEditors, ...props }: RoleDetailPageProps & {
+  activeRoleId: string;
   accountsOwner: AccountsController; retainedRoleEditors(): readonly ClientEditorIdentity[];
 }) {
   const affection = useRoleAffectionContribution(), enabled = usePluginEnabledState();
   const Affection = affection && enabled(affection.pluginId) ? affection.Component : null;
   return <RoleDetailPage {...props} slots={{
-    memory: <RoleMemoryPanel roleId={props.activeRoleId} bridgeReady={props.bridgeReady} />,
-    accounts: props.activeRoleId ? <RoleAccountsPanel owner={accountsOwner} retainedEditors={retainedRoleEditors} /> : null,
-    affection: Affection ? <Affection roleId={props.activeRoleId} bridgeReady={props.bridgeReady} /> : null,
+    memory: <RoleMemoryPanel roleId={activeRoleId} bridgeReady={props.bridgeReady} />,
+    accounts: activeRoleId ? <RoleAccountsPanel owner={accountsOwner} retainedEditors={retainedRoleEditors} /> : null,
+    affection: Affection ? <Affection roleId={activeRoleId} bridgeReady={props.bridgeReady} /> : null,
     capabilities: <DesktopRoleCapabilities {...props} />,
   }} />;
 }

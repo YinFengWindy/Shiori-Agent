@@ -2,16 +2,13 @@ import React from "react";
 import type { ClientResponseMap } from "../api/responses.generated";
 import { useClientApplication } from "../application/ClientApplication";
 import { ClientNotice } from "../feedback/ClientNotice";
-import { useRoleModelSelection, type RoleModelSelectionChange } from "./useRoleModelSelection";
-import { modelEffortOptions } from "./useRoleModelSelection";
+import { modelEffortOptions, useRoleModelSelection, type RoleModelSelectionChange } from "./useRoleModelSelection";
 import { Select, type SelectOption } from "@yinfengwindy/shiori-sdk";
 import { roleFieldClass, roleFieldLabelClass } from "./roleEditorStyles";
 import { RoleEditorSection } from "./RoleEditorSection";
 
 type RoleModelSectionProps = {
   roleId: string;
-  /** The role's `updated_at`; a save elsewhere re-reads the binding. */
-  roleRevision: string;
   bridgeReady: boolean;
   /** Called after a change was applied, so the app's role snapshot catches up. */
   onChanged: () => void;

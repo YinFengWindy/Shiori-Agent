@@ -22,10 +22,12 @@ Shiori 的视觉是**三层单向依赖**：色阶原语 → 语义 token → Ta
 
 **权威文件**（本文档是导读，冲突时以代码为准）：
 
+下文共享聊天、角色、引导与设置组件的相对路径从 `apps/client/src/` 起算。桌面端直接引用共享样式，平台专用组件留在 `apps/desktop/renderer/src/`。
+
 | 文件 | 内容 |
 |---|---|
-| `apps/desktop/renderer/src/tokens.css` | 全部 token 定义（只有 `:root` 自定义属性；`styles.css` 首行引入） |
-| `apps/desktop/renderer/src/styles.css` | 全局 base 规则、工具类、动效 |
+| `apps/client/src/tokens.css` | 全部 token 定义（只有 `:root` 自定义属性；`styles.css` 首行引入） |
+| `apps/client/src/styles.css` | 全局 base 规则、工具类、动效 |
 | `apps/desktop/renderer/tailwind.config.ts` | token → Tailwind 语义类的映射、排版阶梯 |
 | `apps/desktop/renderer/src/shared/styles.ts` | 宿主专用的组件级共享类名常量 |
 | `packages/sdk/src/styles.ts`、`menuStyles.ts`、`components/`、`icons/` | 插件也在用的共享类名、菜单词汇、通用组件与图标的唯一实现（#440）；宿主代码直接从 `@yinfengwindy/shiori-sdk` 导入 |

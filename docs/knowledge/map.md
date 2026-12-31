@@ -24,7 +24,7 @@ related:
 
 # Shiori 能力地图
 
-客户端相关条目按阶段 A 合并基线 `11be84ab` 核验。范围与后续阶段见[收尾决定](../decisions/2026-12-04-stage-a-completion.md)，真人操作状态见[验收矩阵](../_handbook/stage-a-acceptance.md)。
+共享客户端的范围与后续阶段见[收尾决定](../decisions/2026-12-04-stage-a-completion.md)，真人操作状态见[验收矩阵](../_handbook/stage-a-acceptance.md)。
 
 | 领域 | Owning module | 主要下游 |
 | --- | --- | --- |

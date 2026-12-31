@@ -1,5 +1,5 @@
 import type { ChatSession } from "../shared/types";
-import { mergeSessionMessage, getSessionPaginationState } from "../app/sessionMessagePagination";
+import { mergeSessionMessage, mergeSessionMessagePage } from "../app/sessionMessagePagination";
 import type { ChatState, ChatTransport, SessionSnapshot } from "./types";
 import { getChatMessageMatchStrength } from "../chat/chatMessageMatching";
 
@@ -96,8 +96,7 @@ export function createChatSessionReads<S extends ChatSession>(transport: ChatTra
       if (snapshots.get(roleId)?.revision !== result.revision) { await sync(roleId); return false; }
       const latest = state.read(roleId);
       if (!latest || latest.key !== current.key) return false;
-      const messages = result.page.messages.reduce((rows, item) => mergeSessionMessage(rows, item), latest.messages);
-      state.write(roleId, { ...latest, messages, pagination: getSessionPaginationState(result.page) });
+      state.write(roleId, mergeSessionMessagePage(latest, result.page));
       recovery.recovered();
       return true;
     } catch (error) { if (life === lifetime && generation === (generations.get(roleId) ?? 0)) recovery.failed(error); return false; }
