@@ -21,7 +21,7 @@ export function windowsNotificationToast(options: {
   iconPath: string;
 }) {
   const launch = xmlText(notificationActivationUrl(options.protocol, options.token));
-  const icon = xmlText(pathToFileURL(options.iconPath).href);
+  const icon = xmlText(pathToFileURL(options.iconPath, { windows: true }).href);
   return `<toast activationType="protocol" launch="${launch}"><visual><binding template="ToastGeneric">`
     + `<image placement="appLogoOverride" src="${icon}"/>`
     + `<text>${xmlText(options.title)}</text><text>${xmlText(options.body)}</text>`

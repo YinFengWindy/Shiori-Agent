@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
-import { pathToFileURL } from "node:url";
 import { NotificationActivation } from "./activation.js";
 import { windowsNotificationToast } from "./windowsToast.js";
 
@@ -20,7 +19,7 @@ test("the actual toast XML carries a durable protocol activation and PNG app art
   assert.equal(document.querySelectorAll("text")[0]?.textContent, title);
   assert.equal(document.querySelectorAll("text")[1]?.textContent, body);
   assert.equal(document.querySelector("actions"), null);
-  assert.equal(document.querySelector("image")?.getAttribute("src"), pathToFileURL(iconPath).href);
+  assert.equal(document.querySelector("image")?.getAttribute("src"), "file:///D:/Shiori%20App/assets/shiori-app-icon.png");
   const activation = new NotificationActivation("shiori-notification", () => {});
   assert.equal(activation.handleArguments([toast.getAttribute("launch")!]), true);
   let received = "";

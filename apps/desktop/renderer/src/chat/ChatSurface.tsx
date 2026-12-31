@@ -1,5 +1,6 @@
 import { type ComponentProps, type PointerEvent } from "react";
 import { ChatSurface as SharedChatSurface, type ChatSidebarMode } from "../../../../client/src/chat/ChatSurface";
+import type { ReportViewing } from "../../../../client/src/chat/useConversationVisibility";
 import { useClientConversation, type ClientConversation } from "../../../../client/src/application/useClientConversation";
 import type { ClientEditorIdentity } from "../../../../client/src/navigation/ClientNavigation";
 import type { PhoneWorkspaceOwner } from "../../../../client/src/phone/phoneWorkspace";
@@ -51,6 +52,9 @@ function DesktopSidebar({ props, chat, mode, visuals }: { props: Props; chat: Cl
     onGoToPreviousImage={props.onGoToPreviousChatImage} onOpenImageLightbox={props.onOpenChatImageLightbox} />;
 }
 
+// Resolve preload only when the mounted view publishes its lease, never during static rendering.
+const reportViewing: ReportViewing = view => window.miraDesktop.notifications.setViewing(view);
+
 /** Compose native and plugin controls around the shared conversation owner. */
 export function ChatSurface(props: Props) {
   const chat = useClientConversation({ roleId: props.activeRoleId, ready: props.bridgeReady, visible: props.windowVisible });
@@ -58,7 +62,7 @@ export function ChatSurface(props: Props) {
     if (result.success) mascotFeedback.success(result.message);
     else mascotFeedback.error(result.message, { detail: result.detail });
   });
-  return <SharedChatSurface {...props} reportRead={chat.reportRead} reportViewing={window.miraDesktop.notifications?.setViewing} activeRole={chat.role} activeSession={chat.session} sending={chat.sending} cancelling={chat.cancelling}
+  return <SharedChatSurface {...props} reportRead={chat.reportRead} reportViewing={reportViewing} activeRole={chat.role} activeSession={chat.session} sending={chat.sending} cancelling={chat.cancelling}
     onSendMessage={chat.send} onCancelChat={() => void chat.cancel()} onRetryFailedTurn={key => void chat.retry(key)} onLoadOlderMessages={chat.loadOlder}
     sidebar={{ collapsed: props.chatLatestImageSidebarCollapsed, width: props.chatLatestImageSidebarWidth,
       animating: props.chatLatestImageSidebarAnimating, resizing: props.chatLatestImageSidebarResizing,
