@@ -54,7 +54,7 @@ export type RoleRuntimePatch = { "mood_catalog"?: Array<string>; "default_mood"?
 /** Only fields changed by this client are committed. */
 export type SettingsPatch = { "models"?: ModelChanges; "advanced"?: AdvancedSettingsPatch; "streaming_enabled"?: boolean; };
 /** Version of the shared host business request contract. */
-export const CLIENT_API_VERSION = 8 as const;
+export const CLIENT_API_VERSION = 9 as const;
 /** Payloads admitted by both the local-owner and paired-owner endpoints. */
 export type ClientRequestMap = {
   "instance.info": Record<string, never>;
@@ -132,6 +132,9 @@ export type ClientRequestMap = {
   "files.discard": { "attachment_ids": Array<string>; };
   "resources.describe": { "refs": Array<string>; };
   "roles.list": Record<string, never>;
+  "notifications.sync": Record<string, never>;
+  "notifications.page": { "role_id": string; "session_key": string; "generation": string; "after_seq": number; "through_seq": number; "active_ids": Array<string>; };
+  "notifications.read": { "role_id": string; "session_key": string; "message_id": string; "timestamp": string; };
   "session.openByRole": { "role_id": string; };
   "session.sync": { "role_id": string; };
   "session.messagesPage": { "role_id": string; "before_seq"?: number | null; "limit"?: number; };

@@ -25,6 +25,7 @@ async function loadPreload(
     require: (name: string) => {
       if (name === "electron") return { ipcRenderer: {
         invoke,
+        send: ipcEvents.emit.bind(ipcEvents),
         on: ipcEvents.on.bind(ipcEvents),
         off: ipcEvents.off.bind(ipcEvents),
       }, contextBridge: {
@@ -119,12 +120,18 @@ test("preload exposes only the resource ID to the native save channel", async ()
 
 test("preload reads and acknowledges retained notification targets and removes click listeners", async () => {
   const calls: unknown[] = [];
-  const target = { id: 5, roleId: "mira" };
+  const scope = { roleId: "mira", sessionKey: "role:mira" };
+  const target = { id: 5, ...scope, instanceId: "local", generation: "a", messageId: "msg" };
   const ipcEvents = new EventEmitter();
   const api = await loadPreload(async (channel, options) => {
     calls.push({ channel, options });
     return channel === notificationChannels.pending ? target : undefined;
   }, ipcEvents);
+  const views: unknown[] = [];
+  ipcEvents.on(notificationChannels.viewing, (view) => views.push(view));
+  api.notifications.setViewing(scope);
+  api.notifications.setViewing(null);
+  assert.deepEqual(views, [scope, null]);
   assert.equal(await api.notifications.getPending(), target);
   await api.notifications.acknowledge(target.id);
   let clicked = 0;

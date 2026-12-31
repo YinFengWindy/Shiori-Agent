@@ -58,7 +58,7 @@ export function ChatSurface(props: Props) {
     if (result.success) mascotFeedback.success(result.message);
     else mascotFeedback.error(result.message, { detail: result.detail });
   });
-  return <SharedChatSurface {...props} activeRole={chat.role} activeSession={chat.session} sending={chat.sending} cancelling={chat.cancelling}
+  return <SharedChatSurface {...props} reportRead={chat.reportRead} reportViewing={window.miraDesktop.notifications?.setViewing} activeRole={chat.role} activeSession={chat.session} sending={chat.sending} cancelling={chat.cancelling}
     onSendMessage={chat.send} onCancelChat={() => void chat.cancel()} onRetryFailedTurn={key => void chat.retry(key)} onLoadOlderMessages={chat.loadOlder}
     sidebar={{ collapsed: props.chatLatestImageSidebarCollapsed, width: props.chatLatestImageSidebarWidth,
       animating: props.chatLatestImageSidebarAnimating, resizing: props.chatLatestImageSidebarResizing,

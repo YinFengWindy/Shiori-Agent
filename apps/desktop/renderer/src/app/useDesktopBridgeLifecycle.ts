@@ -46,6 +46,7 @@ export function useDesktopBridgeLifecycle({
   pushNavigationEntry,
 }: UseDesktopBridgeLifecycleArgs) {
   const [ready, setReady] = useState(false);
+  const [locked, setLocked] = useState(false);
   const callbacksRef = useLatestRef({
     receiveChatEvent, resetSharedChat, connectSharedChat,
     buildNavigationEntry,
@@ -130,6 +131,7 @@ export function useDesktopBridgeLifecycle({
     const offEvents = window.miraDesktop.onEvent((event) => {
       const callbacks = callbacksRef.current;
       const processEvent = () => {
+        if (event.method === "system.lock-state") { setLocked(event.payload.locked === true); return; }
         if (event.method === "window.state") {
           setWindowMaximized(Boolean(event.payload.isMaximized));
           setWindowVisible(Boolean(event.payload.isVisible));
@@ -265,7 +267,7 @@ export function useDesktopBridgeLifecycle({
   ]);
 
   return {
-    ready,
+    ready, locked,
     refreshBridge,
     restartBridge,
   };

@@ -32,7 +32,8 @@ internal data class CompanionTarget(val origin: String, val instance: String, va
 /** A websocket handshake alone is not proof of connection to the paired device. */
 internal class CompanionHandshake(private val target: CompanionTarget) {
     enum class Result { CONNECTED, RETRY, WRONG_DEVICE, UNSUPPORTED }
-    private var ready = false
+    var ready = false
+        private set
     private var awaitingPong = false
 
     fun receive(text: String): Result {

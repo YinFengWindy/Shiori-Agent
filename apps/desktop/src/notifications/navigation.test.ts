@@ -5,7 +5,7 @@ import { NotificationNavigation } from "./navigation.js";
 test("clicks survive reads and renderer reloads until successful navigation acknowledges them", () => {
   const navigation = new NotificationNavigation();
   assert.equal(navigation.getPending(), null);
-  navigation.select("mira");
+  navigation.select({ roleId: "mira", sessionKey: "role:mira", instanceId: "local", generation: "one", messageId: "msg" });
   const target = navigation.getPending()!;
   assert.deepEqual(navigation.getPending(), target);
   assert.equal(target.roleId, "mira");
@@ -15,9 +15,9 @@ test("clicks survive reads and renderer reloads until successful navigation ackn
 
 test("older acknowledgements cannot consume a later click, even on the same role", () => {
   const navigation = new NotificationNavigation();
-  navigation.select("mira");
+  navigation.select({ roleId: "mira", sessionKey: "role:mira", instanceId: "local", generation: "one", messageId: "msg" });
   const first = navigation.getPending()!;
-  navigation.select("mira");
+  navigation.select({ roleId: "mira", sessionKey: "role:mira", instanceId: "local", generation: "one", messageId: "msg" });
   const second = navigation.getPending()!;
   assert.notEqual(first.id, second.id);
   navigation.acknowledge(first.id);

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { reportAndroidViewing, useAndroidNotificationNavigation } from "../android/useAndroidNotificationNavigation";
 import { androidRequest, hasAndroidHost } from "../android/nativeBridge";
 import { ArrowLeft, Images, ArrowClockwise, Gear, MagnifyingGlass, Smiley, ListChecks, DeviceMobile } from "@phosphor-icons/react";
 import { cx, iconButtonClass, inputClass, cardClass } from "@yinfengwindy/shiori-sdk";
@@ -170,7 +171,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const host = useClientHost();
   const activity = useWindowActivity();
   const tasks = useRoleTasks({ owner: tasksOwner, activeRoleId: view.roleId, bridgeReady: client.status === "ready", enabled: activity.visible && view.kind === "chat" && (view.tool === "tasks" || view.mobilePage === "chat-tasks") });
-  const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: activity.visible && view.kind === "chat" });
+  const viewingChat = activity.visible && activity.focused && view.kind === "chat" && !view.mobilePage && !view.tool && !view.imageKey;
+  const conversation = useClientConversation({ roleId: view.roleId, ready: client.status === "ready", visible: viewingChat });
   const snapshot = useClientSessionSnapshot(client.services.sessions);
   const chat = { ...client, ...conversation, roles: snapshot.roles, unreadCounts: snapshot.unreadCounts, roleId: view.roleId };
   const setError = (message: string) => client.services.sessions.report(message, view.roleId);
@@ -188,6 +190,10 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const mediaError = currentMedia ? media.error : "", mediaNotice = currentMedia ? media.notice : "";
   const { navigator, error: navigationError, highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
     useWebMessageNavigation(view.roleId, client.status === "ready" && view.kind === "chat", (roleId, current) => routes.openRole(roleId, current));
+  useAndroidNotificationNavigation({
+    active: client.nativeNotifications && client.status === "ready" && activity.visible && activity.focused,
+    instanceId: client.instanceId, deviceId: client.deviceId, request: client.services.request, navigator, report: setError,
+  });
   const context = useChatContext(view.roleId, conversation.session?.key ?? "", client.status === "ready" && view.kind === "chat", chat.sending);
   const moodSource = { activeSession: conversation.session, detailRole: role,
     roleForm: role ? createRoleFormFromRole(role) : createEmptyRoleForm(), useRoleForm: false };
@@ -313,7 +319,8 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
                     bridgeReady={chat.status === "ready"} conversationEndRef={endRef} headerTitle={role.name}
                     highlightedMessageKey={highlightedMessageKey} sending={chat.sending} cancelling={chat.cancelling}
                     onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
-                    visibleIllustrationUrl={role.chat_background_resource?.url ?? ""} windowVisible
+                    reportRead={chat.reportRead} reportViewing={client.nativeNotifications ? reportAndroidViewing : undefined}
+                    visibleIllustrationUrl={role.chat_background_resource?.url ?? ""} windowVisible={viewingChat}
                     onOpenChatImagePreview={({ historyKey }) => showImage(historyKey)}
                     composerLeading={<ChatModelMenu activeRoleId={view.roleId} bridgeReady={client.status === "ready"} onOpenSettings={openSettings} />}
                     composerTrailing={<ChatContextRing status={context.status} busy={context.busy} notice={context.notice} unavailable={context.unavailable} onCompact={context.compact} />}

@@ -5,7 +5,7 @@ from typing import Any
 
 from client_api.contracts.models import ClientRole
 from client_api.resources import ClientResources
-from desktop_bridge.operation_context import caller_scope
+from desktop_bridge.resource_descriptors import role_resource
 from shiori_sdk.values import normalize_rel_path
 
 
@@ -68,17 +68,10 @@ class DesktopRolePresenter:
             for relative_path in illustrations
             if isinstance(relative_path, str) and relative_path
         ]
-        if self._resources is not None:
+        if (resources := self._resources) is not None:
 
             def descriptor(slot, key):
-                ref = self._resources.sign(
-                    {"kind": "role", "role_id": role.id, "slot": slot, "key": key}
-                )
-                return self._resources.describe(
-                    ref,
-                    caller_scope.get(),
-                    fallback_name=str(key).replace("\\", "/").rsplit("/", 1)[-1],
-                ).model_dump()
+                return role_resource(resources, role.id, slot, key).model_dump()
 
             payload["avatar_resource"] = (
                 descriptor("avatar", role.avatar) if role.avatar else None

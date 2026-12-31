@@ -53,6 +53,7 @@ async def test_model_cannot_supply_or_override_push_intent(host_intent):
             "chat_id": "role:mira",
             "image": "cg.png",
             "push_proactive": False if host_intent is None else not host_intent,
+            "push_scene_cg": True,
         },
         context=context,
     )
@@ -60,6 +61,7 @@ async def test_model_cannot_supply_or_override_push_intent(host_intent):
     assert sender.await_args.args[2].get("proactive", True) is (
         True if host_intent is None else host_intent
     )
+    assert "scene_cg" not in sender.await_args.args[2]
 
 
 @pytest.mark.parametrize(

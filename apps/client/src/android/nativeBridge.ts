@@ -1,4 +1,6 @@
 import {isRecord} from '../shared/isRecord';
+import type { NotificationLocation } from "../chat/locateNotification";
+import type { ConversationView } from "../chat/useConversationVisibility";
 import type {AndroidUpdateSnapshot} from './otaTypes';
 
 type NativeReply = {data:string};
@@ -12,8 +14,11 @@ export type AndroidCompanionStatus = {
 /** System destinations exposed by the companion settings rows. */
 export type CompanionSettingsSection = 'notifications' | 'battery';
 type NativeMethods={
- info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;capabilities?:{connectionReady?:boolean;companion?:boolean};ota?:AndroidUpdateSnapshot}};
+ info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;capabilities?:{connectionReady?:boolean;companion?:boolean;notifications?:boolean};ota?:AndroidUpdateSnapshot}};
  connectionReady:{input:Record<string,never>|{instanceId:string;deviceId:string};output:{accepted:boolean}};
+ notificationView:{input:ConversationView|Record<string,never>;output:Record<string,never>};
+ pendingNotification:{input:Record<string,never>;output:{target:(NotificationLocation & {id:string;deviceId:string}) | null}};
+ acknowledgeNotification:{input:{id:string};output:Record<string,never>};
  companionStatus:{input:Record<string,never>;output:AndroidCompanionStatus};
  setCompanion:{input:{enabled:boolean};output:AndroidCompanionStatus};
  openCompanionSettings:{input:{section:CompanionSettingsSection};output:Record<string,never>};

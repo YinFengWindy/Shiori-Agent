@@ -39,7 +39,10 @@ internal class NativeBridge(private val session: InstanceBrowser, private val we
                 when (request.getString("method")) {
                     "info" -> respond(JSONObject().put("version", BuildConfig.VERSION_NAME).put("platform", "android")
                         .put("protocol", 1).put("ota", session.otaInfo())
-                        .put("capabilities", JSONObject().put("connectionReady", true).put("companion", true)), null)
+                        .put("capabilities", JSONObject().put("connectionReady", true).put("companion", true)
+                            .put("notifications", true)), null)
+                    "notificationView", "pendingNotification", "acknowledgeNotification" ->
+                        respond(activity.notificationBridge.request(request.getString("method"), payload, session), null)
                     "otaCheck" -> session.checkOta(respond)
                     "bundleReady" -> session.bundleReady(payload, respond)
                     "bundleFailed" -> session.bundleFailed(payload, respond)

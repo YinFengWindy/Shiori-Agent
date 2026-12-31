@@ -18,6 +18,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
   const [lifetime, setLifetime] = useState(() => crypto.randomUUID());
   const roleRef = useLatestRef(roleId);
   const resetRoute = useLatestRef(onAuthorizationChanged);
+  const [nativeNotifications, setNativeNotifications] = useState(false);
   const [identity, setIdentity] = useState({ instanceId: "", deviceId: "" });
   const authorization = useMemo(() => createWebAuthorization(), []);
   const media = authorization.media;
@@ -45,6 +46,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
       clearChatDraftScope(authorization.scope);
       clearChatAttachmentScope(authorization.scope);
     }
+    setNativeNotifications(false);
     store.revoke(); authorization.clear(); files.dispose(); connection.close();
     resetRoute.current();
     setLifetime(crypto.randomUUID()); setIdentity({ instanceId: "", deviceId: "" });
@@ -88,6 +90,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
         if (info.capabilities?.connectionReady) {
           const receipt = await androidRequest("connectionReady", info.capabilities.companion === true ? nextIdentity : {});
           if (!receipt.accepted) throw new Error("登录已取消，请重新选择实例");
+          if (generation === authorization.generation) setNativeNotifications(info.capabilities.notifications === true);
         }
       }
       if (generation === authorization.generation) setStatus("ready");
@@ -128,7 +131,7 @@ export function useWebClient({ roleId, onAuthorizationChanged }: { roleId: strin
     await connect();
   }
   return {
-    status, authError, services, files, ...identity, media, pairToken, pair, connect, lifetime,
+    status, authError, services, files, nativeNotifications, ...identity, media, pairToken, pair, connect, lifetime,
     authorization,
   };
 }

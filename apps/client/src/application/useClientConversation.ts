@@ -37,6 +37,7 @@ export function useClientConversation({ roleId, ready, visible }: { roleId: stri
   }, [sessions, roleId, available]);
   const refresh = useCallback(() => available() ? sessions.sync(roleId) : Promise.resolve(null), [sessions, roleId, available]);
   return {
+    reportRead: sessions.reportRead,
     role: snapshot.roles.find(role => role.id === roleId) ?? null,
     session,
     error: snapshot.errors[roleId] ?? "",

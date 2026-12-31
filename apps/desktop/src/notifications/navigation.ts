@@ -1,4 +1,4 @@
-import type { NotificationChatTarget } from "./contract.js";
+import type { NotificationChatTarget, NotificationDestination } from "./contract.js";
 
 /** Retains the latest clicked chat across renderer startup, reload and failed opens. */
 export class NotificationNavigation {
@@ -6,8 +6,8 @@ export class NotificationNavigation {
   private target: NotificationChatTarget | null = null;
 
   /** Replaces an older navigation intent with the user's latest click. */
-  select(roleId: string) {
-    this.target = { id: ++this.nextId, roleId };
+  select(destination: NotificationDestination) {
+    this.target = { ...destination, id: ++this.nextId };
   }
 
   /** Reads without consuming; only a successful renderer navigation can consume it. */

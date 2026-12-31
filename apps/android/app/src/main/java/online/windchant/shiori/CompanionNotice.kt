@@ -11,7 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
 
-/** One silent service channel, separate from future alerts about actual messages. */
+/** One silent service channel, separate from alerts about actual messages. */
 internal object CompanionNotice {
     const val ID = 1055
     const val CHANNEL = "yinfeng_companion"
@@ -21,7 +21,8 @@ internal object CompanionNotice {
             != PackageManager.PERMISSION_GRANTED) return false
         val manager = context.getSystemService(NotificationManager::class.java)
         return manager.areNotificationsEnabled() &&
-            manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+            manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
+            manager.getNotificationChannel(MessageNotifications.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     fun build(context: Context, state: CompanionState): Notification {

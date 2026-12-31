@@ -370,6 +370,14 @@ class DesktopBridgeServer:
             caller_token = operation_context.request_caller.set(caller)
             try:
                 execution_payload = dict(prepared.payload if prepared else payload)
+                if method == "notifications.sync":
+                    # Never let the caller select a different device progress namespace.
+                    if self.remote_access is None:
+                        raise ValueError("当前实例身份不可用")
+                    instance_id = self.remote_access.status()["instance_id"]
+                    if not instance_id:
+                        raise ValueError("当前实例身份不可用")
+                    execution_payload["_instance_id"] = instance_id
                 if method == "chat.cancel" and "role_id" in execution_payload:
                     execution_payload["session_key"] = (
                         f"role:{execution_payload['role_id'].strip()}"

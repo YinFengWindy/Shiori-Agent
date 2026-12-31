@@ -62,6 +62,7 @@ class MessagePushTool(Tool):
             "push_delivery_key",
             "push_message_already_persisted",
             "push_proactive",
+            "push_scene_cg",
             "_pending_turn_delivery",
         }
     )
@@ -242,6 +243,10 @@ class MessagePushTool(Tool):
             results.append(f"文件 {name!r} 已发送")
 
         if image and senders.image is not None:
+            # Only the generating host caller knows the image's provenance. A
+            # non-proactive delivery alone also covers ordinary supplements.
+            if kwargs.get("push_scene_cg") is True:
+                delivery_metadata["scene_cg"] = True
             record_external_id(await senders.image(chat_id, image, delivery_metadata))
             logger.info(f"[message_push] {channel}:{chat_id} ← image: {image!r}")
             results.append(

@@ -452,3 +452,56 @@ for (const deliveredBeforeRetry of [true, false]) {
     } finally { view.close(); }
   });
 }
+
+test("viewing a chat does not read unseen sequenced rows; partial reads only clear through the rendered row", async () => {
+  const h = harness();
+  try {
+    await h.open();
+    const rows = [0, 3].map(seq => ({ id: `role:joye:${seq}`, seq, role: "assistant", content: "private text", timestamp: `t${seq}` }));
+    h.store.observeRole("joye", true);
+    h.store.receive({ method: "session.updated", connection_id: "connection-1", epoch: "epoch-1", watermark: 1,
+      payload: { session: summary("joye", 2), session_key: "role:joye", role_id: "joye", change: "message_appended", message: rows[1], messages: rows } });
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 2);
+    const reload = await h.next("session.sync");
+    reload.ok(snapshot("joye", { watermark: 1, observed_watermark: 1, revision: 2, page: { ...snapshot().page, messages: rows } }));
+    await tick();
+    const seen = h.store.readSession("joye")!.messages[0];
+    h.store.reportRead("joye", "role:joye", seen);
+    const first = await h.next("notifications.read");
+    assert.deepEqual(first.payload, { role_id: "joye", session_key: "role:joye", message_id: rows[0].id, timestamp: "t0" });
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 1);
+    const progress = { role_id: "joye", session_key: "role:joye", generation: "g", read_through_seq: 0 };
+    first.ok(progress);
+    h.store.receive({ method: "notifications.changed", connection_id: "connection-1", epoch: "epoch-1", watermark: 2,
+      payload: { ...progress, read_through_seq: 3 } });
+    assert.equal(h.store.getSnapshot().unreadCounts.joye, 0);
+  } finally { h.close(); }
+});
+
+test("an offline read survives reconnect in its own grant; old completion cannot discard a newer receipt", async () => {
+  let scope = "one:device";
+  const h = harness(() => scope);
+  try {
+    const messages = [1, 2].map(seq => ({ id: `row:${seq}`, seq, role: "assistant", content: "do not persist me", timestamp: String(seq) }));
+    await h.open({ page: { ...snapshot().page, messages } });
+    const rows = h.store.readSession("joye")!.messages;
+    h.store.reportRead("joye", "role:joye", rows[0]);
+    const stale = await h.next("notifications.read");
+    h.store.disconnect();
+    h.store.reportRead("joye", "role:joye", rows[1]);
+    stale.ok({ role_id: "joye", session_key: "role:joye", generation: "g", read_through_seq: 1 });
+    await tick();
+    assert.equal(h.local.length, 1);
+    assert.doesNotMatch(h.local.getItem(h.local.key(0)!)!, /do not persist me/);
+    scope = "two:device";
+    await h.store.identify();
+    assert.equal(h.pending.filter(item => !item.handled).length, 0);
+    scope = "one:device";
+    await h.store.identify();
+    const latest = await h.next("notifications.read");
+    assert.equal(latest.payload.message_id, "row:2");
+    latest.ok({ role_id: "joye", session_key: "role:joye", generation: "g", read_through_seq: 2 });
+    await tick();
+    assert.equal(h.local.length, 0);
+  } finally { h.close(); }
+});

@@ -27,6 +27,8 @@ import com.google.zxing.client.android.Intents
 /** Owns the selected instance and keeps it alive until another login succeeds. */
 class MainActivity : Activity() {
     internal val companionControls by lazy { CompanionControls(this) }
+    internal val notificationBridge by lazy { NotificationBridge(this) }
+    internal val notificationForeground get() = resumed && hasWindowFocus() && !isFinishing && !isDestroyed
     private data class PendingUpload(val requestCode: Int, val callback: ValueCallback<Array<Uri>>)
     lateinit var transfers: FileTransfers
         private set
@@ -84,6 +86,7 @@ class MainActivity : Activity() {
         ) { back() }
         companionControls.reportPreviousExit()
         deferredOrigin = savedOrigin()?.let { runCatching { ConnectionPolicy.parse(it) }.getOrNull() }
+        if (savedInstanceState == null) notificationBridge.accept(intent)
         if (!consumeConnectionIntent(intent)) restoreOrigin()
     }
 
@@ -99,7 +102,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        consumeConnectionIntent(intent)
+        if (!notificationBridge.accept(intent)) consumeConnectionIntent(intent)
     }
 
     private fun consumeConnectionIntent(intent: Intent?): Boolean {
@@ -116,6 +119,7 @@ class MainActivity : Activity() {
     }
 
     fun showConnection(error: String? = null, needsWebViewUpdate: Boolean = false) {
+        NotificationViewing.clear()
         connectionRequest++
         confirmation?.dismiss()
         confirmation = null
@@ -335,7 +339,17 @@ class MainActivity : Activity() {
         companionControls.permissionResult(requestCode)
     }
 
-    override fun onPause() { resumed = false; sessions.visible?.pause(); super.onPause() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) NotificationViewing.clear()
+    }
+
+    override fun onPause() {
+        resumed = false
+        NotificationViewing.clear()
+        sessions.visible?.pause()
+        super.onPause()
+    }
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -343,6 +357,7 @@ class MainActivity : Activity() {
         if (editor == null) sessions.visible?.resume()
     }
     override fun onDestroy() {
+        NotificationViewing.clear()
         companionControls.cancelPermission()
         connectionRequest++
         cancelFileOperations()

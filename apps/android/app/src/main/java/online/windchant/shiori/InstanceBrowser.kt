@@ -51,6 +51,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         bootTicket?.let { failBundle(it) }
     }
     private var authenticated: CompanionTarget? = null
+    val confirmedTarget get() = authenticated?.takeIf { bootAcknowledged && documentReady }
     private var drawsBehindBars = false
     private var pageInsets: Pair<Int, Int>? = null
 
@@ -144,6 +145,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
             // APK entry can become the main document, and callbacks still check its URL.
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 if (view !== browser) return
+                if (activity.isSelected(this@InstanceBrowser)) NotificationViewing.clear()
                 if (documentReady) cancelVisibleFileOperations()
                 documentGeneration++
                 documentReady = view === browser && ConnectionPolicy.isEntry(url, origin)
@@ -161,6 +163,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 if (view === browser) {
+                    if (activity.isSelected(this@InstanceBrowser)) NotificationViewing.clear()
                     // Only destroy a dead renderer. Keep its boot lease for recovery if still pending.
                     documentReady = false
                     documentGeneration++
@@ -315,6 +318,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         mapOf("X-Content-Type-Options" to "nosniff"), ByteArrayInputStream("Bundled resource not found".toByteArray()))
 
     fun close() {
+        if (activity.isSelected(this)) NotificationViewing.clear()
         closeDocumentBoot()
         documentReady = false
         documentGeneration++

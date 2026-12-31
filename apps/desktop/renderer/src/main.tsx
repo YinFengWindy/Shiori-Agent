@@ -411,14 +411,6 @@ function App(): React.ReactElement {
     const action = direction === "back" ? navigation.requestBack(intent) : intent ? navigation.request(intent) : Promise.resolve(false);
     void action.catch(error => feedback.error(String(error)));
   }
-  useDesktopNotificationNavigation({
-    ready: bridgeLifecycle.ready && health === "online",
-    guardNavigation: guardLeave,
-    openChatView,
-    openRole,
-    feedback,
-  });
-
 
   // Navigating from the compact overlay drawer closes it, whatever the entry point was.
   const { dismissOverlay: dismissSidebarOverlay } = leftSidebar;
@@ -438,6 +430,10 @@ function App(): React.ReactElement {
   });
   const [messageNavigator] = useState(() => createMessageNavigator({ sessions: clientSession,
     navigate: (roleId, current) => navigateMessageRole.current(roleId, current) }));
+  useDesktopNotificationNavigation({
+    ready: bridgeLifecycle.ready && health === "online" && !bridgeLifecycle.locked,
+    request, navigator: messageNavigator, feedback,
+  });
   const messageNavigation = useSyncExternalStore(messageNavigator.subscribe, messageNavigator.getSnapshot, messageNavigator.getSnapshot);
   useEffect(() => { messageNavigator.reconcile(); }, [messageNavigator, clientSnapshot]);
   useEffect(() => { messageNavigator.observeRole(bridgeReady && mainView.kind === "chat" ? activeRoleId : ""); }, [messageNavigator, activeRoleId, mainView.kind, bridgeReady]);
@@ -562,7 +558,7 @@ function App(): React.ReactElement {
         highlightedMessageKey={highlightedMessageKey}
         onMessageNavigationTargetMounted={handleMessageNavigationTargetMounted}
         visibleIllustrationUrl={visibleIllustrationUrl}
-        windowVisible={windowVisible}
+        windowVisible={windowVisible && !bridgeLifecycle.locked}
         onGoToNextChatImage={selectNextChatImage}
         onGoToPreviousChatImage={selectPreviousChatImage}
         onOpenChatImageLightbox={openSelectedChatImageLightbox}

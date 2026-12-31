@@ -2,6 +2,8 @@ import { chatTerminalEventMethods } from "@yinfengwindy/shiori-sdk";
 
 const synchronousDesktopBridgeEvents = new Set<string>([
   "bridge.exit",
+  "system.lock-state",
+  "notifications.changed",
   "chat.delta",
   "chat.message",
   "chat.tool.started",

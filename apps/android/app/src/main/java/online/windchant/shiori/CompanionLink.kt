@@ -21,6 +21,8 @@ internal class CompanionLink(
     private val dispatch: (() -> Unit) -> Unit,
     private val report: (Result) -> Unit,
     private val client: OkHttpClient = http,
+    private val changed: () -> Unit = {},
+    private val response: (JSONObject) -> Unit = {},
 ) : WebSocketListener() {
     private val handshake = CompanionHandshake(target)
     private val request = Request.Builder().url(target.origin + "/api/session")
@@ -28,6 +30,8 @@ internal class CompanionLink(
     private val session = client.newCall(request)
     private var socket: WebSocket? = null
     private var cancelled = false
+    private var serial = 0L
+    private var outstanding: NotificationRequest? = null
 
     /** Dispatch and cancellation are serialized by the service, including late HTTP callbacks. */
     fun connect() {
@@ -65,13 +69,52 @@ internal class CompanionLink(
 
     private fun deliver(result: Result) = dispatch { if (!cancelled) report(result) }
 
-    override fun onMessage(webSocket: WebSocket, text: String) = dispatch {
-        if (!cancelled) report(handshake.receive(text))
+    /** Match one in-flight page independently of the heartbeat. Hints never complete either request. */
+    fun send(request: NotificationRequest): Boolean {
+        if (cancelled || !handshake.ready || outstanding != null) return false
+        if (socket?.send(request.frame((++serial).toString())) != true) return false
+        outstanding = request
+        return true
+    }
+
+    override fun onMessage(webSocket: WebSocket, text: String) {
+        if (text.length > 4 * 1024 * 1024) return deliver(Result.UNSUPPORTED)
+        val frame = try { JSONObject(text) } catch (_: JSONException) { return deliver(Result.UNSUPPORTED) }
+        dispatch {
+            if (cancelled) return@dispatch
+            if (!handshake.ready) report(handshake.receive(text))
+            else when (frame.opt("type")) {
+                "pong" -> report(handshake.receive(text))
+                "changed" -> changed()
+                "response" -> {
+                    val pending = outstanding
+                    outstanding = null
+                    val body = frame.optJSONObject("payload")
+                    when {
+                        pending == null || frame.opt("id") != serial.toString() ||
+                            frame.opt("method") != pending.method || !frame.has("error") -> report(Result.UNSUPPORTED)
+                        // A generation may have changed; a fresh handshake and sync are authoritative.
+                        !frame.isNull("error") -> report(Result.RETRY)
+                        body == null -> report(Result.UNSUPPORTED)
+                        pending is NotificationRequest.Sync && body.opt("instance_id") !is String ->
+                            report(Result.UNSUPPORTED)
+                        pending is NotificationRequest.Sync && body.opt("instance_id") != target.instance ->
+                            report(Result.WRONG_DEVICE)
+                        else -> response(body)
+                    }
+                }
+                else -> report(Result.UNSUPPORTED)
+            }
+        }
     }
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) = deliver(Result.UNSUPPORTED)
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = deliver(Result.RETRY)
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-        deliver(if (response?.code == 404) Result.UNSUPPORTED else Result.RETRY)
+        deliver(when (response?.code) {
+            401 -> Result.WRONG_DEVICE
+            404 -> Result.UNSUPPORTED
+            else -> Result.RETRY
+        })
 
     fun ping() = !cancelled && handshake.ping() && socket?.send("""{"type":"ping"}""") == true
 

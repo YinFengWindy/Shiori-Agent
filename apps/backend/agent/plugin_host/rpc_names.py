@@ -11,6 +11,7 @@ HOST_RPC_NAMESPACES = frozenset(
         "identities",
         "memory",
         "models",
+        "notifications",
         "phone",
         "plugin",
         "plugins",

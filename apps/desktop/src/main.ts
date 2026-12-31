@@ -217,6 +217,7 @@ function shouldHideDesktopWindowOnClose(): boolean {
 }
 
 function wireDesktopWindow(window: BrowserWindow): BrowserWindow {
+  messageNotifications?.watchWindow(window);
   attachDesktopWindowLifecycle(window, {
     shouldHideOnClose: shouldHideDesktopWindowOnClose,
   });
@@ -283,7 +284,6 @@ void app.whenReady().then(async () => {
     bridge.setNativeHost(nativeHost);
     app.once("will-quit", () => nativeHost.dispose());
   }
-  void startBridge(bridge);
   // DesktopSurface (#181). No pet-specific code remains on this side: since
   // #181-C the pet's controller lives in `plugins/desktop_pet/background/` and
   // reaches these primitives over IPC like any other plugin would.
@@ -352,6 +352,7 @@ void app.whenReady().then(async () => {
   const sessions = createNativeRuntime(pluginHostWindow, bridge, activeVoiceRecorder);
   nativeSessions = sessions;
   messageNotifications = createDesktopMessageNotifications({
+    bridge,
     getWindow: () => desktopWindow,
     activation: notificationActivation,
     windowsIdentity,
@@ -362,6 +363,8 @@ void app.whenReady().then(async () => {
     const activity = surfaceRoleActivity(event);
     if (activity) activeDesktopSurfaces.publishActivity(activity);
   });
+  // Subscribe before the first ready/snapshot, including events racing enrollment.
+  void startBridge(bridge);
   // The host reports OS availability; plugins own their presentation and behavior.
   powerMonitor.on("lock-screen", () => publishDesktopEvent("system.lock-state", { locked: true }));
   powerMonitor.on("unlock-screen", () => publishDesktopEvent("system.lock-state", { locked: false }));

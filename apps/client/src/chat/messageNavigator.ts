@@ -52,11 +52,11 @@ export function createMessageNavigator(options: {
     cancel,
     /** Called only after the shell has committed an actual role/route change. */
     observeRole(roleId: string) { if (intent && intent.roleId !== roleId) cancel(); },
-    async locate(request: MessageNavigationTarget) {
+    async locate(request: MessageNavigationTarget, authorized: () => boolean = () => true) {
       clearTimer();
       const target: Intent = { ...request, token: Symbol(), scope: options.sessions.getSnapshot().scope, key: request.messageId || request.messageKey || "", retries: 0, reading: false, accepted: false };
       intent = target;
-      if (!await options.navigate(target.roleId, () => current(target)) || !current(target)) {
+      if (!await options.navigate(target.roleId, () => current(target) && authorized()) || !current(target) || !authorized()) {
         if (current(target)) cancel();
         return false;
       }

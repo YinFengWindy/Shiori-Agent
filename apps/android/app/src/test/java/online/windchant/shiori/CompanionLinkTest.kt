@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -20,6 +21,8 @@ class CompanionLinkTest {
     private val server = MockWebServer()
     private val dispatch = LinkedBlockingQueue<() -> Unit>()
     private val results = mutableListOf<Result>()
+    private val responses = mutableListOf<JSONObject>()
+    private var hints = 0
     private lateinit var link: CompanionLink
     private lateinit var origin: String
     private val cookie = "__Host-shiori-device=abcdefghijklmnopqrstuvwxyz"
@@ -34,7 +37,8 @@ class CompanionLinkTest {
         server.start()
         origin = "https://localhost:${server.port}"
         client = CompanionLink.http.newBuilder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
-        link = CompanionLink(CompanionTarget(origin, "pc", "phone"), cookie, { dispatch.add(it) }, { results.add(it) }, client)
+        link = CompanionLink(CompanionTarget(origin, "pc", "phone"), cookie, { dispatch.add(it) },
+            { results.add(it) }, client, { hints++ }, { responses.add(it) })
     }
 
     @After fun close() {
@@ -84,6 +88,80 @@ class CompanionLinkTest {
         next()
         assertEquals(listOf(Result.WRONG_DEVICE), results)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `correlated sync and page coexist with changed and an outstanding pong over TLS`() {
+        val commands = LinkedBlockingQueue<JSONObject>()
+        server.enqueue(MockResponse().setBody(session))
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                webSocket.send("""{"type":"ready","protocol":1,"instance_id":"pc","device_id":"phone"}""")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val command = JSONObject(text)
+                if (command.getString("type") == "ping") {
+                    webSocket.send("""{"type":"pong"}""")
+                    return
+                }
+                commands.add(command)
+                val payload = if (command.getString("method") == "notifications.sync") {
+                    webSocket.send("""{"type":"changed"}""")
+                    JSONObject("""{"instance_id":"pc","sessions":[]}""")
+                } else JSONObject("""{"items":[],"active":[],"read_through_seq":0,"scanned_through":7}""")
+                webSocket.send(JSONObject().put("type", "response").put("id", command.getString("id"))
+                    .put("method", command.getString("method")).put("payload", payload).put("error", JSONObject.NULL).toString())
+            }
+        }))
+        link.connect()
+        next()
+        assertFalse(link.send(NotificationRequest.Sync()))
+        next()
+        assertTrue(link.send(NotificationRequest.Sync()))
+        assertTrue(link.ping())
+        next()
+        assertEquals(1, hints)
+        assertFalse(link.send(NotificationRequest.Sync()))
+        assertFalse(link.ping())
+        next()
+        assertEquals("pc", responses.single().getString("instance_id"))
+        val scope = NotificationScope("joye", "session", "generation")
+        val request = NotificationRequest.Page(NotificationHead(scope, 7, 0, 1), 6, listOf(NotificationKey(scope, "kept", 5)))
+        assertTrue(link.send(request))
+        next()
+        next()
+        assertEquals(listOf(Result.CONNECTED, Result.CONNECTED), results)
+        assertEquals(7, responses.last().getInt("scanned_through"))
+        val sync = commands.remove()
+        val page = commands.remove()
+        assertEquals("request", sync.getString("type"))
+        assertEquals("notifications.sync", sync.getString("method"))
+        assertEquals(0, sync.getJSONObject("payload").length())
+        assertNotEquals(sync.getString("id"), page.getString("id"))
+        assertEquals("notifications.page", page.getString("method"))
+        val body = page.getJSONObject("payload")
+        assertEquals("generation", body.getString("generation"))
+        assertEquals("kept", body.getJSONArray("active_ids").getString(0))
+        assertEquals(6, body.getInt("after_seq"))
+        assertEquals(7, body.getInt("through_seq"))
+    }
+
+    @Test fun `a different request id cannot complete a pull`() {
+        server.enqueue(MockResponse().setBody(session))
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                webSocket.send("""{"type":"ready","protocol":1,"instance_id":"pc","device_id":"phone"}""")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                webSocket.send("""{"type":"response","id":"stale","method":"notifications.sync","payload":{"instance_id":"pc","sessions":[]},"error":null}""")
+            }
+        }))
+        link.connect()
+        next()
+        next()
+        assertTrue(link.send(NotificationRequest.Sync()))
+        next()
+        assertEquals(Result.UNSUPPORTED, results.last())
+        assertTrue(responses.isEmpty())
     }
 
     @Test fun `redirect does not forward the device grant even to another path on the same host`() {

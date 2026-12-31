@@ -27,6 +27,7 @@ internal class CompanionControls(private val activity: MainActivity) {
             cancelPermission()
             preferences.select(target)
             activity.stopService(service)
+            MessageNotifications.clear(activity)
             startError = null
         }
         if (resumed) restore()
@@ -50,15 +51,16 @@ internal class CompanionControls(private val activity: MainActivity) {
     }
 
     /** Restore only a previously confirmed and explicitly enabled grant when the UI is visible. */
-    fun restore() {
+    fun restore(newEnrollment: Boolean = false) {
         val target = preferences.selected ?: return
         if (!preferences.enabled(target) || pending != null) return
         if (!CompanionNotice.allowed(activity)) {
             activity.stopService(service)
+            MessageNotifications.clear(activity)
             return
         }
         val state = CompanionService.status
-        if (state?.first == target && state.second in setOf(CompanionState.CONNECTING,
+        if (!newEnrollment && state?.first == target && state.second in setOf(CompanionState.CONNECTING,
                 CompanionState.CONNECTED, CompanionState.RECONNECTING)) return
         startError = try {
             activity.startForegroundService(service)
@@ -70,6 +72,7 @@ internal class CompanionControls(private val activity: MainActivity) {
     private fun snapshot(target: CompanionTarget): JSONObject {
         val enabled = preferences.enabled(target)
         val state = when {
+            preferences.revoked(target) -> CompanionState.UNAUTHORIZED
             preferences.requested(target) && !CompanionNotice.allowed(activity) -> CompanionState.PERMISSION
             !enabled -> CompanionState.OFF
             else -> startError ?: CompanionService.status?.takeIf { it.first == target }?.second ?: CompanionState.CONNECTING
@@ -103,7 +106,7 @@ internal class CompanionControls(private val activity: MainActivity) {
                     catch (error: RuntimeException) { pending = null; throw error }
                 } else {
                     cancelPermission()
-                    apply(target, enabled && CompanionNotice.allowed(activity), reply)
+                    apply(target, enabled, reply)
                 }
             }
         }
@@ -116,7 +119,7 @@ internal class CompanionControls(private val activity: MainActivity) {
             request.reply(null, "登录已改变，通知授权未应用。")
             return
         }
-        apply(request.target, CompanionNotice.allowed(activity), request.reply)
+        apply(request.target, true, request.reply)
     }
 
     fun cancelPermission() {
@@ -125,16 +128,22 @@ internal class CompanionControls(private val activity: MainActivity) {
         request.reply(null, "授权已取消。")
     }
 
-    private fun apply(target: CompanionTarget, enabled: Boolean, reply: NativeReply) {
+    private fun apply(target: CompanionTarget, requested: Boolean, reply: NativeReply) {
+        val wasEnabled = preferences.enabled(target)
+        // Permission revocation stops delivery but does not turn a previous enrollment into an OFF interval.
+        val enabled = requested && (wasEnabled || CompanionNotice.allowed(activity))
         val saved = preferences.setEnabled(target, enabled)
-        if (!enabled || !saved) activity.stopService(service)
+        if (!enabled || !saved) {
+            activity.stopService(service)
+            MessageNotifications.clear(activity)
+        }
         if (!saved) {
             if (enabled) preferences.setEnabled(target, false)
             reply(null, "陪伴设置保存失败，请检查存储空间。")
             return
         }
         startError = null
-        if (enabled) restore()
+        if (enabled) restore(newEnrollment = !wasEnabled)
         reply(snapshot(target), null)
     }
 }

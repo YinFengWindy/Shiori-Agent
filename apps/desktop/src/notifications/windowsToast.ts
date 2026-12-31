@@ -14,15 +14,16 @@ function xmlText(value: string) {
 /** Uses a durable OS protocol target rather than Electron's per-notification COM object/tag. */
 export function windowsNotificationToast(options: {
   protocol: string;
-  roleId: string;
+  token: string;
+  quiet: boolean;
   title: string;
   body: string;
   iconPath: string;
 }) {
-  const launch = xmlText(notificationActivationUrl(options.protocol, options.roleId));
+  const launch = xmlText(notificationActivationUrl(options.protocol, options.token));
   const icon = xmlText(pathToFileURL(options.iconPath).href);
   return `<toast activationType="protocol" launch="${launch}"><visual><binding template="ToastGeneric">`
     + `<image placement="appLogoOverride" src="${icon}"/>`
     + `<text>${xmlText(options.title)}</text><text>${xmlText(options.body)}</text>`
-    + "</binding></visual></toast>";
+    + "</binding></visual>" + (options.quiet ? '<audio silent="true"/>' : "") + "</toast>";
 }

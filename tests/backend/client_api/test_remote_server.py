@@ -11,10 +11,18 @@ from starlette.websockets import WebSocket
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from client_api.access import AccessDenied, COOKIE_NAME
+from client_api.access import AccessDenied, COOKIE_NAME, RemoteAccessController
+from client_api.caller import ClientCaller
 from client_api.gateway import RemoteGateway
 from client_api.remote_server import create_remote_app
-from tests.backend.client_api.test_access import ORIGIN, pair, remote_socket, running
+from tests.backend.client_api.test_access import (
+    HEADERS,
+    ORIGIN,
+    pair,
+    remote_socket,
+    running,
+    unused_port,
+)
 from tests.backend.client_api.test_gateway import create_role
 
 
@@ -117,11 +125,64 @@ async def test_notifications_require_proxy_origin_cookie_and_a_shared_slot(tmp_p
         await _assert_detached(controller)
 
 
-async def test_notifications_reject_non_heartbeat_frames_without_dispatch(tmp_path):
+async def test_notification_requests_only_admit_feed_reads_and_coalesce_wakeups(
+    tmp_path,
+):
+    async with running(tmp_path) as (controller, client, gateway, service):
+        token, _, _ = await pair(controller, client)
+        async with _notifications(controller, token) as socket:
+            await _text_frame(socket)
+            request = {"id": "one", "method": "notifications.sync", "payload": {}}
+            await socket.send(json.dumps({**request, "type": "request"}))
+            assert (await _text_frame(socket))["id"] == request["id"]
+            assert gateway.executed == [request]
+            await service.publish(
+                {"method": "chat.delta", "payload": {"content_delta": "private"}}
+            )
+            await socket.send('{"type":"ping"}')
+            assert await _text_frame(socket) == {"type": "pong"}
+            for method in ("session.updated", "notifications.changed"):
+                await service.publish(
+                    {"method": method, "payload": {"secret": "must-not-leak"}}
+                )
+                assert await _text_frame(socket) == {"type": "changed"}
+        await _assert_detached(controller)
+        assert not service.listeners
+
+
+async def test_revocation_cancels_an_inflight_notification_page(tmp_path):
+    async with running(tmp_path) as (controller, client, gateway, service):
+        token, paired, _ = await pair(controller, client)
+        gateway.release.clear()
+        async with _notifications(controller, token) as socket:
+            await _text_frame(socket)
+            await socket.send(
+                json.dumps(
+                    {
+                        "type": "request",
+                        "id": "queued",
+                        "method": "notifications.page",
+                        "payload": {},
+                    }
+                )
+            )
+            await asyncio.wait_for(gateway.waiting.wait(), 2)
+            controller.revoke(paired.json()["device"]["id"])
+            gateway.release.set()
+            with pytest.raises(ConnectionClosed):
+                await _text_frame(socket)
+        await _assert_detached(controller)
+        assert not gateway.executed and not service.listeners
+
+
+async def test_notifications_reject_non_feed_frames_without_dispatch(tmp_path):
     async with running(tmp_path) as (controller, client, gateway, _):
         token, _, _ = await pair(controller, client)
         for invalid in (
             b'{"type":"ping"}',
+            '{"type":"request","id":"a","method":"notifications.read","payload":{}}',
+            '{"type":"request","id":"a","method":"chat.send","payload":{}}',
+            '{"type":"request","id":"a","method":"notifications.sync","method":"chat.send","payload":{}}',
             '{"type":',
             '{"type":"ping","payload":{}}',
             '{"type":"chat","type":"ping"}',
@@ -275,3 +336,92 @@ async def test_http_upload_and_resource_download_use_same_owned_file_then_stop_o
     with pytest.raises(AccessDenied):
         await app(scope, receive, send)
     assert len(delivered) == 64 * 1024 and bytes(delivered) == content[: 64 * 1024]
+
+
+async def test_paired_companion_replays_a_gap_and_only_withdraws_the_row_read_on_desktop(
+    local_bridge,
+):
+    manager = local_bridge.runtime.session_manager
+    controller = RemoteAccessController(local_bridge, manager.workspace)
+    local_bridge.set_remote_access(controller)
+    await create_role(local_bridge)
+    await controller.handle(
+        "remote.configure",
+        {"enabled": True, "public_origin": ORIGIN, "port": unused_port()},
+    )
+
+    async def pull(socket, method, payload):
+        await socket.send(
+            json.dumps(
+                {"id": method, "type": "request", "method": method, "payload": payload}
+            )
+        )
+        reply = await _text_frame(socket)
+        assert (
+            reply["type"] == "response"
+            and reply["id"] == method
+            and reply["error"] is None
+        ), reply
+        return reply["payload"]
+
+    async def desktop(method, payload):
+        response = await local_bridge.invoke(
+            {"id": "local", "method": method, "payload": payload},
+            caller=ClientCaller.local_owner(),
+        )
+        assert response.error is None, response.error
+        return response.payload
+
+    try:
+        async with httpx.AsyncClient(
+            base_url=controller.status()["local_url"], headers=HEADERS, trust_env=False
+        ) as client:
+            token, _, _ = await pair(controller, client)
+        session = manager.get_or_create("role:mira")
+        session.add_message("assistant", "history")
+        manager.save(session)
+        async with _notifications(controller, token) as phone:
+            ready = await _text_frame(phone)
+            initial = await pull(phone, "notifications.sync", {})
+            assert initial["instance_id"] == ready["instance_id"]
+            [baseline] = initial["sessions"]
+        session.add_message("assistant", "reply")
+        session.add_message("assistant", "followup", proactive=True)
+        manager.save(session)
+        async with _notifications(controller, token) as phone:
+            await _text_frame(phone)
+            [head] = (await pull(phone, "notifications.sync", {}))["sessions"]
+            scope = {"role_id": "mira", "session_key": session.key}
+            query = {
+                **scope,
+                "generation": head["generation"],
+                "after_seq": baseline["head_seq"],
+                "through_seq": head["head_seq"],
+                "active_ids": [],
+            }
+            page = await pull(phone, "notifications.page", query)
+            assert [item["preview"] for item in page["items"]] == ["reply", "followup"]
+            visible = (await desktop("session.messagesPage", {"role_id": "mira"}))[
+                "page"
+            ]["messages"][1]
+            await desktop(
+                "notifications.read",
+                {
+                    **scope,
+                    "message_id": visible["id"],
+                    "timestamp": visible["timestamp"],
+                },
+            )
+            assert await _text_frame(phone) == {"type": "changed"}
+            synced = await pull(
+                phone,
+                "notifications.page",
+                {
+                    **query,
+                    "active_ids": [row["message_id"] for row in page["items"]],
+                    "after_seq": page["scanned_through"],
+                },
+            )
+            assert not synced["items"] and synced["active"] == page["items"][1:]
+    finally:
+        await controller.aclose()

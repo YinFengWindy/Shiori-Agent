@@ -2,7 +2,7 @@
   "schema": 1,
   "baseUrl": "https://updates.windchant.online",
   "runtime": 3,
-  "clientApi": 8,
+  "clientApi": 9,
   "storageEpoch": 1,
   "minApkVersionCode": 5,
   "keyId": "shiori-android-ota-20261209",

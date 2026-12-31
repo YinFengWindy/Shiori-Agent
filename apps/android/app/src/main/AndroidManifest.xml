@@ -57,7 +57,7 @@
             android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled connection monitor for the paired Shiori PC. Shows live availability in an ongoing notification after the chat UI closes until disabled in Settings." />
+                android:value="User-enabled connection to a paired Shiori PC for live availability and incoming character message notifications after the chat UI closes, until disabled in Settings." />
         </service>
         <receiver android:name=".ShareTargetReceiver" android:exported="false" />
     </application>

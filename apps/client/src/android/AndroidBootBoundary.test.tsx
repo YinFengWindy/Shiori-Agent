@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import React, { act } from "react";
 import { mountTestComponent } from "@yinfengwindy/shiori-sdk/testing";
+import { runtime, storageEpoch } from "../../../android/ota.json";
 import { CLIENT_API_VERSION } from "../api/requests.generated";
 import { AndroidBootBoundary } from "./AndroidBootBoundary";
 import type { AndroidUpdateSnapshot } from "./otaTypes";
 
-function bootHarness() {
+function bootHarness(installedRuntime = runtime) {
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
   let health: "trial" | "healthy" | "failed" = "trial";
   const ota: AndroidUpdateSnapshot = {
-    enabled: true, channel: "preview", runtime: 2, clientApi: CLIENT_API_VERSION, storageEpoch: 1,
+    enabled: true, channel: "preview", runtime: installedRuntime, clientApi: CLIENT_API_VERSION, storageEpoch,
     current: { id: "candidate", sourceRevision: "a".repeat(40), sequence: 1, embedded: false },
     staged: null, phase: "idle", error: null, bootToken: "document-one", trial: true,
   };
@@ -83,5 +84,16 @@ test("disposing the document before its second frame cannot bless a later docume
     await native.frame();
     assert.equal(native.health, "trial");
     assert.equal(native.pendingFrames, 0);
+  } finally { await view.cleanup(); }
+});
+
+test("the previous native runtime cannot confirm a new notification bridge bundle", async context => {
+  context.mock.method(console, "error", () => undefined);
+  const native = bootHarness(runtime - 1);
+  const view = await mountTestComponent(<AndroidBootBoundary><div data-local-shell="offline" /></AndroidBootBoundary>, native);
+  try {
+    await native.frame(); await native.frame();
+    assert.equal(native.health, "failed");
+    assert.ok(view.container.querySelector('[role="alert"]'));
   } finally { await view.cleanup(); }
 });

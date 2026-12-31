@@ -222,7 +222,7 @@ Windows 插件的 UI/background/surface 和本机执行入口继续由 Windows �
 | A3 共享聊天与媒体 | [#1052](https://github.com/YinFengWindy/Shiori-Agent/issues/1052) | A2 基础已满足 | 已确认共享前端并开始实施；子项 #1062–#1064 |
 | A4 一致性与恢复 | [#1053](https://github.com/YinFengWindy/Shiori-Agent/issues/1053) | A2 基础已满足 | 与 A3 并行实施；子项 #1065–#1066，联合 UI 验收依赖 A3 |
 | B1 Android 壳 | [#1054](https://github.com/YinFengWindy/Shiori-Agent/issues/1054) | A3、A4 | 未实施 |
-| B2 通知与后台恢复 | [#1055](https://github.com/YinFengWindy/Shiori-Agent/issues/1055) | B1 | 未实施 |
+| B2 通知与后台恢复 | [#1055](https://github.com/YinFengWindy/Shiori-Agent/issues/1055) | B1 | [已实现，待双端验收](2026-12-31-android-companion.md) |
 | B3 首个 Android 插件 | [#1056](https://github.com/YinFengWindy/Shiori-Agent/issues/1056) | B1 | 待选定具体能力，不阻塞 B2/C |
 | C1 Windows 设备执行解耦 | [#1057](https://github.com/YinFengWindy/Shiori-Agent/issues/1057) | B2（阶段顺序） | 第三阶段预留，届时细化 |
 | C2 Linux 服务端部署 | [#1058](https://github.com/YinFengWindy/Shiori-Agent/issues/1058) | C1 | 第三阶段预留，届时细化 |

@@ -70,7 +70,7 @@ class RemoteAccessStore:
     def load(self) -> dict:
         """Read validated state; corrupt/unreadable state is never treated as enabled."""
         if not self.path.exists():
-            return {
+            state = {
                 "version": 1,
                 "instance_id": str(uuid.uuid4()),
                 "enabled": False,
@@ -78,6 +78,9 @@ class RemoteAccessStore:
                 "port": 18765,
                 "devices": [],
             }
+            # Local Windows notifications need a stable scope even before pairing.
+            self.save(state)
+            return state
         state = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or state.get("version") != 1:
             raise ValueError("手机接入配置版本无效")

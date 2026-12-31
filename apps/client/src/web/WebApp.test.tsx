@@ -20,7 +20,7 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
 async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false,
-  { pairing, host = null, companion }: { pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"]; companion?: boolean } = {}) {
+  { pairing, host = null, companion, tapDevice }: { tapDevice?: string; pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"]; companion?: boolean } = {}) {
   let connections = 0;
   const nativeIdentities: unknown[] = [];
   let accounts = [account], watermark = 0;
@@ -52,7 +52,11 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
         return;
       }
       if (request.method === "accounts.delete") accounts = [];
-      const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
+      const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? (tapDevice ? {
+        ...session, page: { ...session.page, messages: [{ id: "msg", role: "assistant", seq: 1, content: "通知原文", timestamp: "saved" }] },
+      } : session)
+        : request.method === "notifications.sync" ? { instance_id: "instance", sessions: [{ role_id: "joye", session_key: "role:joye", generation: "g", revision: 1, read_through_seq: -1, head_seq: 1 }] }
+        : request.method === "notifications.page" ? { items: [], active: [{ message_id: "msg", seq: 1, role_name: "Joye", kind: "text", preview: "通知原文", avatar: null, image: null }], scanned_through: 1, read_through_seq: -1 }
         : request.method === "settings.read" ? testSettings()
         : request.method === "remote.status" ? { epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true, public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: "device", devices: [] }
         : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host }
@@ -93,7 +97,8 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
           const { id, method, payload } = JSON.parse(text);
           methods.push(method);
           if (method === "connectionReady") nativeIdentities.push(payload);
-          const result = method === "info" ? { platform: "android", protocol: 1, version: "0.1.2", capabilities: { connectionReady: true, companion } }
+          const result = method === "info" ? { platform: "android", protocol: 1, version: "0.1.2", capabilities: { connectionReady: true, companion, notifications: Boolean(tapDevice) } }
+            : method === "pendingNotification" ? { target: { id: "tap", instanceId: "instance", deviceId: tapDevice, roleId: "joye", sessionKey: "role:joye", generation: "g", messageId: "msg" } }
             : method === "companionStatus" ? { enabled: true, state: "reconnecting" } : { accepted: true };
           queueMicrotask(() => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id, result }) }));
         } };
@@ -695,5 +700,25 @@ test("Android About keeps remote update controls inert until their disclosure is
     await act(() => toggle.click());
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.ok(update.closest("[inert]"));
+  } finally { await h.cleanup(); }
+});
+
+test("Android cold-start tap waits for the verified grant, opens the exact saved row and acknowledges it", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "device" });
+  try {
+    assert.ok(h.methods.indexOf("pendingNotification") > h.methods.indexOf("connectionReady"));
+    assert.equal(window.history.state.roleId, "joye");
+    assert.ok(h.view.container.querySelector('article[data-message-key="msg"]'));
+    assert.ok(h.methods.indexOf("acknowledgeNotification") > h.methods.indexOf("session.sync"));
+  } finally { await h.cleanup(); }
+});
+
+test("an Android tap from a superseded grant never navigates or acknowledges the new session", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "retired" });
+  try {
+    assert.ok(h.methods.includes("pendingNotification"));
+    assert.equal(window.history.state.mobilePage, "chats");
+    assert.equal(h.methods.includes("notifications.sync"), false);
+    assert.equal(h.methods.includes("acknowledgeNotification"), false);
   } finally { await h.cleanup(); }
 });

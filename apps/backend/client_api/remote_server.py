@@ -28,6 +28,7 @@ from client_api.access import (
 from client_api.caller import ClientCaller, device_scope
 from client_api.frames import ClientEventTooLarge, encode_frame
 from client_api.media_projection import project_remote_media
+from client_api.notification_socket import NotificationSocket
 from client_api.observation import ClientObservation
 from client_api.web_assets import ClientWebAssets
 from desktop_bridge.operation_context import PROCESS_EPOCH
@@ -86,17 +87,6 @@ async def _json_body(request: Request) -> dict:
     if not isinstance(result, dict):
         raise ValueError("请求必须是对象")
     return result
-
-
-def _is_notification_ping(raw: object) -> bool:
-    # A heartbeat has a single field. Keep parsing shallow and reject duplicate
-    # keys instead of letting a trailing "type" overwrite an earlier command.
-    if not isinstance(raw, str) or len(raw) > 256:
-        return False
-    try:
-        return json.loads(raw, object_pairs_hook=tuple) == (("type", "ping"),)
-    except ValueError:
-        return False
 
 
 async def _wait_for_disconnect(tasks: list[asyncio.Task]) -> None:
@@ -316,28 +306,20 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             return
         token, device, connection_id, stopped = grant
 
-        async def heartbeat() -> None:
-            # No business subscription, RPC dispatcher or queue on this socket.
-            controller.authenticate(token)
-            reply = {
-                "type": "ready",
-                "protocol": 1,
-                "instance_id": controller.status()["instance_id"],
-                "device_id": device["id"],
-            }
-            while not stopped.is_set():
-                # A slow reply must not extend the heartbeat deadline.
-                async with asyncio.timeout(NOTIFICATION_IDLE_SECONDS):
-                    async with asyncio.timeout(SOCKET_WRITE_SECONDS):
-                        await connection.send_json(reply)
-                    frame = await connection.receive()
-                if not _is_notification_ping(frame.get("text")):
-                    return
-                controller.authenticate(token)
-                controller.touch(connection_id)
-                reply = {"type": "pong"}
-
-        tasks = [asyncio.create_task(heartbeat()), asyncio.create_task(stopped.wait())]
+        channel = NotificationSocket(
+            controller,
+            connection,
+            ClientCaller.paired_owner(
+                device["id"], lambda: controller.authenticate(token), connection_id
+            ),
+            write_timeout=SOCKET_WRITE_SECONDS,
+            idle_timeout=NOTIFICATION_IDLE_SECONDS,
+        )
+        tasks = [
+            asyncio.create_task(channel.serve()),
+            asyncio.create_task(channel.changes()),
+            asyncio.create_task(stopped.wait()),
+        ]
         try:
             await _wait_for_disconnect(tasks)
         finally:

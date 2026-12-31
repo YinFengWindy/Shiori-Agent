@@ -1,47 +1,35 @@
 import { useEffect } from "react";
 import { errorMessage, useLatestRef } from "@yinfengwindy/shiori-sdk";
+import type { ClientRequest } from "../../../../client/src/api/clientApi";
+import { locateNotification } from "../../../../client/src/chat/locateNotification";
+import type { MessageNavigator } from "../../../../client/src/chat/messageNavigator";
 import type { FeedbackReporter } from "../shared/feedback/feedbackStore";
 
-type NotificationNavigationOptions = {
-  ready: boolean;
-  guardNavigation(action: () => void): void;
-  openChatView(options: { recordHistory: boolean }): void;
-  openRole(roleId: string): Promise<boolean>;
-  feedback: FeedbackReporter;
-};
-
-/** Opens clicked chats after bootstrap, preserving pending clicks and the existing unsaved-edit guard. */
-export function useDesktopNotificationNavigation({ ready, ...callbacks }: NotificationNavigationOptions) {
-  const latest = useLatestRef(callbacks);
+/** A click is acknowledged only after the shared draft guard and message lookup both succeed. */
+export function useDesktopNotificationNavigation({ ready, request, navigator, feedback }: {
+  ready: boolean; request: ClientRequest; navigator: MessageNavigator; feedback: FeedbackReporter;
+}) {
+  const latest = useLatestRef(feedback);
   useEffect(() => {
     if (!ready) return;
-    let cancelled = false;
-    let requestVersion = 0;
+    let cancelled = false, requestVersion = 0;
     let lastTargetId: number | null = null;
     const api = window.miraDesktop.notifications;
-    const reportError = (error: unknown) => {
-      if (!cancelled) latest.current.feedback.error(`打开通知会话失败：${errorMessage(error)}`);
-    };
     async function navigate() {
       const version = ++requestVersion;
       const target = await api.getPending();
       if (cancelled || version !== requestVersion || !target || target.id === lastTargetId) return;
       lastTargetId = target.id;
-      latest.current.guardNavigation(() => {
-        if (cancelled || target.id !== lastTargetId) return;
-        latest.current.openChatView({ recordHistory: false });
-        void latest.current.openRole(target.roleId).then(async (opened) => {
-          if (opened && !cancelled) await api.acknowledge(target.id);
-        }).catch(reportError);
-      });
+      const current = () => !cancelled && lastTargetId === target.id;
+      if (await locateNotification(target, request, navigator, current) && current()) await api.acknowledge(target.id);
     }
-    const onClicked = () => { void navigate().catch(reportError); };
-    // Subscribe before reading so a click between bootstrap and this effect cannot be lost.
+    const onClicked = () => {
+      void navigate().catch(error => {
+        if (!cancelled) latest.current.error(`打开通知会话失败：${errorMessage(error)}`);
+      });
+    };
     const unsubscribe = api.onClicked(onClicked);
     onClicked();
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [latest, ready]);
+    return () => { cancelled = true; unsubscribe(); };
+  }, [latest, ready, request, navigator]);
 }

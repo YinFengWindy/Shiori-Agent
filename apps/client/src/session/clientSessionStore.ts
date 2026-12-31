@@ -1,4 +1,5 @@
-import { BridgeError, type SessionPayload } from "@yinfengwindy/shiori-sdk";
+import { createNotificationReads } from "./notificationReads";
+import { BridgeError, type SessionMessage, type SessionPayload } from "@yinfengwindy/shiori-sdk";
 import { ClientApiError, type ClientRequest } from "../api/clientApi";
 import { createClientEvents } from "../api/clientEvents";
 import type { ClientEvent } from "../api/clientDecoder";
@@ -41,6 +42,28 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     if (message) options.onError?.(message, roleId, failure instanceof BridgeError ? failure : undefined);
   }
   function report(message: string, roleId = visibleRole, failure?: unknown) { publishError(message, roleId, failure, "action"); }
+  const receipts = createNotificationReads(options.storage, options.request, report);
+  // Rows with a durable sequence are not read just because their role was selected.
+  const unread = new Map<string, Map<string, number>>();
+  function showCount(roleId: string, count: number) {
+    const snapshot = state.getSnapshot();
+    if ((snapshot.unreadCounts[roleId] ?? 0) !== count) {
+      state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [roleId]: count } });
+    }
+  }
+  function markThrough(roleId: string, seq: number) {
+    const rows = unread.get(roleId);
+    if (!rows) return;
+    for (const [id, position] of rows) if (position <= seq) rows.delete(id);
+    showCount(roleId, rows.size);
+  }
+  function reportRead(roleId: string, sessionKey: string, message: SessionMessage) {
+    const session = state.getSnapshot().sessions[roleId];
+    if (!session || session.key !== sessionKey || !session.messages.includes(message)
+      || !message.id || !message.timestamp || message.seq === undefined || message.role !== "assistant" || message.streaming) return;
+    receipts.observe(roleId, sessionKey, message);
+    markThrough(roleId, message.seq);
+  }
   function beginRead(roleId: string) {
     const previous = errorOwners.get(roleId);
     return {
@@ -57,9 +80,11 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   function updateSession(roleId: string, update: (current: SessionPayload | null) => SessionPayload | null) {
     const snapshot = state.getSnapshot(), current = snapshot.sessions[roleId] ?? null, next = update(current);
     if (next === current) return;
+    const replaced = current && (!next || current.created_at !== next.created_at);
+    if (replaced) { receipts.forget(roleId); unread.delete(roleId); }
     const sessions = { ...snapshot.sessions };
     if (next) sessions[roleId] = next; else delete sessions[roleId];
-    state.update({ ...snapshot, sessions });
+    state.update({ ...snapshot, sessions, ...(replaced ? { unreadCounts: { ...snapshot.unreadCounts, [roleId]: 0 } } : {}) });
   }
   function turn(roleId: string, value: ClientTurn | null) {
     const snapshot = state.getSnapshot(), previous = snapshot.turns[roleId];
@@ -99,7 +124,8 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       const entries = Object.entries(values).filter(([id]) => ids.has(id));
       return entries.length === Object.keys(values).length ? values : Object.fromEntries(entries);
     };
-    for (const id of removed) owner.invalidate(id);
+    for (const id of removed) { owner.invalidate(id); receipts.forget(id); }
+    for (const id of unread.keys()) if (!ids.has(id)) unread.delete(id);
     for (const id of errorOwners.keys()) if (!ids.has(id)) errorOwners.delete(id);
     const sessions = prune(snapshot.sessions), turns = prune(snapshot.turns), errors = prune(snapshot.errors), unreadCounts = prune(snapshot.unreadCounts);
     if (sessions !== snapshot.sessions || turns !== snapshot.turns || errors !== snapshot.errors || unreadCounts !== snapshot.unreadCounts) {
@@ -114,7 +140,8 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     retainRoles(roles.map(role => role.id));
   }
   function applyScope(scope: string) {
-    if (scope === state.getSnapshot().scope) return;
+    if (scope === state.getSnapshot().scope) { receipts.connect(scope); return; }
+    unread.clear();
     const previousScope = state.getSnapshot().scope;
     generation++; rolesGeneration++; owner.reset();
     // Ready can precede the identity query. Preserve that trusted connection,
@@ -125,6 +152,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       if (connection) events.observeConnection(connection);
     }
     errorOwners.clear(); state.reset(scope);
+    receipts.connect(scope);
   }
   function identify(): Promise<boolean> {
     if (identifying) return identifying;
@@ -166,8 +194,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   }
   function observeRole(roleId: string, isVisible = true) {
     visibleRole = roleId; visible = isVisible;
-    const snapshot = state.getSnapshot();
-    if (isVisible && snapshot.unreadCounts[roleId]) state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [roleId]: 0 } });
+    if (isVisible) showCount(roleId, unread.get(roleId)?.size ?? 0);
   }
   function consumeEvent(event: ClientEvent) {
     // Only main-chat events enter turn reconciliation. Domain events are
@@ -176,11 +203,21 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     if (event.method === "runtime.applied" || event.method === "roles.updated" || event.method === "session.updated" || event.method === "chat.message") {
       if (refreshTimer === undefined) refreshTimer = setTimeout(() => { refreshTimer = undefined; void refreshRoles().catch(error => report(String(error))); }, 200);
     }
-    if ((event.method === "session.updated" || event.method === "chat.message")
-      && event.payload.change === "message_appended"
-      && event.payload.messages.some(message => message.role === "assistant" && message.metadata?.proactive)) {
-      const id = event.payload.role_id, snapshot = state.getSnapshot();
-      if (!visible || id !== visibleRole) state.update({ ...snapshot, unreadCounts: { ...snapshot.unreadCounts, [id]: (snapshot.unreadCounts[id] ?? 0) + 1 } });
+    if (event.method === "notifications.changed") markThrough(event.payload.role_id, event.payload.read_through_seq);
+    if ((event.method === "session.updated" || event.method === "chat.message") && event.payload.change === "message_appended") {
+      const id = event.payload.role_id;
+      for (const row of event.payload.messages) {
+        if (row.role !== "assistant") continue;
+        if (row.id && row.seq !== undefined && row.timestamp) {
+          const rows = unread.get(id) ?? new Map<string, number>();
+          rows.set(row.id, row.seq);
+          unread.set(id, rows);
+          showCount(id, rows.size);
+        } else if (row.metadata?.proactive && (!visible || id !== visibleRole)) {
+          // A legacy event with no persisted position cannot produce a cross-device receipt.
+          showCount(id, (state.getSnapshot().unreadCounts[id] ?? 0) + 1);
+        }
+      }
     }
   }
   function receive(value: unknown) {
@@ -188,7 +225,7 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
     catch (error) { report(error instanceof Error ? error.message : String(error), "", error); return false; }
   }
   function disconnect() {
-    generation++; rolesGeneration++; identifying = undefined; owner.reset(); events.disconnect();
+    generation++; rolesGeneration++; identifying = undefined; owner.reset(); events.disconnect(); receipts.disconnect();
     if (refreshTimer !== undefined) { clearTimeout(refreshTimer); refreshTimer = undefined; }
     const snapshot = state.getSnapshot();
     if (Object.keys(snapshot.turns).length) state.update({ ...snapshot, turns: {} });
@@ -201,8 +238,8 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       disconnect(); events.observeConnection(next);
     },
     disconnect,
-    revoke() { const scope = state.getSnapshot().scope; disconnect(); owner.revoke(scope); errorOwners.clear(); state.reset(""); events.revoke(); },
-    observeRole, refreshRoles, sync, loadOlder, loadAround, readSnapshot: owner.readSnapshot, send, cancel, retry,
+    revoke() { const scope = state.getSnapshot().scope; disconnect(); receipts.revoke(); unread.clear(); owner.revoke(scope); errorOwners.clear(); state.reset(""); events.revoke(); },
+    observeRole, reportRead, refreshRoles, sync, loadOlder, loadAround, readSnapshot: owner.readSnapshot, send, cancel, retry,
     receive, report, updateSession, setRoles, retainRoles,
     removeRole(roleId: string) { owner.invalidate(roleId); setRoles(roles => roles.filter(role => role.id !== roleId)); },
     readSession: (roleId: string) => state.getSnapshot().sessions[roleId] ?? null,
