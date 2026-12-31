@@ -50,7 +50,8 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         bootSession?.bootRemainingMillis = 0L
         bootTicket?.let { failBundle(it) }
     }
-    private var authenticated = false
+    private var authenticated: CompanionTarget? = null
+    val confirmedTarget get() = authenticated?.takeIf { bootAcknowledged && documentReady }
     private var drawsBehindBars = false
     private var pageInsets: Pair<Int, Int>? = null
 
@@ -144,6 +145,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
             // APK entry can become the main document, and callbacks still check its URL.
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 if (view !== browser) return
+                if (activity.isSelected(this@InstanceBrowser)) NotificationViewing.clear()
                 if (documentReady) cancelVisibleFileOperations()
                 documentGeneration++
                 documentReady = view === browser && ConnectionPolicy.isEntry(url, origin)
@@ -161,6 +163,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 if (view === browser) {
+                    if (activity.isSelected(this@InstanceBrowser)) NotificationViewing.clear()
                     // Only destroy a dead renderer. Keep its boot lease for recovery if still pending.
                     documentReady = false
                     documentGeneration++
@@ -197,9 +200,9 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
     fun documentIdentity(view: WebView): Long? = documentGeneration.takeIf { view === browser && documentReady }
 
     /** Authentication and a healthy bundle can arrive in either order. */
-    fun connectionReady() {
-        authenticated = true
-        if (bootAcknowledged) activity.confirmLogin(this)
+    fun connectionReady(target: CompanionTarget) {
+        authenticated = target
+        if (bootAcknowledged) activity.confirmLogin(this, target)
     }
 
     /** Only the current document receives its own startup token. */
@@ -220,7 +223,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
                 drawsBehindBars = payload.opt("drawsBehindBars") == true
                 activity.refreshSafeArea()
                 stopBootClock()
-                if (authenticated) activity.confirmLogin(this)
+                authenticated?.let { activity.confirmLogin(this, it) }
                 bootCover?.let { root.removeView(it) }; bootCover = null
             }
             respond(JSONObject().put("accepted", accepted), null)
@@ -240,7 +243,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         drawsBehindBars = false
         pageInsets = null
         activity.refreshSafeArea()
-        authenticated = false
+        authenticated = null
         bootSession = selected
         bootTicket = OtaBootTicket(selected.id)
         bootAcknowledged = false
@@ -315,6 +318,7 @@ internal class InstanceBrowser(val activity: MainActivity, val origin: String) {
         mapOf("X-Content-Type-Options" to "nosniff"), ByteArrayInputStream("Bundled resource not found".toByteArray()))
 
     fun close() {
+        if (activity.isSelected(this)) NotificationViewing.clear()
         closeDocumentBoot()
         documentReady = false
         documentGeneration++

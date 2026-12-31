@@ -43,6 +43,7 @@ class DesktopAppService:
         delivery_key: str = "",
         already_persisted: bool = False,
         proactive: bool = True,
+        scene_cg: bool = False,
     ) -> tuple[Session, dict[str, Any]]:
         """Validates pushes and persists only deliveries not owned by a turn commit.
 
@@ -77,6 +78,7 @@ class DesktopAppService:
             media=normalized_media,
             delivery_key=delivery_key,
             proactive=proactive,
+            scene_cg=scene_cg,
         )
         if existing is not None:
             return session, existing
@@ -88,6 +90,7 @@ class DesktopAppService:
             media=normalized_media,
             delivery_key=delivery_key,
             proactive=proactive,
+            scene_cg=scene_cg,
         )
         session.add_message(**draft)
         pushed = session.messages[original_length]
@@ -117,6 +120,7 @@ class DesktopAppService:
         media: list[str] | None = None,
         delivery_key: str = "",
         proactive: bool = True,
+        scene_cg: bool = False,
     ) -> dict[str, Any]:
         """Builds the same private desktop message for immediate and turn commits."""
         return build_session_message(
@@ -126,7 +130,10 @@ class DesktopAppService:
             proactive=proactive,
             tools_used=["message_push"],
             metadata=self.build_desktop_user_message_metadata(
-                {"delivery_key": delivery_key} if delivery_key else None,
+                {
+                    **({"delivery_key": delivery_key} if delivery_key else {}),
+                    **({"scene_cg": True} if scene_cg else {}),
+                },
                 role_id=self.role_id_from_desktop_session_key(session_key),
                 chat_id=session_key,
             ),
@@ -282,6 +289,7 @@ class DesktopAppService:
         media: list[str],
         delivery_key: str = "",
         proactive: bool = True,
+        scene_cg: bool = False,
     ) -> dict[str, Any] | None:
         if delivery_key:
             return DesktopAppService._delivery_message(session, delivery_key)
@@ -291,6 +299,7 @@ class DesktopAppService:
         if (
             last_message.get("role") != "assistant"
             or bool(last_message.get("proactive")) != proactive
+            or bool((last_message.get("metadata") or {}).get("scene_cg")) != scene_cg
         ):
             return None
         # Non-proactive replies can also contain media; only a prior tool push

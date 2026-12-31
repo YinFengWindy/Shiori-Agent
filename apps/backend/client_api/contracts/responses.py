@@ -1,6 +1,7 @@
 """Typed business results, including honest legacy and recovery variants."""
 
 from .domains import DOMAIN_RESPONSE_MODELS
+from .notifications import NotificationSnapshot, NotificationPage, NotificationReadState
 from .phone import PHONE_RESPONSE_MODELS
 from .memory import MEMORY_RESPONSE_MODELS
 from .management import INSTANCE_RESPONSE_MODELS
@@ -143,6 +144,9 @@ RESPONSE_MODELS = {
     "resources.describe": ClientResourcesResult,
     "roles.list": ClientRolesResult,
     "session.openByRole": ClientSessionResult,
+    "notifications.sync": NotificationSnapshot,
+    "notifications.page": NotificationPage,
+    "notifications.read": NotificationReadState,
     "session.sync": ClientSessionSnapshot,
     "session.messagesPage": ClientSessionResult,
     "session.search": ClientSearchResult,

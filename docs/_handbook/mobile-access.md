@@ -65,6 +65,7 @@
 | `POST /api/pair` | 一次性配对凭据 + 精确 Origin | 登记设备并设置 Cookie |
 | `GET /api/session` | 设备 Cookie | 当前实例与设备身份 |
 | `WS /api/ws` | 设备 Cookie + 精确 Origin | 正式业务请求/结果/事件：聊天、角色/素材、结构化设置、账号/身份/渠道会话、任务、接入及实例/插件管理外壳 |
+| `WS /api/notifications/ws` | 设备 Cookie + 精确 Origin | Android 吟风陪伴连接：身份握手、心跳、无正文的失效信号及 `notifications.sync` / `notifications.page` 两个只读查询。前台已读通过普通业务连接提交 |
 | `GET /api/resources/{id}` | 设备 Cookie + 已授权的不透明资源 ID | 读取正式资源，包括媒体、角色卡与诊断导出；复检授权、归属和资源版本 |
 | `POST /api/uploads?purpose=…&name=…` | 设备 Cookie + 精确 Origin | 按 chat、role_asset、role_card、plugin_package 用途上传；需要角色目标时附 role_id 或 role_draft_id |
 | `DELETE /api/uploads/{id}` | 设备 Cookie + 精确 Origin | 移除当前设备尚未提交的暂存附件 |

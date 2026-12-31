@@ -121,6 +121,7 @@ const api: DesktopApi = {
     return () => ipcRenderer.off("desktop:surface-background-message", wrapped);
   },
   notifications: {
+    setViewing: (scope) => ipcRenderer.send(notificationChannels.viewing, scope),
     getPending: () => ipcRenderer.invoke(notificationChannels.pending) as Promise<NotificationChatTarget | null>,
     acknowledge: (id) => ipcRenderer.invoke(notificationChannels.acknowledge, id) as Promise<void>,
     onClicked(listener) {

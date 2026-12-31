@@ -6,6 +6,7 @@ from .memory import MEMORY_REQUEST_MODELS
 from .management import INSTANCE_REQUEST_MODELS
 from typing import Annotated, Any
 from .resources import FilePurpose
+from .notifications import NotificationPageRequest, NotificationReadRequest
 
 from pydantic import (
     BaseModel,
@@ -20,7 +21,7 @@ from pydantic.json_schema import SkipJsonSchema
 from .roles import ROLE_REQUEST_MODELS
 from .settings import SETTINGS_REQUEST_MODELS
 
-CLIENT_API_VERSION = 8
+CLIENT_API_VERSION = 9
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S")]
 
 
@@ -150,6 +151,9 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "files.discard": FilesRequest,
     "resources.describe": ResourcesRequest,
     "roles.list": ClientPayload,
+    "notifications.sync": ClientPayload,
+    "notifications.page": NotificationPageRequest,
+    "notifications.read": NotificationReadRequest,
     "session.openByRole": RoleRequest,
     "session.sync": RoleRequest,
     "session.messagesPage": PageRequest,

@@ -194,10 +194,10 @@ export function createWebHistory(options: {
     }
   }
   const unsubscribe = options.navigation().overlays.subscribe(overlaysChanged);
-  async function openView(view: WebViewState, isCurrent: () => boolean = () => true) {
+  async function openView(view: WebViewState, isCurrent: () => boolean = () => true, onCancelLeave?: () => void) {
     if (transaction || !live() || !isCurrent()) return false;
     let committed = false;
-    const allowed = await options.navigation().request({ retainedEditors: options.retainedEditors(view), commit: () => {
+    const allowed = await options.navigation().request({ retainedEditors: options.retainedEditors(view), onCancelLeave, commit: () => {
       if (!live() || !isCurrent()) return;
       const next = { ...withDestination(current, view), overlayToken: "" };
       // Locating a message from a mobile tool returns to the existing conversation,

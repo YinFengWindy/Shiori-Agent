@@ -102,6 +102,20 @@ class ClientResources:
         except (ValueError, TypeError, UnicodeError) as exc:
             raise ValueError("资源引用无效") from exc
 
+    def require_scene_cg(self, ref: str) -> None:
+        """Only an explicitly marked assistant scene may supply notification pixels."""
+        owner = self.address(ref)
+        if owner.get("kind") != "message":
+            raise FileNotFoundError("场景图不可用")
+        store = self.sessions() if callable(self.sessions) else self.sessions
+        row = store.get_message(owner["message_id"])
+        if (
+            not row
+            or row.get("role") != "assistant"
+            or (row.get("metadata") or {}).get("scene_cg") is not True
+        ):
+            raise FileNotFoundError("场景图不可用")
+
     def source(self, ref: str, scope: str) -> tuple[Path, str]:
         """Resolve through current membership, never a client-supplied path."""
         owner = self.address(ref)

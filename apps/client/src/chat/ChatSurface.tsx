@@ -39,6 +39,7 @@ import {
   useLatestRef,
   type SessionMessage
 } from "@yinfengwindy/shiori-sdk";
+import { useConversationVisibility, type ReportRead, type ReportViewing } from "./useConversationVisibility";
 import { useWindowActivity } from "../shared/useWindowActivity";
 import type { ChatSendRequest } from "../shared/types";
 
@@ -69,6 +70,9 @@ export type ChatSurfaceProps = {
   cancelling: boolean;
   visibleIllustrationUrl: string;
   windowVisible: boolean;
+  /** Transport adapters are provided by the shell, never inferred from a chat selection. */
+  reportViewing?: ReportViewing;
+  reportRead?: ReportRead;
   onOpenChatImagePreview: (target: { historyKey: string }) => void;
   onOpenRoleDetail?: () => void;
   onJumpToMessage: (target: ChatMessageReference) => void;
@@ -101,7 +105,7 @@ export function ChatSurface({
   sending,
   cancelling,
   visibleIllustrationUrl,
-  windowVisible,
+  windowVisible, reportViewing, reportRead,
   onOpenChatImagePreview,
   onOpenRoleDetail,
   onJumpToMessage,
@@ -116,6 +120,8 @@ export function ChatSurface({
   const chatColumnRef = useRef<HTMLDivElement | null>(null);
   const conversationPanelRef = useRef<HTMLElement | null>(null);
   const conversationListRef = useRef<HTMLDivElement | null>(null);
+  useConversationVisibility({ list: conversationListRef, roleId: activeRoleId, session: activeSession,
+    visible: windowVisible && visualsActive && windowFocused, reportViewing, reportRead });
   const previousMessageCountRef = useRef(0);
   const previousLastMessageContentRef = useRef("");
   const highlightedMessageKeyRef = useLatestRef(highlightedMessageKey);

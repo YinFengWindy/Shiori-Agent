@@ -202,6 +202,7 @@ class AutoCgController:
                 image=image_path,
                 role_id=role_id,
                 push_proactive=False,
+                push_scene_cg=True,
             )
         else:
             # The host resolves this exact original private chat through the

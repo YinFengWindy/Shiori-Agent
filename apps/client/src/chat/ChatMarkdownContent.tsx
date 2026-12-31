@@ -94,7 +94,7 @@ type ChatMarkdownContentProps = {
 /** Renders assistant Markdown, keeping HTML visible as escaped text and guarding links. */
 export const ChatMarkdownContent = React.memo(function ChatMarkdownContent({ content }: ChatMarkdownContentProps) {
   return (
-    <div className="message-content message-markdown break-words">
+    <div className="message-content message-markdown break-words" data-message-read="text">
       <Markdown remarkPlugins={remarkPlugins} components={markdownComponents}>
         {content}
       </Markdown>

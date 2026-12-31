@@ -7,7 +7,7 @@ import type { useDesktopBridgeLifecycle } from "../../app/useDesktopBridgeLifecy
 export function useDesktopOnboardingHost({ scope, lifetime, bridge, openRole }: {
   scope: string;
   lifetime: string;
-  bridge: ReturnType<typeof useDesktopBridgeLifecycle>;
+  bridge: Pick<ReturnType<typeof useDesktopBridgeLifecycle>, "refreshBridge" | "restartBridge">;
   openRole: Parameters<typeof import("../../app/useDesktopBridgeLifecycle").useDesktopBridgeLifecycle>[0]["openRole"];
 }) {
   const [sessionId, setSessionId] = useState("");

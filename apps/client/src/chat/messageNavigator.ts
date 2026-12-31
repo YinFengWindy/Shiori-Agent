@@ -5,11 +5,13 @@ import { getChatMessageDomKey } from "./chatMessageIdentity";
 /** A persisted target may be fetched; local keys can only address already loaded rows. */
 export type MessageNavigationTarget = { roleId: string; messageId?: string; messageKey?: string };
 type Intent = MessageNavigationTarget & { token: symbol; scope: string; key: string; retries: number; reading: boolean; accepted: boolean };
+/** Guard the whole route change, distinguishing a declined prompt from a failed open. */
+export type NavigateMessageRole = (roleId: string, current: () => boolean, onCancelLeave?: () => void) => Promise<boolean>;
 /** One intent owner for search, quote and image navigation in either shell. */
 export function createMessageNavigator(options: {
   sessions: ClientSessionStore;
   /** Guard the entire role/route/history change, checking current before committing. */
-  navigate(roleId: string, current: () => boolean): Promise<boolean>;
+  navigate: NavigateMessageRole;
 }) {
   let intent: Intent | null = null;
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -52,11 +54,12 @@ export function createMessageNavigator(options: {
     cancel,
     /** Called only after the shell has committed an actual role/route change. */
     observeRole(roleId: string) { if (intent && intent.roleId !== roleId) cancel(); },
-    async locate(request: MessageNavigationTarget) {
+    async locate(request: MessageNavigationTarget, authorized: () => boolean = () => true, onCancelLeave?: () => void) {
       clearTimer();
       const target: Intent = { ...request, token: Symbol(), scope: options.sessions.getSnapshot().scope, key: request.messageId || request.messageKey || "", retries: 0, reading: false, accepted: false };
       intent = target;
-      if (!await options.navigate(target.roleId, () => current(target)) || !current(target)) {
+      const active = () => current(target) && authorized();
+      if (!await options.navigate(target.roleId, active, onCancelLeave) || !active()) {
         if (current(target)) cancel();
         return false;
       }

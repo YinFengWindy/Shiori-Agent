@@ -517,7 +517,7 @@ export function DesktopAppFrame({
               highlightedMessageKey={highlightedMessageKey}
               onMessageNavigationTargetMounted={onMessageNavigationTargetMounted}
               visibleIllustrationUrl={visibleIllustrationUrl}
-              windowVisible={windowVisible}
+              windowVisible={windowVisible && !showSearchDialog && !chatImageLightboxOpen}
               onBeginChatLatestImageSidebarResize={chatLatestImageSidebar.beginResize}
               onGoToNextChatImage={onGoToNextChatImage}
               onGoToPreviousChatImage={onGoToPreviousChatImage}

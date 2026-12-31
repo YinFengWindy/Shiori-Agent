@@ -1,12 +1,27 @@
 import {isRecord} from '../shared/isRecord';
+import type { NotificationLocation } from "../chat/locateNotification";
+import type { ConversationView } from "../chat/useConversationVisibility";
 import type {AndroidUpdateSnapshot} from './otaTypes';
 
 type NativeReply = {data:string};
 type NativePort = {postMessage(message:string):void;onmessage:((event:NativeReply)=>void)|null};
 declare global {interface Window {ShioriAndroid?:NativePort;}}
+/** The service preference and its live connection state are separate native facts. */
+export type AndroidCompanionStatus = {
+  enabled: boolean;
+  state: 'off' | 'connecting' | 'connected' | 'reconnecting' | 'permission' | 'unauthorized' | 'unavailable';
+};
+/** System destinations exposed by the companion settings rows. */
+export type CompanionSettingsSection = 'notifications' | 'battery';
 type NativeMethods={
- info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;capabilities?:{connectionReady?:boolean};ota?:AndroidUpdateSnapshot}};
- connectionReady:{input:Record<string,never>;output:{accepted:boolean}};
+ info:{input:Record<string,never>;output:{version:string;platform:'android';protocol:1;capabilities?:{connectionReady?:boolean;companion?:boolean;notifications?:boolean};ota?:AndroidUpdateSnapshot}};
+ connectionReady:{input:Record<string,never>|{instanceId:string;deviceId:string};output:{accepted:boolean}};
+ notificationView:{input:ConversationView|Record<string,never>;output:Record<string,never>};
+ pendingNotification:{input:Record<string,never>;output:{target:(NotificationLocation & {id:string;deviceId:string}) | null}};
+ acknowledgeNotification:{input:{id:string};output:Record<string,never>};
+ companionStatus:{input:Record<string,never>;output:AndroidCompanionStatus};
+ setCompanion:{input:{enabled:boolean};output:AndroidCompanionStatus};
+ openCompanionSettings:{input:{section:CompanionSettingsSection};output:Record<string,never>};
  otaCheck:{input:Record<string,never>;output:AndroidUpdateSnapshot};
  bundleReady:{input:{bootToken:string;runtime:number;clientApi:number;storageEpoch:number;drawsBehindBars?:boolean};output:{accepted:boolean}};
  bundleFailed:{input:{bootToken:string};output:{accepted:boolean}};
@@ -26,8 +41,8 @@ export async function androidRequest<K extends keyof NativeMethods>(method:K,pay
  const next=window.ShioriAndroid;if(!next)throw new Error('Android 原生接口不可用');
  if(port!==next){port=next;next.onmessage=event=>{let message:unknown;try{message=JSON.parse(event.data);}catch{return;}if(!isRecord(message)||typeof message.id!=='string')return;const request=pending.get(message.id);if(!request)return;pending.delete(message.id);if(isRecord(message.error))request.reject(new Error(typeof message.error.message==='string'?message.error.message:'设备操作失败'));else request.resolve(message.result);};}
  const id=crypto.randomUUID();
- // A system document picker can remain open indefinitely. Its cancellation or a page teardown,
- // not a short timeout, determines whether the user finished saving the file.
+ // System pickers and the notification permission prompt can stay open indefinitely.
+ // Wait for the native result or page teardown rather than timing out a user decision.
  return new Promise((resolve,reject)=>{pending.set(id,{method,resolve:resolve as (value:unknown)=>void,reject});try{next.postMessage(JSON.stringify({id,method,payload}));}catch(error){pending.delete(id);reject(error);}});
 }
 /** Authorization disposal invalidates an outstanding native picker as well as its JS waiter. */

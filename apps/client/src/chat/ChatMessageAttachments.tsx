@@ -12,13 +12,13 @@ export const chatFileChipClass =
   "inline-flex items-center gap-2.5 rounded-full border border-line-soft bg-surface-soft px-3 py-2 text-[12px] text-ink";
 
 /** Inside a file attachment's pill: the document mark and the file name. */
-export function ChatFileChipContent({ name }: { name: string }) {
+export function ChatFileChipContent({ name }: { name: string | undefined }) {
   return (
     <>
       <span className="grid h-6 w-6 flex-none place-items-center rounded-full bg-transparent text-ink-faint">
         <DocumentIcon className="h-[13px] w-[13px] stroke-current" />
       </span>
-      <span className="truncate font-medium">{name}</span>
+      <span className="truncate font-medium" data-message-read={name?.trim() ? "file" : undefined}>{name ?? "附件不可用"}</span>
     </>
   );
 }
@@ -74,7 +74,7 @@ export function ChatMessageAttachments({
             draggable={Boolean(onBeginAttachmentDrag)}
             onDragStart={(event) => handleAttachmentDragStart(event, item)}
           >
-            <ChatFileChipContent name={mediaInfo(item)?.name ?? "附件不可用"} />
+            <ChatFileChipContent name={mediaInfo(item)?.name} />
           </a>
         )
       ))}

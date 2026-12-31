@@ -8,6 +8,7 @@ from .chat_requests import DesktopChatRequestHandler
 from .account_requests import DesktopAccountRequestHandler
 from .identity_requests import DesktopIdentityRequestHandler
 from .model_connection_probe import probe_model_connection
+from .notification_requests import DesktopNotificationRequestHandler
 from .phone_listening_requests import DesktopPhoneListeningRequestHandler
 from .phone_memory_requests import DesktopPhoneMemoryRequestHandler
 from .phone_requests import DesktopPhoneRequestHandler
@@ -28,6 +29,7 @@ class DesktopBridgeRequestRouter:
         sessions_and_tasks: DesktopSessionTaskRequestHandler,
         chat: DesktopChatRequestHandler,
         plugins: DesktopPluginRequestHandler,
+        notifications: DesktopNotificationRequestHandler | None = None,
         accounts: DesktopAccountRequestHandler | None = None,
         identities: DesktopIdentityRequestHandler | None = None,
         phone: DesktopPhoneRequestHandler | None = None,
@@ -38,6 +40,7 @@ class DesktopBridgeRequestRouter:
         self._sessions_and_tasks = sessions_and_tasks
         self._chat = chat
         self._plugins = plugins
+        self._notifications = notifications
         self._accounts = accounts
         self._identities = identities
         self._phone = phone
@@ -57,6 +60,8 @@ class DesktopBridgeRequestRouter:
         if method == "models.test":
             # Stateless: probes the unsaved draft without touching runtime state.
             return await probe_model_connection(payload)
+        if self._notifications is not None and method.startswith("notifications."):
+            return await self._notifications.handle(method, payload)
         plugin_result = await self._plugins.handle(method, payload)
         if plugin_result is not None:
             return plugin_result

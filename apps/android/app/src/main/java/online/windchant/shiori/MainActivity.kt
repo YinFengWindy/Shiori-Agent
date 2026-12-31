@@ -26,12 +26,13 @@ import com.google.zxing.client.android.Intents
 
 /** Owns the selected instance and keeps it alive until another login succeeds. */
 class MainActivity : Activity() {
-    companion object { private const val PREFERENCE = "selected_origin" }
+    internal val companionControls by lazy { CompanionControls(this) }
+    internal val notificationBridge by lazy { NotificationBridge(this) }
+    internal val notificationForeground get() = resumed && hasWindowFocus() && !isFinishing && !isDestroyed
     private data class PendingUpload(val requestCode: Int, val callback: ValueCallback<Array<Uri>>)
     lateinit var transfers: FileTransfers
         private set
     private lateinit var root: FrameLayout
-    private val preferences by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
     private var editor: ConnectionScreen? = null
     private var confirmation: AlertDialog? = null
     private lateinit var pages: LinearLayout
@@ -83,14 +84,16 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
         ) { back() }
+        companionControls.reportPreviousExit()
         deferredOrigin = savedOrigin()?.let { runCatching { ConnectionPolicy.parse(it) }.getOrNull() }
+        if (savedInstanceState == null) notificationBridge.accept(intent)
         if (!consumeConnectionIntent(intent)) restoreOrigin()
     }
 
     /** A page or native header can change while the system bars stay still. */
     internal fun refreshSafeArea() = ViewCompat.requestApplyInsets(root)
 
-    private fun savedOrigin() = preferences.getString(PREFERENCE, null)
+    private fun savedOrigin() = companionControls.selectedOrigin
 
     private fun restoreOrigin() {
         val target = deferredOrigin
@@ -99,7 +102,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        consumeConnectionIntent(intent)
+        if (!notificationBridge.accept(intent)) consumeConnectionIntent(intent)
     }
 
     private fun consumeConnectionIntent(intent: Intent?): Boolean {
@@ -116,6 +119,7 @@ class MainActivity : Activity() {
     }
 
     fun showConnection(error: String? = null, needsWebViewUpdate: Boolean = false) {
+        NotificationViewing.clear()
         connectionRequest++
         confirmation?.dismiss()
         confirmation = null
@@ -221,12 +225,16 @@ class MainActivity : Activity() {
 
     internal fun isVisible(instance: InstanceBrowser) = editor == null && sessions.visible === instance
 
-    internal fun confirmLogin(instance: InstanceBrowser) {
-        if (!sessions.confirm(instance)) return
-        deferredOrigin = null
-        preferences.edit().putString(PREFERENCE, instance.origin).apply()
-        removeCancelBar()
+    internal fun confirmLogin(instance: InstanceBrowser, target: CompanionTarget) {
+        if (sessions.confirm(instance)) {
+            deferredOrigin = null
+            removeCancelBar()
+        } else if (sessions.current !== instance || !isVisible(instance)) return
+        // A restored browser is already current, but its grant may have changed after pairing again.
+        companionControls.confirm(target, resumed)
     }
+
+    internal fun isSelected(instance: InstanceBrowser) = sessions.current === instance && isVisible(instance)
 
     private fun removeCancelBar() {
         cancelBar?.let(pages::removeView)
@@ -326,9 +334,37 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onPause() { resumed = false; sessions.visible?.pause(); super.onPause() }
-    override fun onResume() { super.onResume(); resumed = true; if (editor == null) sessions.visible?.resume() }
-    override fun onDestroy() { connectionRequest++; cancelFileOperations(); sessions.close(); transfers.close(); super.onDestroy() }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        companionControls.permissionResult(requestCode)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) NotificationViewing.clear()
+    }
+
+    override fun onPause() {
+        resumed = false
+        NotificationViewing.clear()
+        sessions.visible?.pause()
+        super.onPause()
+    }
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        companionControls.restore()
+        if (editor == null) sessions.visible?.resume()
+    }
+    override fun onDestroy() {
+        NotificationViewing.clear()
+        companionControls.cancelPermission()
+        connectionRequest++
+        cancelFileOperations()
+        sessions.close()
+        transfers.close()
+        super.onDestroy()
+    }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("systemRequestSerial", requestSerial)
         super.onSaveInstanceState(outState)

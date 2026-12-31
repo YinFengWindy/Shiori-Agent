@@ -21,6 +21,7 @@ export function ChatMessageImage({ imagePath, bounds }: ChatMessageImageProps) {
       className="block object-contain"
       key={source.attempt}
       src={source.url}
+      data-message-read={displaySize ? "image" : undefined}
       onError={source.onError}
       alt="message attachment"
       style={displaySize ? { width: displaySize.width, height: displaySize.height } : { width: 1, height: 1, visibility: "hidden" }}

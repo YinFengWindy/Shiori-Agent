@@ -55,6 +55,7 @@ from desktop_bridge.chat_requests import ChatSendRejected, DesktopChatRequestHan
 from desktop_bridge.context_requests import DesktopContextRequests
 from desktop_bridge.chat_service import ChatTurnBusyError, DesktopChatService
 from desktop_bridge.method_policy import MethodPolicy, resolve_plugin_method_policy
+from desktop_bridge.notification_requests import DesktopNotificationRequestHandler
 from shiori_sdk.bridge import BridgeError, BridgeEvent, BridgeResponse
 from desktop_bridge.phone_listening_requests import (
     PHONE_LISTENING_HEARD,
@@ -251,6 +252,12 @@ class DesktopBridgeService:
             self._listening_heard_listener
         )
         self.request_router = DesktopBridgeRequestRouter(
+            notifications=DesktopNotificationRequestHandler(
+                roles=self.role_service,
+                store=session_manager._store,
+                resources=self.client_resources,
+                publish_event=self._broadcast_event,
+            ),
             accounts=DesktopAccountRequestHandler(role_store.accounts),
             identities=DesktopIdentityRequestHandler(
                 role_store.identities,
@@ -687,6 +694,7 @@ class DesktopBridgeService:
                 return
             session_key = self.app_service.normalize_desktop_session_key(chat_id)
             proactive = (metadata or {}).get("proactive", True) is True
+            scene_cg = (metadata or {}).get("scene_cg") is True
             drafts = current_turn_pushes(session_key)
             if (
                 drafts is not None
@@ -701,6 +709,7 @@ class DesktopBridgeService:
                         media=media,
                         delivery_key=str(metadata.get("delivery_key") or ""),
                         proactive=proactive,
+                        scene_cg=scene_cg,
                     ),
                     owner=self,
                     # The formal turn already projects all drafts. Only proactive
@@ -725,6 +734,7 @@ class DesktopBridgeService:
                 delivery_key=str((metadata or {}).get("delivery_key") or ""),
                 already_persisted=(metadata or {}).get("already_persisted") is True,
                 proactive=proactive,
+                scene_cg=scene_cg,
             )
             await self._broadcast_session_updated(
                 request_id="proactive", session=session, messages=[pushed]

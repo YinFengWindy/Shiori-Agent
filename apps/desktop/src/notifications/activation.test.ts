@@ -3,73 +3,51 @@ import { test } from "node:test";
 import { NotificationActivation, notificationActivationUrl } from "./activation.js";
 
 const protocol = "shiori-notification";
+const token = "ef".repeat(16);
+const url = notificationActivationUrl(protocol, token);
+const destination = { instanceId: "host", generation: "g1", roleId: "吟风", sessionKey: "role:吟风", messageId: "msg" };
 
-test("cold protocol launches retain the target until initialization and renderer acknowledgement", () => {
+test("cold and second launches require a local token lookup before revealing or replacing a chat", () => {
   let revealed = 0;
   const activation = new NotificationActivation(protocol, () => { revealed += 1; });
-  assert.equal(activation.handleArguments(["D:\\Shiori\\Shiori.exe", notificationActivationUrl(protocol, "吟风 & friends")]), true);
+  assert.equal(activation.handleArguments(["D:\\Shiori\\Shiori.exe", url]), true);
+  assert.equal(activation.navigation.getPending(), null);
+  activation.bind(value => { if (value === token) activation.openChat(destination); });
   assert.equal(revealed, 0);
   activation.markReady();
   assert.equal(revealed, 1);
-  const target = activation.navigation.getPending()!;
-  assert.equal(target.roleId, "吟风 & friends");
-  assert.deepEqual(activation.navigation.getPending(), target);
-  activation.navigation.acknowledge(target.id);
-  assert.equal(activation.navigation.getPending(), null);
-});
-
-test("later process activation restores the window and replaces an earlier pending chat", () => {
-  let revealed = 0;
-  const activation = new NotificationActivation(protocol, () => { revealed += 1; });
-  activation.markReady();
-  activation.openChat("first");
   const first = activation.navigation.getPending()!;
-  activation.handleArguments(["--original-process-start-time=123", notificationActivationUrl(protocol, "second")]);
+  assert.deepEqual(first, { ...destination, id: 1 });
+  activation.handleArguments([notificationActivationUrl(protocol, "0".repeat(32))]);
+  assert.equal(activation.navigation.getPending(), first);
+  activation.handleArguments(["--original-process-start-time=1", url]);
   activation.navigation.acknowledge(first.id);
-  assert.equal(activation.navigation.getPending()?.roleId, "second");
+  assert.equal(activation.navigation.getPending()?.messageId, "msg");
   assert.equal(revealed, 2);
 });
 
-test("untrusted command-line data cannot invoke other routes or cross the development identity", () => {
+test("legacy role URIs, injected parameters and foreign protocols never reach token resolution", () => {
   const activation = new NotificationActivation(protocol, () => assert.fail("must not activate"));
+  activation.bind(() => assert.fail("must not resolve"));
   activation.markReady();
   for (const value of [
-    "https://notification/chat?roleId=mira",
-    "shiori-notification-dev-abc://notification/chat?roleId=mira",
-    "shiori-notification://notification/settings?roleId=mira",
-    "shiori-notification://notification/chat?roleId=",
-    "shiori-notification://notification/chat?roleId=%GG",
-    "shiori-notification://notification/chat?roleId=%00",
-    "shiori-notification://notification/chat?roleId=%ED%A0%80",
-    "shiori-notification://notification/chat?roleId=mira&roleId=other",
-    "shiori-notification://notification/chat?roleId=mira&url=https://example.com",
-    "shiori-notification://notification/chat?roleId=mira#extra",
-    "shiori-notification://user@notification/chat?roleId=mira",
-    "shiori-notification://notification:42/chat?roleId=mira",
-    "shiori-notification://notification/other/../chat?roleId=mira",
-    notificationActivationUrl(protocol, "a".repeat(513)),
-    "--inspect=9229",
+    "shiori-notification://notification/chat?roleId=mira", notificationActivationUrl(protocol, "mira"),
+    notificationActivationUrl(`${protocol}-dev-abc`, token), url + "&roleId=mira", url + "#extra",
+    url.replace("//", "//user@"), url.replace("/chat", "/other/../chat"), url + "\n", "--inspect=9229",
   ]) assert.equal(activation.handleArguments([value]), false, value);
   assert.equal(activation.navigation.getPending(), null);
 });
 
-test("quotes, paths and URL-looking role IDs remain data in the canonical chat target", () => {
-  const activation = new NotificationActivation(protocol, () => {});
-  const roleId = '" & start calc.exe & C:\\some path\\..\\角色 https://example.com';
-  assert.equal(activation.handleArguments([notificationActivationUrl(protocol, roleId)]), true);
-  assert.equal(activation.navigation.getPending()?.roleId, roleId);
-});
-
-test("ordinary second launches wait for readiness and failed window opens do not consume the chat", () => {
+test("failed window opens do not consume the validated target", () => {
   let attempts = 0;
   const activation = new NotificationActivation(protocol, () => {
     if (++attempts === 1) throw new Error("window unavailable");
   });
   activation.requestWindow();
-  activation.openChat("mira");
+  activation.openChat(destination);
   assert.equal(attempts, 0);
   assert.throws(() => activation.markReady(), /window unavailable/);
   activation.markReady();
   assert.equal(attempts, 2);
-  assert.equal(activation.navigation.getPending()?.roleId, "mira");
+  assert.equal(activation.navigation.getPending()?.roleId, destination.roleId);
 });

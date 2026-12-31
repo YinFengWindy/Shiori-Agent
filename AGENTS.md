@@ -33,7 +33,7 @@ Shiori 是一个以角色为基底进行角色扮演的 Agent 助手：Python �
 
 - **APK 发布由仓库所有者 YinFengWindy 本人控制。** 只有本人明确要求发布本次 APK 时，才可上传、分发安装包或触发 APK 发布流程。本地打包、合并 PR 或发布界面 OTA 均不构成 APK 发布授权。
 - Android 界面、图片和前端逻辑可发 OTA，前提是与已安装 APK 的 `runtime`、`clientApi` 和 `storageEpoch` 完全匹配，并满足最低 APK 版本要求。修改 Kotlin、Manifest 权限或内置信任公钥要重打 APK。若改动涉及原生桥协议、客户端 API 版本或不兼容的本地数据格式，还要更新对应兼容字段。兼容配置见 [ota.json](apps/android/ota.json)。
-- 打本地验收包时，先在仓库根目录运行 `pnpm android:client:build`，再在 `apps/android/` 运行 `.\gradlew.bat :app:assembleDebug`。内置界面是生成产物，保持在 Git 之外。环境要求和 APK 输出路径见 [Android 构建说明](apps/android/README.md#构建)。
+- 本地验收只交付正式签名的 Release APK，不使用 Debug 包。先在仓库根目录运行 `pnpm android:client:build`，再在 `apps/android/` 运行 `.\gradlew.bat :app:assembleRelease`，用现有正式签名并核对 [已发布 APK 清单](apps/android/published-apk.json) 的证书指纹。签名不可用时说明阻塞，不能另建签名或改交 Debug。内置界面、密钥和包保持在 Git 之外；不改动 CI 要求的验证。见 [Android 构建说明](apps/android/README.md#构建)。
 - 发布 OTA 时，从已提交的源码手动触发工作流。Debug APK 使用 `preview`，Release APK 使用 `stable`。`stable` 只从 `main` 发布，`preview` 也允许 `codex/*` 分支。若同时交付 APK 和 OTA，先构建 APK，再签发序号高于该次 APK 构建序号的 OTA。见 [Android web OTA 工作流](.github/workflows/android-ota.yml)。
 - 发布工具依次上传并回读资源包、签名清单，最后更新 `latest.json`。回滚用同渠道、同兼容版本的旧包签发更高序号。验收时分别确认公网清单已更新，以及真机退出重开后已启用目标界面版本。发布与回滚命令见 [OTA 发布手册](scripts/android-ota/README.md)。
 

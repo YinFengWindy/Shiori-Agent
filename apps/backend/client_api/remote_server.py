@@ -15,20 +15,30 @@ from urllib.parse import urlsplit
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
+from client_api.access import (
+    AccessDenied,
+    COOKIE_MAX_AGE,
+    COOKIE_NAME,
+    SOCKET_LEASE_SECONDS,
+)
 from client_api.caller import ClientCaller, device_scope
 from client_api.frames import ClientEventTooLarge, encode_frame
 from client_api.media_projection import project_remote_media
+from client_api.notification_socket import NotificationSocket
 from client_api.observation import ClientObservation
+from client_api.remote_resources import notification_thumbnail, stream_resource
 from client_api.web_assets import ClientWebAssets
 from desktop_bridge.operation_context import PROCESS_EPOCH
 
 logger = logging.getLogger(__name__)
 MAX_MESSAGE_BYTES = 64 * 1024
+SOCKET_WRITE_SECONDS = 10
+# Allow three missed 25s pings and reserve one write budget for the close frame.
+NOTIFICATION_IDLE_SECONDS = SOCKET_LEASE_SECONDS - SOCKET_WRITE_SECONDS
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -80,9 +90,20 @@ async def _json_body(request: Request) -> dict:
     return result
 
 
+async def _wait_for_disconnect(tasks: list[asyncio.Task]) -> None:
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, AccessDenied, ConnectionError, TimeoutError):
+        pass
+
+
 def create_remote_app(controller, *, web_root=None) -> Starlette:
     """Build the public routes; none exposes the private bridge/control namespace."""
     assets = ClientWebAssets(web_root)
+    # Limit concurrent full-resolution decodes, including across devices.
+    thumbnail_slots = asyncio.Semaphore(2)
 
     async def http(request: Request) -> Response:
         try:
@@ -163,69 +184,28 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                         device_id=device_scope(device["id"]),
                     )
                     result = Response(status_code=204)
-                elif path.startswith("/api/resources/"):
+                elif "resource_id" in request.path_params:
                     resource_ref = request.path_params["resource_id"]
                     scope = device_scope(device["id"])
                     resources = controller.gateway.files.resources
-                    descriptor = resources.local(resource_ref, scope)
                     token = request.cookies.get(COOKIE_NAME)
 
-                    async def read_resource():
+                    def authorize() -> None:
                         controller.authenticate(token)
-                        lease = resources.borrow(resource_ref, scope)
-                        try:
-                            current = lease.resource
-                            with open(current.path, "rb") as stream:
-                                opened = os.fstat(stream.fileno())
-                                if (
-                                    str(opened.st_dev),
-                                    str(opened.st_ino),
-                                    opened.st_size,
-                                    f"{opened.st_mtime_ns}:{opened.st_size}",
-                                ) != (
-                                    current.device,
-                                    current.inode,
-                                    current.size_bytes,
-                                    current.version,
-                                ):
-                                    raise FileNotFoundError("资源已变化")
-                                while True:
-                                    controller.authenticate(token)
-                                    latest = lease.validate()
-                                    now = os.fstat(stream.fileno())
-                                    if (
-                                        latest != current
-                                        or now.st_size != opened.st_size
-                                        or now.st_mtime_ns != opened.st_mtime_ns
-                                        or os.path.realpath(current.path)
-                                        != current.canonical_path
-                                    ):
-                                        raise FileNotFoundError("资源已变化")
-                                    chunk = await asyncio.to_thread(
-                                        stream.read, 64 * 1024
-                                    )
-                                    if not chunk:
-                                        break
-                                    controller.authenticate(token)
-                                    yield chunk
-                        finally:
-                            lease.release()
 
-                    from urllib.parse import quote
-
-                    result = StreamingResponse(
-                        read_resource(),
-                        media_type=descriptor.mime_type,
-                        headers={
-                            "Content-Disposition": (
-                                "inline"
-                                if descriptor.mime_type.startswith(("image/", "audio/"))
-                                else "attachment"
+                    if path.startswith("/api/notification-thumbnails/"):
+                        async with thumbnail_slots:
+                            result = await notification_thumbnail(
+                                resources,
+                                resource_ref,
+                                scope,
+                                request.query_params["version"],
+                                authorize,
                             )
-                            + "; filename*=UTF-8''"
-                            + quote(descriptor.name)
-                        },
-                    )
+                    else:
+                        result = stream_resource(
+                            resources, resource_ref, scope, authorize
+                        )
                 else:
                     result = Response(status_code=404)
         except AccessDenied:
@@ -244,7 +224,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
         result.headers.update(SECURITY_HEADERS)
         return result
 
-    async def websocket(connection: WebSocket) -> None:
+    async def accept_socket(connection: WebSocket):
         try:
             _check_proxy(connection, controller.origin, mutation=True)
             token = connection.cookies.get(COOKIE_NAME)
@@ -252,17 +232,67 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             connection_id, stopped = controller.attach(device["id"])
         except AccessDenied:
             await connection.close(code=1008)
-            return
+            return None
         try:
-            await connection.accept(
-                headers=[
-                    (key.lower().encode(), value.encode())
-                    for key, value in SECURITY_HEADERS.items()
-                ]
-            )
+            async with asyncio.timeout(SOCKET_WRITE_SECONDS):
+                await connection.accept(
+                    headers=[
+                        (key.lower().encode(), value.encode())
+                        for key, value in SECURITY_HEADERS.items()
+                    ]
+                )
         except BaseException:
             controller.detach(connection_id)
             raise
+        return token, device, connection_id, stopped
+
+    async def close_socket(connection, connection_id, tasks, close_code=1008):
+        controller.detach(connection_id)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
+            async with asyncio.timeout(SOCKET_WRITE_SECONDS):
+                await connection.close(
+                    code=close_code,
+                    reason=(
+                        "Business event too large; resync required"
+                        if close_code == 1009
+                        else ""
+                    ),
+                )
+
+    async def notifications(connection: WebSocket) -> None:
+        grant = await accept_socket(connection)
+        if grant is None:
+            return
+        token, device, connection_id, stopped = grant
+
+        channel = NotificationSocket(
+            controller,
+            connection,
+            ClientCaller.paired_owner(
+                device["id"], lambda: controller.authenticate(token), connection_id
+            ),
+            write_timeout=SOCKET_WRITE_SECONDS,
+            idle_timeout=NOTIFICATION_IDLE_SECONDS,
+        )
+        tasks = [
+            asyncio.create_task(channel.serve()),
+            asyncio.create_task(channel.changes()),
+            asyncio.create_task(stopped.wait()),
+        ]
+        try:
+            await _wait_for_disconnect(tasks)
+        finally:
+            stopped.set()
+            await close_socket(connection, connection_id, tasks)
+
+    async def websocket(connection: WebSocket) -> None:
+        grant = await accept_socket(connection)
+        if grant is None:
+            return
+        token, device, connection_id, stopped = grant
         outgoing: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
         pending: set[asyncio.Task] = set()
         observation = ClientObservation(connection_id)
@@ -336,7 +366,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
 
         async def read() -> None:
             while True:
-                async with asyncio.timeout(90):
+                async with asyncio.timeout(SOCKET_LEASE_SECONDS):
                     message = await connection.receive()
                 if message["type"] == "websocket.disconnect":
                     return
@@ -386,7 +416,7 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             while True:
                 raw = await outgoing.get()
                 controller.authenticate(token)
-                async with asyncio.timeout(10):
+                async with asyncio.timeout(SOCKET_WRITE_SECONDS):
                     await connection.send_text(raw)
 
         controller.bridge.service.add_event_listener(publish, plugin_events=False)
@@ -406,27 +436,13 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             asyncio.create_task(stopped.wait()),
         ]
         try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                task.result()
-        except (WebSocketDisconnect, AccessDenied, ConnectionError, TimeoutError):
-            pass
+            await _wait_for_disconnect(tasks)
         finally:
             stopped.set()
             controller.bridge.service.remove_event_listener(publish)
-            controller.detach(connection_id)
-            for task in (*tasks, *pending):
-                task.cancel()
-            await asyncio.gather(*tasks, *pending, return_exceptions=True)
-            with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
-                await connection.close(
-                    code=close_code,
-                    reason=(
-                        "Business event too large; resync required"
-                        if close_code == 1009
-                        else ""
-                    ),
-                )
+            await close_socket(
+                connection, connection_id, (*tasks, *pending), close_code
+            )
 
     return Starlette(
         routes=[
@@ -437,9 +453,11 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             Route("/api/session", http),
             Route("/api/check/{nonce}", http),
             Route("/api/resources/{resource_id}", http),
+            Route("/api/notification-thumbnails/{resource_id}", http),
             Route("/api/uploads", http, methods=["POST"]),
             Route("/api/uploads/{upload_id}", http, methods=["DELETE"]),
             WebSocketRoute("/api/ws", websocket),
+            WebSocketRoute("/api/notifications/ws", notifications),
         ]
     )
 

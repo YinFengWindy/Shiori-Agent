@@ -1,6 +1,7 @@
 """Business events shared by every connection; plugin IPC is not in this map."""
 
 from .domains import DOMAIN_EVENT_MODELS
+from .notifications import NotificationReadState
 from .phone import PHONE_EVENT_MODELS
 from .management import INSTANCE_EVENT_MODELS
 from typing import Any
@@ -97,6 +98,7 @@ SESSION_EVENT_MODELS = {
 
 EVENT_MODELS = {
     **INSTANCE_EVENT_MODELS,
+    "notifications.changed": NotificationReadState,
     "memory.provider.updated": ClientDTO,
     **DOMAIN_EVENT_MODELS,
     **PHONE_EVENT_MODELS,

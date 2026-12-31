@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
-from pathlib import Path
 from typing import Any
 
 from client_api.resources import ClientResources
-from desktop_bridge.operation_context import caller_scope, PROCESS_EPOCH
+from desktop_bridge.operation_context import PROCESS_EPOCH
+from desktop_bridge.resource_descriptors import message_resource
 from conversation.context_scope import desktop_view_thread_ids, in_desktop_view
 from client_api.contracts.models import (
     ClientMessage,
@@ -243,17 +243,12 @@ class DesktopSessionPresenter:
             return []
         return [
             {
-                **self._resources.describe(
-                    self._resources.sign(
-                        {
-                            "kind": "message",
-                            "role_id": role_id_from_session_key(session_key),
-                            "message_id": message_id,
-                            "index": index,
-                        }
-                    ),
-                    caller_scope.get(),
-                    fallback_name=Path(location).name,
+                **message_resource(
+                    self._resources,
+                    role_id_from_session_key(session_key),
+                    message_id,
+                    index,
+                    location,
                 ).model_dump(),
                 "index": index,
             }

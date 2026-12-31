@@ -1,5 +1,6 @@
 import React from "react";
 import { ArrowLeft } from "@phosphor-icons/react";
+import { AndroidCompanionSettings } from "../android/AndroidCompanionSettings";
 import { hasAndroidHost } from "../android/nativeBridge";
 import type { WebSettingsSection } from "../web/webHistory";
 import { MobileButton, MobileChibi, MobileRow } from "./MobileUI";
@@ -28,9 +29,12 @@ export function MobileSettingsWorkspace({ onSection, onOpenConnection }: {
   return <section className="mobile-settings-home mobile-role-scroll">
     <header className="mobile-role-header"><h1>设置</h1></header>
     <div className="mobile-settings-index">
-      {hasAndroidHost() && <div className="mobile-settings-login">
-        <MobileRow icon={<MobileChibi name="confirm" size={42} />} label="账号" detail={location.host} onClick={onOpenConnection} />
-      </div>}
+      {hasAndroidHost() && <>
+        <div className="mobile-settings-login">
+          <MobileRow icon={<MobileChibi name="confirm" size={42} />} label="账号" detail={location.host} onClick={onOpenConnection} />
+        </div>
+        <AndroidCompanionSettings />
+      </>}
       {groups.map(group => <section key={group.title} className="mobile-settings-group" aria-label={group.title}>
         <h2>{group.title}</h2>
         <div className="mobile-settings-rows">{group.items.map(id =>

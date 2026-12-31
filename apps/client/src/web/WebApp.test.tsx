@@ -20,10 +20,13 @@ const session: ClientSessionSnapshot = { session: { key: "role:joye", created_at
 const account: ClientAccount = { id: "account", account_version: "one", plugin_id: "platform", platform: "Platform", platform_account_id: "42", config_ref: "private-config", display_name: "Shared account", avatar_url: "", role_id: role.id, runtime_active: false, connection: "offline", capabilities: ["groups"], error: "", response_rules: { private_enabled: true, group_enabled: true, blocked_sender_ids: [], allow_full_tools: false } };
 
 async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPluginCatalogEntry[] = [], mobile = false,
-  { pairing, host = null }: { pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"] } = {}) {
+  { pairing, host = null, companion, tapDevice, tapId = "tap" }: { tapDevice?: string; tapId?: string; pairing?: { ticket: string; fetch: typeof fetch }; host?: ClientInstanceInfo["host"]; companion?: boolean } = {}) {
   let connections = 0;
+  const nativeIdentities: unknown[] = [];
+  const acknowledgedTaps: string[] = [];
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
+  let disconnect: () => void;
   let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
   class Socket {
@@ -32,7 +35,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
-    constructor() { deliverEvent = event => this.emit(event); connections++; queueMicrotask(() => this.emit({ type: "ready", protocol: 1, client_api_version: CLIENT_API_VERSION,
+    constructor() { disconnect = () => this.close(); deliverEvent = event => this.emit(event); connections++; queueMicrotask(() => this.emit({ type: "ready", protocol: 1, client_api_version: CLIENT_API_VERSION,
       instance_id: "instance", device: { id: "device" }, connection_id: "connection", epoch: "epoch" })); }
     emit(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
     send(text: string) {
@@ -51,7 +54,11 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
         return;
       }
       if (request.method === "accounts.delete") accounts = [];
-      const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? session
+      const payload = request.method === "roles.list" ? { roles } : request.method === "session.sync" ? (tapDevice ? {
+        ...session, page: { ...session.page, messages: [{ id: "msg", role: "assistant", seq: 1, content: "通知原文", timestamp: "saved" }] },
+      } : session)
+        : request.method === "notifications.sync" ? { instance_id: "instance", sessions: [{ role_id: "joye", session_key: "role:joye", generation: "g", revision: 1, read_through_seq: -1, head_seq: 1 }] }
+        : request.method === "notifications.page" ? { items: [], active: [{ message_id: "msg", seq: 1, role_name: "Joye", kind: "text", preview: "通知原文", avatar: null, image: null }], scanned_through: 1, read_through_seq: -1 }
         : request.method === "settings.read" ? testSettings()
         : request.method === "remote.status" ? { epoch: "epoch", revision: "revision-1", instance_id: "instance", enabled: true, public_origin: "https://shiori.example", port: 18765, local_url: "http://127.0.0.1:18765", listener_state: "listening", error: null, current_device_id: "device", devices: [] }
         : request.method === "instance.info" ? { instance_id: "instance", epoch: "epoch", generation: 1, client_api_version: CLIENT_API_VERSION, backend: { version: null, build_id: null }, connection: { authority: "paired_owner", device_id: "device" }, host }
@@ -89,9 +96,16 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
       if (mobile) {
         // The selected native session is committed only after the candidate is authorized.
         window.ShioriAndroid = { onmessage: null, postMessage(text) {
-          const { id, method } = JSON.parse(text);
+          const { id, method, payload } = JSON.parse(text);
           methods.push(method);
-          const result = method === "info" ? { platform: "android", protocol: 1, version: "0.1.2", capabilities: { connectionReady: true } } : { accepted: true };
+          if (method === "connectionReady") nativeIdentities.push(payload);
+          if (method === "acknowledgeNotification") {
+            acknowledgedTaps.push(payload.id);
+            if (payload.id === tapId) tapId = "";
+          }
+          const result = method === "info" ? { platform: "android", protocol: 1, version: "0.1.2", capabilities: { connectionReady: true, companion, notifications: Boolean(tapDevice) } }
+            : method === "pendingNotification" ? { target: tapId ? { id: tapId, instanceId: "instance", deviceId: tapDevice, roleId: "joye", sessionKey: "role:joye", generation: "g", messageId: "msg" } : null }
+            : method === "companionStatus" ? { enabled: true, state: "reconnecting" } : { accepted: true };
           queueMicrotask(() => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id, result }) }));
         } };
         document.documentElement.dataset.client = "android";
@@ -118,7 +132,9 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     return <WebApp />;
   }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
+  return { view, methods, nativeIdentities, acknowledgedTaps, disconnect: () => disconnect(),
+    tap(id: string) { tapId = id; window.dispatchEvent(new window.Event("shiori-notification-clicked")); },
+    get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
     accounts = next;
     deliverEvent({ type: "event", method: "accounts.updated", payload: { account_id: account.id }, connection_id: "connection", epoch: "epoch", watermark: ++watermark });
   }, async cleanup() {
@@ -182,6 +198,7 @@ test("Android presentation keeps the shared connection and chat draft through it
   try {
     const rolesRead = h.methods.indexOf("roles.list");
     assert.ok(rolesRead >= 0 && h.methods.indexOf("connectionReady") > rolesRead);
+    assert.deepEqual(h.nativeIdentities, [{}], "an older APK still gets an empty connection receipt");
     assert.equal(window.history.state.mobilePage, "chats");
     assert.ok(document.querySelector('[aria-label="主要导航"]'));
     await act(async () => h.view.container.querySelector<HTMLButtonElement>('[data-testid="role-card-joye"]')!.click());
@@ -288,6 +305,29 @@ test("Android recovers an issued device cookie when reading the pairing response
   } finally { await h.cleanup(); }
 });
 
+test("Android binds the verified device but reads the companion only in settings", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true });
+  try {
+    assert.deepEqual(h.nativeIdentities, [{ instanceId: "instance", deviceId: "device" }]);
+    assert.equal(h.methods.includes("companionStatus"), false);
+    await act(async () => Array.from(document.querySelectorAll("button")).find(item => item.textContent === "设置")!.click());
+    const toggle = document.querySelector('[role="switch"][aria-label="吟风陪伴"]');
+    assert.equal(toggle?.getAttribute("aria-checked"), "true");
+    assert.match(h.view.container.textContent ?? "", /重新连接电脑/);
+    assert.equal(h.methods.includes("setCompanion"), false, "opening settings never starts a service");
+  } finally { await h.cleanup(); }
+});
+
+test("Android cannot bind an HTTP session to another socket's device", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, pairing: {
+    ticket: "different-device", fetch: async () => Response.json({ instance_id: "instance", device: { id: "other" } }),
+  } });
+  try {
+    assert.deepEqual(h.nativeIdentities, []);
+    assert.ok(document.querySelector('button[type="submit"]'), "a mismatched identity requires pairing again");
+  } finally { await h.cleanup(); }
+});
+
 test("Android instance changes protect an unfinished model while ordinary settings navigation keeps it", async () => {
   const h = await mountWebShell([role], [], true);
   const calls: string[] = [];
@@ -303,6 +343,8 @@ test("Android instance changes protect an unfinished model while ordinary settin
   const switchInstance = async () => act(async () => { Array.from(document.querySelectorAll("button")).find(item => item.querySelector(".mobile-row-text > span")?.textContent === "账号")!.click(); });
   try {
     await act(async () => named("设置").click());
+    assert.equal(document.querySelector('[aria-label="吟风陪伴"]'), null);
+    assert.equal(calls.includes("companionStatus"), false);
     await act(async () => named("模型与服务").click());
     await act(async () => named("添加模型").click());
     await changeInputValue(model()!, "unfinished-model");
@@ -612,7 +654,7 @@ test("Android About announces a download and allows retry after a failed status 
   let finishCheck: (() => void) | undefined;
   let observedReadFailure!: () => void;
   const readFailure = new Promise<void>(resolve => { observedReadFailure = resolve; });
-  window.ShioriAndroid = { onmessage: null, postMessage(text) {
+  const updater: Window["ShioriAndroid"] = { onmessage: null, postMessage(text) {
     const { id, method } = JSON.parse(text);
     const reply = (response: object) => window.ShioriAndroid?.onmessage?.({ data: JSON.stringify({ id, ...response }) });
     if (method === "otaCheck") finishCheck = () => reply({ result: { ...ota, phase: "idle" } });
@@ -623,7 +665,9 @@ test("Android About announces a download and allows retry after a failed status 
   } };
   try {
     const open = (name: string) => Array.from(document.querySelectorAll("button")).find(button => button.textContent === name)!.click();
-    await act(() => open("设置"));
+    await act(async () => open("设置"));
+    // Only About's own first read starts this simulated download.
+    window.ShioriAndroid = updater;
     await act(async () => open("关于 Shiori"));
     const card = document.querySelector('[aria-label="Android 客户端"]')!;
     const button = card.querySelector("button")!;
@@ -664,5 +708,77 @@ test("Android About keeps remote update controls inert until their disclosure is
     await act(() => toggle.click());
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.ok(update.closest("[inert]"));
+  } finally { await h.cleanup(); }
+});
+
+test("Android cold-start tap waits for the verified grant, opens the exact saved row and acknowledges it", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "device" });
+  try {
+    assert.ok(h.methods.indexOf("pendingNotification") > h.methods.indexOf("connectionReady"));
+    assert.equal(window.history.state.roleId, "joye");
+    assert.ok(h.view.container.querySelector('article[data-message-key="msg"]'));
+    assert.ok(h.methods.indexOf("acknowledgeNotification") > h.methods.indexOf("session.sync"));
+  } finally { await h.cleanup(); }
+});
+
+test("cancelling an Android tap keeps the draft and never reopens chat on refocus", { timeout: 8000 }, async t => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "device", tapId: "" });
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("连接与设备").click());
+    const port = document.querySelector<HTMLInputElement>('[aria-label="后端接入端口"]')!;
+    await changeInputValue(port, "18.");
+    await act(async () => h.tap("first"));
+    assert.ok(window.history.state.overlayToken, "the unsaved draft blocks the notification");
+    await act(async () => h.tap("newer"));
+    assert.deepEqual(h.acknowledgedTaps, []);
+    // Dismiss the active leave prompt through the shared overlay boundary. Wait for
+    // its history entry to retire before simulating the next foreground session.
+    const dismissed = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
+    await act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" })); });
+    await act(async () => { await dismissed; });
+    assert.equal(window.history.state.overlayToken, "");
+    assert.equal(port.value, "18.");
+    await act(async () => named("还原").click());
+    const focus = t.mock.method(document, "hasFocus", () => false);
+    await act(async () => { window.dispatchEvent(new window.Event("blur")); });
+    focus.mock.mockImplementation(() => true);
+    await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+    assert.equal(window.history.state.settingsSection, "access");
+    assert.deepEqual(h.acknowledgedTaps, ["newer"]);
+    assert.equal(h.methods.includes("notifications.read"), false);
+    await act(async () => h.tap("again"));
+    assert.equal(window.history.state.roleId, "joye");
+    assert.deepEqual(h.acknowledgedTaps, ["newer", "again"]);
+  } finally { await h.cleanup(); }
+});
+
+test("cancelling an Android tap while the socket is offline retires the native token without reading", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "device", tapId: "" });
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("连接与设备").click());
+    const port = document.querySelector<HTMLInputElement>('[aria-label="后端接入端口"]')!;
+    await changeInputValue(port, "18.");
+    await act(async () => h.tap("offline"));
+    assert.ok(window.history.state.overlayToken);
+    await act(async () => h.disconnect());
+    assert.deepEqual(h.acknowledgedTaps, []);
+    await act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" })); });
+    assert.deepEqual(h.acknowledgedTaps, ["offline"]);
+    assert.equal(h.methods.includes("notifications.read"), false);
+    assert.equal(port.value, "18.");
+  } finally { await h.cleanup(); }
+});
+
+test("an Android tap from a superseded grant never navigates or acknowledges the new session", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "retired" });
+  try {
+    assert.ok(h.methods.includes("pendingNotification"));
+    assert.equal(window.history.state.mobilePage, "chats");
+    assert.equal(h.methods.includes("notifications.sync"), false);
+    assert.equal(h.methods.includes("acknowledgeNotification"), false);
   } finally { await h.cleanup(); }
 });

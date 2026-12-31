@@ -110,6 +110,13 @@ METHOD_POLICIES: dict[str, MethodPolicy] = {
     "session.sync": MethodPolicy(
         concurrency=Concurrency.READ_ONLY, admission_exempt=True
     ),
+    "notifications.sync": MethodPolicy(
+        concurrency=Concurrency.READ_ONLY, admission_exempt=True
+    ),
+    "notifications.page": MethodPolicy(
+        concurrency=Concurrency.READ_ONLY, admission_exempt=True
+    ),
+    "notifications.read": MethodPolicy(),
     **{
         # Revocation must stay available while an ordinary mutation is waiting.
         method: MethodPolicy(concurrency=Concurrency.PLUGIN_TRANSPORT)

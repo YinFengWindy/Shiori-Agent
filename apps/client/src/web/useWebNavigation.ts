@@ -37,8 +37,8 @@ export function useWebNavigation(options: {
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [options.hasUnsavedChanges]);
-  const openView = async (view: WebViewState, isCurrent?: () => boolean) => {
-    try { return await owner.current?.openView(view, isCurrent) ?? false; }
+  const openView: ReturnType<typeof createWebHistory>["openView"] = async (...args) => {
+    try { return await owner.current?.openView(...args) ?? false; }
     catch (error) { latest.current.report(error); return false; }
   };
   return {
@@ -48,7 +48,8 @@ export function useWebNavigation(options: {
     openAccount: (target: AccountTarget) => owner.current?.openAccount(target),
     closeAccount: () => owner.current?.closeAccount(),
     setRoleTab: (tab: RoleDetailTabId) => owner.current?.setRoleTab(tab),
-    openRole: (id: string, isCurrent?: () => boolean) => openView({ kind: "chat", roleId: id, imageKey: "", draftId: "" }, isCurrent),
+    openRole: (id: string, isCurrent?: () => boolean, onCancelLeave?: () => void) =>
+      openView({ kind: "chat", roleId: id, imageKey: "", draftId: "" }, isCurrent, onCancelLeave),
     backToRoles: () => owner.current?.backToRoles(),
     openTool: (tool: WebViewState["tool"]) => owner.current?.openTool(tool),
     closeTool: () => owner.current?.closeTool(),
