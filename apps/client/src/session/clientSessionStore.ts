@@ -22,8 +22,8 @@ export type ClientSessionStoreOptions = {
   onMedia?(item: ClientResource): void;
 };
 
-// Session projections carry created_at; read notifications carry the server generation.
-type UnreadLifetime = { createdAt?: string; generation?: string };
+// A read may arrive before the first visible session projection, even across reconnects.
+type UnreadLifetime = { createdAt: string; generation?: string };
 
 /** Owns shared role/session/turn/error state for one authenticated client connection. */
 export function createClientSessionStore(options: ClientSessionStoreOptions) {
@@ -56,10 +56,9 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
   }
   function unreadFor(roleId: string, lifetime: UnreadLifetime) {
     const previous = unread.get(roleId);
-    const rebuilt = previous?.createdAt !== undefined && lifetime.createdAt !== undefined && previous.createdAt !== lifetime.createdAt;
+    const rebuilt = previous?.createdAt !== lifetime.createdAt;
     const regenerated = previous?.generation && lifetime.generation && previous.generation !== lifetime.generation;
     if (previous && !rebuilt && !regenerated) {
-      previous.createdAt ??= lifetime.createdAt;
       previous.generation ??= lifetime.generation;
       return previous;
     }
@@ -231,8 +230,8 @@ export function createClientSessionStore(options: ClientSessionStoreOptions) {
       if (refreshTimer === undefined) refreshTimer = setTimeout(() => { refreshTimer = undefined; void refreshRoles().catch(error => report(String(error))); }, 200);
     }
     if (event.method === "notifications.changed") {
-      const { role_id, session_key, generation, read_through_seq } = event.payload;
-      if (session_key === `role:${role_id}`) markThrough(role_id, read_through_seq, { generation });
+      const { role_id, session_key, generation, created_at, read_through_seq } = event.payload;
+      if (session_key === `role:${role_id}`) markThrough(role_id, read_through_seq, { generation, createdAt: created_at });
     }
     if ((event.method === "session.updated" || event.method === "chat.message") && event.payload.change === "message_appended") {
       const id = event.payload.role_id;

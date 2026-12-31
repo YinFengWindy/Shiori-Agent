@@ -26,6 +26,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
   const acknowledgedTaps: string[] = [];
   let accounts = [account], watermark = 0;
   let deliverEvent: (event: unknown) => void;
+  let disconnect: () => void;
   let acknowledgeRules: (() => void) | undefined;
   const methods: string[] = [];
   class Socket {
@@ -34,7 +35,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     onmessage: ((event: { data: string }) => void) | null = null;
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
-    constructor() { deliverEvent = event => this.emit(event); connections++; queueMicrotask(() => this.emit({ type: "ready", protocol: 1, client_api_version: CLIENT_API_VERSION,
+    constructor() { disconnect = () => this.close(); deliverEvent = event => this.emit(event); connections++; queueMicrotask(() => this.emit({ type: "ready", protocol: 1, client_api_version: CLIENT_API_VERSION,
       instance_id: "instance", device: { id: "device" }, connection_id: "connection", epoch: "epoch" })); }
     emit(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
     send(text: string) {
@@ -131,7 +132,7 @@ async function mountWebShell(roles: ClientRole[] = [role], plugins: ClientPlugin
     return <WebApp />;
   }
   const view = await mountTestComponent(<Browser />);
-  return { view, methods, nativeIdentities, acknowledgedTaps,
+  return { view, methods, nativeIdentities, acknowledgedTaps, disconnect: () => disconnect(),
     tap(id: string) { tapId = id; window.dispatchEvent(new window.Event("shiori-notification-clicked")); },
     get connections() { return connections; }, acknowledgeRules() { assert.ok(acknowledgeRules); acknowledgeRules(); acknowledgeRules = undefined; }, updateAccounts(next: ClientAccount[]) {
     accounts = next;
@@ -750,6 +751,25 @@ test("cancelling an Android tap keeps the draft and never reopens chat on refocu
     await act(async () => h.tap("again"));
     assert.equal(window.history.state.roleId, "joye");
     assert.deepEqual(h.acknowledgedTaps, ["newer", "again"]);
+  } finally { await h.cleanup(); }
+});
+
+test("cancelling an Android tap while the socket is offline retires the native token without reading", async () => {
+  const h = await mountWebShell([role], [], true, { companion: true, tapDevice: "device", tapId: "" });
+  const named = (text: string) => { const button = Array.from(document.querySelectorAll("button")).find(item => item.textContent === text); assert.ok(button, text); return button; };
+  try {
+    await act(async () => named("设置").click());
+    await act(async () => named("连接与设备").click());
+    const port = document.querySelector<HTMLInputElement>('[aria-label="后端接入端口"]')!;
+    await changeInputValue(port, "18.");
+    await act(async () => h.tap("offline"));
+    assert.ok(window.history.state.overlayToken);
+    await act(async () => h.disconnect());
+    assert.deepEqual(h.acknowledgedTaps, []);
+    await act(async () => { window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" })); });
+    assert.deepEqual(h.acknowledgedTaps, ["offline"]);
+    assert.equal(h.methods.includes("notifications.read"), false);
+    assert.equal(port.value, "18.");
   } finally { await h.cleanup(); }
 });
 

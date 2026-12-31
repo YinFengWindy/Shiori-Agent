@@ -145,7 +145,9 @@ class _NotificationMixin:
         with self.transaction():
             head = self._notification_head(session_key)
             row = self._conn.execute(
-                f"SELECT {_COLUMNS} FROM messages WHERE session_key = ? AND id = ? AND ts = ?",
+                f"""SELECT {_COLUMNS}, s.created_at FROM messages
+                    JOIN sessions s ON s.key = messages.session_key
+                    WHERE session_key = ? AND id = ? AND ts = ?""",
                 (session_key, message_id, timestamp),
             ).fetchone()
             if row is None or not visible(_message(row)):
@@ -161,5 +163,6 @@ class _NotificationMixin:
             return {
                 "session_key": session_key,
                 "generation": head["generation"],
+                "created_at": row["created_at"],
                 "read_through_seq": read,
             }, advanced

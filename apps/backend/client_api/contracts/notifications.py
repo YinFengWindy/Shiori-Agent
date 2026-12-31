@@ -28,13 +28,19 @@ class NotificationReadRequest(ClientDTO):
     timestamp: Key
 
 
-class NotificationReadState(NotificationScope):
+class NotificationProgress(NotificationScope):
     """Monotonic shared state, independent from each endpoint's delivery cursor."""
 
     read_through_seq: Cursor
 
 
-class NotificationHead(NotificationReadState):
+class NotificationReadState(NotificationProgress):
+    """Bind read events to the same creation time carried by chat projections."""
+
+    created_at: str
+
+
+class NotificationHead(NotificationProgress):
     """Snapshot boundary and invalidation token for one visible conversation."""
 
     head_seq: Cursor

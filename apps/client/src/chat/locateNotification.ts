@@ -27,5 +27,7 @@ export async function locateNotification(
   if (!page.active.some(row => row.message_id === target.messageId)) throw new Error("原消息已读或已撤回");
   let declined = false;
   const located = await navigator.locate({ roleId: target.roleId, messageId: target.messageId }, current, () => { declined = true; });
-  if ((located || declined) && current()) await acknowledge();
+  // Losing the socket retires navigation, not a user's decision on an already open prompt.
+  // Both local mailboxes compare the exact token; teardown and invalidation never decline.
+  if (declined || (located && current())) await acknowledge();
 }

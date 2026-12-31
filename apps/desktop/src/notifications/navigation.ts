@@ -10,7 +10,7 @@ export class NotificationNavigation {
     this.target = { ...destination, id: ++this.nextId };
   }
 
-  /** Reads without consuming; only a successful renderer navigation can consume it. */
+  /** Reads without consuming; only a successful navigation or explicit dismissal consumes it. */
   getPending() {
     return this.target;
   }

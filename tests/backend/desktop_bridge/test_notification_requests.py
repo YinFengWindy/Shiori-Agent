@@ -193,7 +193,12 @@ async def test_visible_read_commits_before_broadcast_and_rejects_stale_or_hidden
     assert not observed and (await _head(bridge))["read_through_seq"] == -1
     result = await read(seen)
     assert result.error is None
-    state = {**SCOPE, "generation": head["generation"], "read_through_seq": 1}
+    state = {
+        **SCOPE,
+        "generation": head["generation"],
+        "created_at": session.created_at.isoformat(),
+        "read_through_seq": 1,
+    }
     assert result.payload == state
     assert (await read(first)).payload == (await read(seen)).payload == state
     assert observed == [(1, state)]

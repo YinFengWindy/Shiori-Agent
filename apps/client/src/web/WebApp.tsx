@@ -191,6 +191,7 @@ function WebWorkspace({ client, view, routes, editor, creation, assets, exportin
   const { navigator, error: navigationError, highlightedMessageKey, jumpToMessage, onMessageNavigationTargetMounted } =
     useWebMessageNavigation(view.roleId, client.status === "ready" && view.kind === "chat", routes.openRole);
   useAndroidNotificationNavigation({
+    lifetime: client.lifetime,
     active: client.nativeNotifications && client.status === "ready" && activity.visible && activity.focused,
     instanceId: client.instanceId, deviceId: client.deviceId, request: client.services.request, navigator, report: setError,
   });

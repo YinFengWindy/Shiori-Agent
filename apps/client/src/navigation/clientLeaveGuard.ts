@@ -52,7 +52,7 @@ export function createClientLeaveGuard(context: () => ClientNavigationContext) {
     previous?.resolve(false);
   }
   function cancelLeave() {
-    const intent = pending?.intent;
+    const intent = pending && valid(pending) ? pending.intent : null;
     clearPending();
     intent?.onCancelLeave?.();
   }
