@@ -25,7 +25,7 @@ related:
 
 # 桌面端与桥接
 
-阶段 A 的共享客户端实现已合入 `11be84ab`；本页说明当前所有权，不代表 Windows/手机真人验收已通过。收尾范围见[阶段 A 收尾决定](../../decisions/2026-12-04-stage-a-completion.md)，操作证据见[阶段 A 验收矩阵](../../_handbook/stage-a-acceptance.md)。正式 Android 工程和 mobile UX 在 B，服务器/Linux/WSL 部署在 C。
+收尾范围见[阶段 A 收尾决定](../../decisions/2026-12-04-stage-a-completion.md)，操作证据见[阶段 A 验收矩阵](../../_handbook/stage-a-acceptance.md)。正式 Android 工程和 mobile UX 在 B，服务器/Linux/WSL 部署在 C。
 
 ## 客户端与业务所有权
 
@@ -36,11 +36,11 @@ related:
 
 `apps/backend/client_api/server.py` 提供本机可信 WebSocket 传输，所有连接复用进程拥有的 `DesktopBridgeServer`、业务服务和请求调度器。它只监听 `127.0.0.1` 的随机端口，拒绝网页 Origin，首帧验证私有启动管道交付的进程凭据。
 
-手机入口由同包的 `access.py`、`remote_server.py` 和 `gateway.py` 管理，默认关闭，独立监听配置的稳定回环端口供正式 Cloudflare Tunnel 转发。设备 Cookie、精确代理/Origin 校验与本机私有启动凭据保持独立；两端业务请求进入同一 `admission.py`、dispatcher 和 owning service，执行前复检实际调用方授权。`gateway.py` 使用正式结果/事件契约，`media_projection.py` 只改已声明媒体位置的资源 URL，不再维护一份手机业务字段白名单。旧 `RemoteProjection` / `projection.py` 已撤除；实际 `RemoteMediaProjection` 和客户端 `session/protocolAdapter.ts` 的资源登记/会话装配仍有消费者。普通业务监听与 Windows 插件事件接收分开登记，公网监听者不会被误认为插件 renderer。
+手机入口由同包的 `access.py`、`remote_server.py` 和 `gateway.py` 管理，默认关闭，独立监听配置的稳定回环端口供正式 Cloudflare Tunnel 转发。设备 Cookie、精确代理/Origin 校验与本机私有启动凭据保持独立；两端业务请求进入同一 `admission.py`、dispatcher 和 owning service，执行前复检实际调用方授权。`gateway.py` 使用正式结果/事件契约，不另设手机业务字段白名单。`media_projection.py` 中的 `project_remote_media` 将已声明的资源转换为 `/api/resources/{id}`，下载时由 `ClientResources` 复核归属与读取权限。客户端 `session/protocolAdapter.ts` 负责资源登记与会话装配。普通业务监听与 Windows 插件事件接收分开登记，公网监听者不会被误认为插件 renderer。
 
 Windows 与已配对 Web 的接入管理使用共同的 `remote.*` 正式接口和 `access/` owner，管理开启、地址、端口、连接探测、二维码及设备撤销。监听失败如实保留为失败状态；关闭入口或撤销自己的设备会结束该远程授权，已接纳工作由原 owner 继续处理。设备凭据摘要位于工作区 `remote-access.json`，不进入 renderer 设置或模型配置。配对后可进入完整共享宿主功能；正式域名、Tunnel 与手机移动网络仍须真人验收，参见[接入手册](../../_handbook/mobile-access.md)。
 
-请求、结果、错误、事件和资源的正式声明在 `client_api/contracts/`，由 `scripts/gen_client_requests.py` 生成 `apps/client/src/api/` 与 Electron main 使用的协议文件。当前业务版本为 `CLIENT_API_VERSION = 7`；普通 WebSocket transport 为 1，私有 native protocol 也为 1，三者分别校验。旧 Web build 与后端业务版本不符时明确拒绝继续使用。`api/clientEvents.ts` 统一接纳 connection/epoch/watermark，页面不各自维护另一套连接游标。
+请求、结果、错误、事件和资源的正式声明在 `client_api/contracts/`，由 `scripts/gen_client_requests.py` 生成 `apps/client/src/api/` 与 Electron main 使用的协议文件。业务版本由 `client_api/contracts/requests.py` 中的 `CLIENT_API_VERSION` 定义；普通 WebSocket transport 为 1，私有 native protocol 也为 1，三者分别校验。旧 Web build 与后端业务版本不符时明确拒绝继续使用。`api/clientEvents.ts` 统一接纳 connection/epoch/watermark，页面不各自维护另一套连接游标。
 
 Windows `main.tsx` 与 Web 根在可卸载页面之上创建领域 owner；导航、Back/Forward、覆盖层和离开确认消费同一批编辑身份。隐藏视图不丢失已接纳操作或未完成草稿，授权失效清理旧 scope。账号、插件详情和配置历史保存精确对象身份，不保存配置值、凭据或编辑器对象，也不把已删除/换代目标当成新建目标。
 

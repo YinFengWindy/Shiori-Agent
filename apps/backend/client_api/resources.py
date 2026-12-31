@@ -199,7 +199,7 @@ class ClientResources:
         return resolved
 
     def describe(
-        self, ref: str, scope: str, *, fallback_name: str = "", remote: bool = False
+        self, ref: str, scope: str, *, fallback_name: str = ""
     ) -> ClientResource:
         """A missing resource retains its signed position in the original list."""
         self.address(ref)
@@ -231,8 +231,7 @@ class ClientResources:
                 size_bytes=stat.st_size,
                 availability="available",
                 source_id=source_id,
-                url=("/api/resources/" if remote else "shiori-asset://resource/")
-                + quote(ref, safe=""),
+                url="shiori-asset://resource/" + quote(ref, safe=""),
             )
         except (FileNotFoundError, OSError):
             name = fallback_name or "不可用文件"

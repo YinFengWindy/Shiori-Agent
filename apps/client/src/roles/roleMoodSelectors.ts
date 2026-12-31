@@ -105,7 +105,7 @@ function normalizeMoodBindings(bindings: Record<string, unknown> | undefined): R
 
 function resolveIllustrationAssetPath(
   illustrationPath: string,
-  detailRole: Pick<RoleRecord, "illustrations" | "illustrations_abs" | "illustration_resources"> | null,
+  detailRole: Pick<RoleRecord, "illustrations" | "illustration_resources"> | null,
 ): string {
   if (!detailRole) {
     return "";

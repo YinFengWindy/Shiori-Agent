@@ -47,7 +47,7 @@ class RemoteAccessController:
         if gateway is None:
             from client_api.gateway import RemoteGateway
 
-            gateway = RemoteGateway(bridge, workspace)
+            gateway = RemoteGateway(bridge)
         self.gateway = gateway
         self.store = RemoteAccessStore(workspace)
         self._lock = asyncio.Lock()

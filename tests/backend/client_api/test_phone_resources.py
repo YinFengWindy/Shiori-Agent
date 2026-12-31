@@ -35,7 +35,7 @@ async def test_phone_media_and_quote_keep_positions_and_recheck_thread_ownership
         metadata={"thread_id": thread.id, REPLY_TO_MEDIA_KEY: [str(asset)]},
     )
     service.session_manager.save(session)
-    gateway = RemoteGateway(local_bridge, service.workspace)
+    gateway = RemoteGateway(local_bridge)
     result = await call(
         gateway,
         "phone.conversation.messages",
@@ -118,7 +118,7 @@ async def test_avatar_positions_recheck_sender_thread_and_identity_binding(
         chat=IdentityChat(record.id, "qq", "private"),
     )
     assert identity is not None
-    gateway = RemoteGateway(local_bridge, service.workspace)
+    gateway = RemoteGateway(local_bridge)
     listing = await call(gateway, "phone.conversations.list", {"role_id": "mira"})
     messages = await call(
         gateway,

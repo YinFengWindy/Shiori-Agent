@@ -1,54 +1,6 @@
 import type { SessionMessage, SessionMessagePage, SessionPayload, SessionSummary } from "@yinfengwindy/shiori-sdk";
 import { createChatMessageMatcher } from "../chat/chatMessageMatching";
-import { isRecord } from "../shared/isRecord";
-
-function isSessionMessage(value: unknown): value is SessionMessage {
-  return isRecord(value) && typeof value.role === "string" && typeof value.content === "string";
-}
-
-/** Parses session fields shared by page, mutation, and event bridge responses. */
-export function parseSessionSummary(value: unknown): SessionSummary | null {
-  if (!isRecord(value)
-    || typeof value.key !== "string"
-    || typeof value.created_at !== "string"
-    || typeof value.updated_at !== "string"
-    || typeof value.last_consolidated !== "number"
-    || !isRecord(value.metadata)) {
-    return null;
-  }
-  return {
-    key: value.key,
-    created_at: value.created_at,
-    updated_at: value.updated_at,
-    last_consolidated: value.last_consolidated,
-    metadata: value.metadata,
-  };
-}
-
-function nullableNumber(value: unknown): number | null {
-  return value == null ? null : (typeof value === "number" && Number.isFinite(value) ? value : null);
-}
-
-/** Parses one bounded page returned by the desktop session bridge. */
-export function parseSessionMessagePage(value: unknown): SessionMessagePage | null {
-  if (!isRecord(value) || !Array.isArray(value.messages) || !value.messages.every(isSessionMessage)) {
-    return null;
-  }
-  if (typeof value.limit !== "number" || typeof value.has_more !== "boolean"
-    || typeof value.total_count !== "number") {
-    return null;
-  }
-  return {
-    messages: value.messages,
-    limit: value.limit,
-    has_more: value.has_more,
-    oldest_seq: nullableNumber(value.oldest_seq),
-    newest_seq: nullableNumber(value.newest_seq),
-    total_count: value.total_count,
-    before_seq: nullableNumber(value.before_seq),
-    next_before_seq: nullableNumber(value.next_before_seq),
-  };
-}
+import type { ChatSession } from "../shared/types";
 
 /** Converts the transport page into metadata held alongside renderer-loaded messages. */
 export function getSessionPaginationState(page: SessionMessagePage) {
@@ -152,10 +104,10 @@ export function mergeSessionSummaryAndMessage(
 }
 
 /** Prepends one older page while retaining optimistic and streaming messages already in memory. */
-export function mergeSessionMessagePage(
-  current: SessionPayload,
+export function mergeSessionMessagePage<S extends ChatSession>(
+  current: S,
   page: SessionMessagePage,
-): SessionPayload {
+): S {
   const messages = page.messages.reduce(
     (accumulator, message) => mergeSessionMessage(accumulator, message),
     current.messages,
@@ -164,23 +116,5 @@ export function mergeSessionMessagePage(
     ...current,
     messages,
     pagination: getSessionPaginationState(page),
-  };
-}
-
-/** Preserves the loaded history when a refreshed snapshot contains only the newest page. */
-export function mergeOpenedSessionSnapshot(
-  current: SessionPayload | null,
-  incoming: SessionPayload,
-): SessionPayload {
-  if (!current || current.key !== incoming.key || !incoming.pagination) {
-    return incoming;
-  }
-  const merged = mergeSessionMessagePage(current, {
-    ...incoming.pagination,
-    messages: incoming.messages,
-  });
-  return {
-    ...incoming,
-    messages: merged.messages,
   };
 }

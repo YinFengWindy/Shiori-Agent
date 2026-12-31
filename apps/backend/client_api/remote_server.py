@@ -7,7 +7,6 @@ import contextlib
 import ipaddress
 import json
 import logging
-import mimetypes
 import os
 import socket
 from collections.abc import Iterator
@@ -23,6 +22,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from client_api.access import AccessDenied, COOKIE_MAX_AGE, COOKIE_NAME
 from client_api.caller import ClientCaller, device_scope
 from client_api.frames import ClientEventTooLarge, encode_frame
+from client_api.media_projection import project_remote_media
 from client_api.observation import ClientObservation
 from client_api.web_assets import ClientWebAssets
 from desktop_bridge.operation_context import PROCESS_EPOCH
@@ -154,11 +154,11 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                         authorize=lambda: controller.authenticate(token),
                     )
                     result = JSONResponse(
-                        controller.gateway._projection.project(attachment).model_dump(),
+                        project_remote_media(attachment).model_dump(),
                         status_code=201,
                     )
                 elif path.startswith("/api/uploads/"):
-                    controller.gateway.uploads.discard(
+                    controller.gateway.files.uploads.discard(
                         request.path_params["upload_id"],
                         device_id=device_scope(device["id"]),
                     )
@@ -226,34 +226,6 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
                             + quote(descriptor.name)
                         },
                     )
-                elif path.startswith("/api/media/"):
-                    asset = controller.gateway.media.resolve(
-                        request.path_params["asset_id"]
-                    )
-                    media_type = (
-                        mimetypes.guess_type(str(asset))[0]
-                        or "application/octet-stream"
-                    )
-                    token = request.cookies.get(COOKIE_NAME)
-
-                    async def read_asset():
-                        # Resolve again when streaming starts and authorize each
-                        # chunk so revocation also withdraws media access.
-                        try:
-                            controller.authenticate(token)
-                            current = controller.gateway.media.resolve(
-                                request.path_params["asset_id"]
-                            )
-                            with current.open("rb") as source:
-                                while chunk := await asyncio.to_thread(
-                                    source.read, 64 * 1024
-                                ):
-                                    controller.authenticate(token)
-                                    yield chunk
-                        except AccessDenied:
-                            return
-
-                    result = StreamingResponse(read_asset(), media_type=media_type)
                 else:
                     result = Response(status_code=404)
         except AccessDenied:
@@ -464,7 +436,6 @@ def create_remote_app(controller, *, web_root=None) -> Starlette:
             Route("/api/pair", http, methods=["POST"]),
             Route("/api/session", http),
             Route("/api/check/{nonce}", http),
-            Route("/api/media/{asset_id}", http),
             Route("/api/resources/{resource_id}", http),
             Route("/api/uploads", http, methods=["POST"]),
             Route("/api/uploads/{upload_id}", http, methods=["DELETE"]),

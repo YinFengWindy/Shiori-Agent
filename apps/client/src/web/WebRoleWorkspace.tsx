@@ -6,7 +6,7 @@ import { useClientSessionSnapshot } from "../session/useClientSessionSnapshot";
 import { ClientNotice } from "../feedback/ClientNotice";
 import { RoleManagementPage } from "../roles/RoleManagementPage";
 import { RoleCreatePage } from "../roles/RoleCreatePage";
-import { RoleDetailPage } from "../roles/RoleDetailPage";
+import { RoleDetailPage, type RoleDetailContentProps } from "../roles/RoleDetailPage";
 import { RoleAssetsPage } from "../roles/RoleAssetsPage";
 import { RoleConfirmDialog } from "../roles/RoleConfirmDialog";
 import { RoleCardExportDialog } from "../roles/RoleCardExportDialog";
@@ -43,7 +43,6 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
   const role = editor.role, form = editor.draft;
   const mobile = isMobileClient();
   const ManagementPage = mobile ? MobileRoleList : RoleManagementPage;
-  const DetailPage = mobile ? MobileRoleWorkspace : RoleDetailPage;
   const CreatePage = mobile ? MobileRoleCreatePage : RoleCreatePage;
   const AssetsPage = mobile ? MobileRoleAssetsPage : RoleAssetsPage;
   const session = snapshot.sessions[view.roleId] ?? null;
@@ -74,6 +73,26 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setDeleting(false); }
   }
+  const detail: RoleDetailContentProps | null = view.kind === "role-detail" ? {
+    activeRole: role,
+    activeTab: view.account ? "accounts" : view.roleTab ?? "profile",
+    bridgeReady: ready,
+    slots: {
+      accounts: <WebAccountsPanel owner={accounts} target={view.account} retainedEditors={retainedEditors} onOpen={routes.openAccount} onClosed={routes.closeAccount} />,
+      memory: <RoleMemoryPage roleId={view.roleId} />,
+    },
+    previewAvatar: form.avatarSource || role?.avatar_resource?.id || null,
+    currentMood: resolveCurrentMood({ activeSession: session, detailRole: role, roleForm: form }),
+    roleForm: form,
+    roleFormDirty: editor.dirty,
+    savingRole: editor.saving,
+    onGoToChat: () => void open("chat", view.roleId),
+    onOpenAssetsPage: () => void open("role-assets", view.roleId),
+    onRoleModelChanged: () => void services.sessions.refreshRoles(),
+    onUpdateRoleForm: editor.updateForm,
+    onResetRoleForm: editor.reset,
+    onSaveRole: () => void editor.save(),
+  } : null;
   const creating = creation.creating || creation.preparing || creation.status !== "editing";
   return <>
     {view.kind !== "chat" ? <>
@@ -90,22 +109,14 @@ export function WebRoleWorkspace({ view, routes, ready, editor, creation, assets
         onUpdateForm={creation.updateForm} onPickAvatar={() => void creation.pickAvatar()} onClearAvatar={() => void creation.clearAvatar().catch(failure => setError(errorMessage(failure)))}
         roleCardImport={creation.imported} onPreviewRoleCard={() => void creation.previewRoleCard()}
         onCancelRoleCardImport={() => void creation.cancelRoleCardImport().catch(failure => setError(errorMessage(failure)))} /> : null}
-      {view.kind === "role-detail" ? <DetailPage activeRole={role} activeRoleId={view.roleId} bridgeReady={ready}
+      {detail && (mobile ? <MobileRoleWorkspace {...detail}
         mobilePage={view.mobilePage} onBack={routes.goBack}
-        onOpenPage={page => { void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", mobilePage: page }); }}
-        onExport={() => void exporting.open(view.roleId)} onDelete={() => setPendingDelete(view.roleId)}
-        activeTab={view.account ? "accounts" : view.roleTab ?? "profile"}
-        slots={{ accounts: <WebAccountsPanel owner={accounts} target={view.account} retainedEditors={retainedEditors} onOpen={routes.openAccount} onClosed={routes.closeAccount} />, memory: <RoleMemoryPage roleId={view.roleId} /> }}
-        previewAvatar={form.avatarSource || role?.avatar_resource?.id || null}
-        currentMood={resolveCurrentMood({ activeSession: session, detailRole: role, roleForm: form })}
-        moodIllustrationUrl={host.assetUrl(resolveMoodIllustration({ activeSession: session, detailRole: role, roleForm: form }))}
-        roleForm={form} roleFormDirty={editor.dirty} savingRole={editor.saving} onBackToList={routes.backToRoles}
-        onGoToChat={() => void open("chat", view.roleId)} onOpenAssetsPage={() => void open("role-assets", view.roleId)}
-        onRoleModelChanged={() => void services.sessions.refreshRoles()} onUpdateRoleForm={editor.updateForm}
-        onRequestTabChange={(tab, commit) => mobile
-          ? routes.openView({ ...view, mobilePage: undefined, roleTab: tab })
-          : routes.requestRetained(() => { routes.setRoleTab(tab); commit(); })}
-        onResetRoleForm={editor.reset} onSaveRole={() => void editor.save()} /> : null}
+        onOpenTab={roleTab => void routes.openView({ ...view, mobilePage: undefined, roleTab })}
+        onOpenModel={() => void routes.openView({ kind: "role-detail", roleId: view.roleId, imageKey: "", draftId: "", mobilePage: "role-model" })}
+        onExport={() => void exporting.open(view.roleId)} onDelete={() => setPendingDelete(view.roleId)} />
+        : <RoleDetailPage {...detail} onBackToList={routes.backToRoles}
+          moodIllustrationUrl={host.assetUrl(resolveMoodIllustration({ activeSession: session, detailRole: role, roleForm: form }))}
+          onRequestTabChange={(tab, commit) => routes.requestRetained(() => { routes.setRoleTab(tab); commit(); })} />)}
       {view.kind === "role-assets" ? <AssetsPage activeRole={role} bridgeReady={ready} savingSelection={assets.saving}
         roleForm={form} selectedAvatarAsset={role?.avatar ?? ""} selectedChatBackground={role?.chat_background ?? ""}
         onBackToDetail={mobile ? routes.goBack : () => void open("role-detail", view.roleId)} onPickAssets={category => void assets.pick(category)}

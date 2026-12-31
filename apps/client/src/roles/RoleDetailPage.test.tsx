@@ -12,7 +12,7 @@ test("tab selection and keyed content remain unchanged until the whole navigatio
   let commit: (() => void) | undefined;
   const view = await mountTestComponent(<ClientHostProvider host={testHost()}><RoleDetailPage
     slots={{ accounts: <div data-accounts="">account workspace</div> }}
-    activeRole={null} activeRoleId="" bridgeReady={false} previewAvatar={null} currentMood="" moodIllustrationUrl=""
+    activeRole={null} bridgeReady={false} previewAvatar={null} currentMood="" moodIllustrationUrl=""
     roleForm={createEmptyRoleForm()} roleFormDirty={false} savingRole={false}
     onBackToList={() => {}} onGoToChat={() => {}} onOpenAssetsPage={() => {}} onRoleModelChanged={() => {}}
     onUpdateRoleForm={() => {}} onResetRoleForm={() => {}} onSaveRole={() => {}}

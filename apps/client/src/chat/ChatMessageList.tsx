@@ -5,8 +5,7 @@ import { ChatMessageRow, type ChatMessageRowProps } from "./ChatMessageRow";
 import { useChatMessageVirtualization } from "./useChatMessageVirtualization";
 import { getChatMessageDomKey, getChatMessageReactKey } from "./chatMessageIdentity";
 import type { getVisibleChatMessages } from "./chatMessageWindow";
-import { cx,
- } from "@yinfengwindy/shiori-sdk";
+import { cx } from "@yinfengwindy/shiori-sdk";
 
 type ChatMessageListProps = {
   activeRole: ChatRole | null;
@@ -28,7 +27,7 @@ type ChatMessageListProps = {
   onOpenContextMenu: ChatMessageRowProps["onOpenContextMenu"];
   onOpenImagePreview: (historyKey: string) => void;
   /** Retries the failed turn behind an error row (its 重试 button). */
-  onRetryMessage?: ChatMessageRowProps["onRetryMessage"];
+  onRetryMessage: ChatMessageRowProps["onRetryMessage"];
 };
 
 const chatBodyClass = "text-sm leading-6";
@@ -36,7 +35,6 @@ const chatBodyClass = "text-sm leading-6";
 export const chatContentTrackMaxWidthPx = 860;
 const chatContentTrackClass = "mx-auto w-full max-w-[860px] px-5 md:px-6";
 const noEnteringKeys: ReadonlySet<string> = new Set();
-const noop = () => undefined;
 
 /** Renders the current chat message window and its attachments. */
 export const ChatMessageList = React.memo(function ChatMessageList({
@@ -56,7 +54,7 @@ export const ChatMessageList = React.memo(function ChatMessageList({
   onJumpToMessage,
   onOpenContextMenu,
   onOpenImagePreview,
-  onRetryMessage = noop,
+  onRetryMessage,
 }: ChatMessageListProps) {
   const fallbackAutoScrollingRef = React.useRef(false);
   const { virtualMessageWindow, observeMessageElement } = useChatMessageVirtualization({

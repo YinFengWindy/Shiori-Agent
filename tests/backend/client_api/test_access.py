@@ -418,14 +418,12 @@ async def test_failed_pair_persistence_never_issues_a_cookie(tmp_path, monkeypat
 async def test_real_upload_requires_origin_and_owned_cookie_and_revocation_withdraws_media(
     local_bridge, tmp_path
 ):
-    from client_api.gateway import RemoteGateway
     from tests.backend.client_api.test_gateway import create_role
     from tests.backend.client_api.test_uploads import image_bytes
 
     await create_role(local_bridge)
     workspace = local_bridge.runtime.session_manager.workspace
-    gateway = RemoteGateway(local_bridge, workspace)
-    controller = RemoteAccessController(local_bridge, workspace, gateway=gateway)
+    controller = RemoteAccessController(local_bridge, workspace)
     await controller.handle(
         "remote.configure",
         {"enabled": True, "public_origin": ORIGIN, "port": unused_port()},

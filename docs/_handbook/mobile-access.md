@@ -1,8 +1,8 @@
 # 从手机连接 Windows 上的 Shiori
 
-本手册按阶段 A 合并基线 `11be84ab` 更新。后端、角色数据和电脑工具继续运行在 Windows；手机使用同一实例。Windows 与手机浏览器使用 `apps/client` 的共享宿主功能，包括聊天、角色/素材、设置、账号/身份、渠道会话、任务、实例和插件管理外壳。正式 Android App 与 mobile UX 调整在 B，服务器/Linux/WSL 部署在 C。
+后端、角色数据和电脑工具继续运行在 Windows；手机使用同一实例。Windows 与手机浏览器使用 `apps/client` 的共享宿主功能，包括聊天、角色/素材、设置、账号/身份、渠道会话、任务、实例和插件管理外壳。正式 Android App 与 mobile UX 调整在 B，服务器/Linux/WSL 部署在 C。
 
-实现范围见[阶段 A 收尾决定](../decisions/2026-12-04-stage-a-completion.md)，逐项操作及证据见[阶段 A 验收矩阵](stage-a-acceptance.md)。A5.1–A5.9 代码已合并，完整真人验收仍待完成；早期 A2–A4 的验证不能代替当前版本的全功能验收。
+实现范围见[阶段 A 收尾决定](../decisions/2026-12-04-stage-a-completion.md)，逐项操作及证据见[阶段 A 验收矩阵](stage-a-acceptance.md)。
 
 连接路径：手机 HTTPS/WSS → 自有子域名 → 正式 Cloudflare Tunnel → Windows 上的 cloudflared → Shiori 手机入口。Windows 桌面端仍通过独立的本机可信连接使用后端。
 
@@ -66,7 +66,6 @@
 | `GET /api/session` | 设备 Cookie | 当前实例与设备身份 |
 | `WS /api/ws` | 设备 Cookie + 精确 Origin | 正式业务请求/结果/事件：聊天、角色/素材、结构化设置、账号/身份/渠道会话、任务、接入及实例/插件管理外壳 |
 | `GET /api/resources/{id}` | 设备 Cookie + 已授权的不透明资源 ID | 读取正式资源，包括媒体、角色卡与诊断导出；复检授权、归属和资源版本 |
-| `GET /api/media/{id}` | 设备 Cookie + 既有媒体授权 | 保留的媒体交付适配路径，不接受任意本机路径 |
 | `POST /api/uploads?purpose=…&name=…` | 设备 Cookie + 精确 Origin | 按 chat、role_asset、role_card、plugin_package 用途上传；需要角色目标时附 role_id 或 role_draft_id |
 | `DELETE /api/uploads/{id}` | 设备 Cookie + 精确 Origin | 移除当前设备尚未提交的暂存附件 |
 | `GET /api/check/{nonce}` | 本机临时创建的探测 challenge | 连接检查，无角色或历史数据 |
@@ -79,7 +78,7 @@ HTTP origin 必须与配置匹配；代理头只说明传输方式，不代表�
 
 Web build 位于源码树 `apps/client/dist`；源码开发运行 `pnpm --filter shiori-client build`，完整桌面 `build` 也包含这一步。PyInstaller 将其放入 `client-web`，安装包校验路径为 `resources/runtime/_internal/client-web/index.html` 和 `assets/`。缺失构建明确返回 503，不退回旧配对页。Windows 本地 renderer 随安装包加载，不依赖 Tunnel。这些路径说明构建方式，不代表已经检查过当前安装包或真人设备。
 
-当前业务 API 版本为 7，普通 WebSocket transport 为 1；后端与 Web build 不兼容时会明确报错，应更新/重建匹配页面。Electron 与后端之间的私有 native protocol 1 是另一条主进程能力通道，不交给手机或普通 renderer。手机浏览器的“关于”页展示 Windows 宿主的更新卡和联系方式。Android 客户端优先展示本机界面更新，连接到 Windows 宿主时可展开其更新卡。安装 Windows 更新需要确认目标版本和活动中断。
+业务 API 版本以 [`CLIENT_API_VERSION`](../../apps/backend/client_api/contracts/requests.py) 为准，普通 WebSocket transport 为 1；后端与 Web build 不兼容时会明确报错，应更新/重建匹配页面。Electron 与后端之间的私有 native protocol 1 是另一条主进程能力通道，不交给手机或普通 renderer。手机浏览器的“关于”页展示 Windows 宿主的更新卡和联系方式。Android 客户端优先展示本机界面更新，连接到 Windows 宿主时可展开其更新卡。安装 Windows 更新需要确认目标版本和活动中断。
 
 ## 发送确认与恢复
 
@@ -101,7 +100,7 @@ Web build 位于源码树 `apps/client/dist`；源码开发运行 `pnpm --filter
 
 若官网正常、手机入口不通，分别核对 Tunnel connector 状态、Hostname/Service URL、Shiori 的接入开关和端口、Host/HTTPS 转发以及设备配对状态。不要为排障关闭设备鉴权、放宽为任意 Origin 或转发私有 `/bridge`。
 
-自动 HTTP/WS 与装配检查只证明各自受控条件下的行为。早期域名/Tunnel 和聊天记录仍在 #1051/#1052；当前版本的全部宿主功能、真实移动网络及 Windows 本地回归按[阶段 A 验收矩阵](stage-a-acceptance.md)记录在 #1080。真人证据尚未齐备时保持待验收。Android WebView 的系统能力、通知、手势/输入法和发行由 B 阶段另行验收。
+自动 HTTP/WS 与装配检查只证明各自受控条件下的行为。早期域名/Tunnel 和聊天记录仍在 #1051/#1052；维护者的阶段验收确认与复测步骤见[阶段 A 验收矩阵](stage-a-acceptance.md)。Android WebView 的系统能力、通知、手势/输入法和发行由 B 阶段另行验收。
 
 ## 官方资料
 

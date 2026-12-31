@@ -25,7 +25,7 @@ export type RoleAssetPreview = {
   isCurrent: boolean;
 };
 
-type RoleAssetSource = Pick<RoleRecord, "avatar" | "avatar_abs" | "chat_background" | "chat_background_abs" | "illustrations" | "illustrations_abs" | "illustration_resources" | "avatar_resource" | "chat_background_resource">;
+type RoleAssetSource = Pick<RoleRecord, "avatar" | "chat_background" | "illustrations" | "illustration_resources" | "avatar_resource" | "chat_background_resource">;
 
 function libraryAbsPath(role: RoleAssetSource | null, relPath: string): string {
   if (!role || !relPath) return "";

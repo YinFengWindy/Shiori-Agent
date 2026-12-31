@@ -28,7 +28,7 @@ related:
 
 后端是 Python（`apps/backend/`），业务契约在 `client_api/contracts/`；Windows（`apps/desktop/`）与手机 Web 共同消费 `apps/client/src/` 的业务状态、控件和功能视图。Windows 保留 Electron 原生能力与插件宿主，手机连接同一后端实例；正式 Android 工程属于阶段 B，服务器/Linux/WSL 属于 C。插件位于仓库顶层 `plugins/<id>/`（`manifest.yaml` + `backend/`、`ui/`、`surface/`、`background/` 子目录），外部渠道全部以插件形式提供；插件 SDK 位于 `packages/sdk/`（Python 包 `shiori_sdk` 与 npm 包 `@yinfengwindy/shiori-sdk`）。
 
-阶段 A 现行实现与边界见[收尾决定](../decisions/2026-12-04-stage-a-completion.md)；[验收矩阵](../_handbook/stage-a-acceptance.md)单列自动证据和待完成的真人操作，代码合并不代表整阶段真人验收通过。
+阶段 A 现行实现与边界见[收尾决定](../decisions/2026-12-04-stage-a-completion.md)；[验收矩阵](../_handbook/stage-a-acceptance.md)区分维护者验收确认、安装目录检查与自动回归。
 
 ## 导航
 

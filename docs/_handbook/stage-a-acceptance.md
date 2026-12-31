@@ -1,10 +1,12 @@
 # 阶段 A：Windows 与手机 Web 验收
 
-这份手册用于最后一轮双端真人验收。阶段 A 的手机入口是浏览器：Windows 与手机连接同一个电脑后端，复用角色、聊天、设置和宿主管理业务；手机发起的 Agent 回合使用该后端的工具。Android APK、系统权限、后台通知和独立移动端 UX 留在阶段 B；服务器与 WSL 部署留在阶段 C。
+阶段 A 的手机入口是浏览器：Windows 与手机连接同一个电脑后端，复用角色、聊天、设置和宿主管理业务；手机发起的 Agent 回合使用该后端的工具。Android APK、系统权限、后台通知和独立移动端 UX 留在阶段 B；服务器与 WSL 部署留在阶段 C。
 
-源码核验基准为 A59 合并提交 `11be84ab2d2971fc8edb023575ebcf2b569b923a`，日期为 2026-12-04。A59 的 PR #1094 源提交 `d92b1445feaad8ae40cae1d63574e7f4d04c6936` 已通过 CI run `47325679907` 的 5 个作业，随后 squash 合并；两个提交号含义不同。该结果不代表后续 A510 提交已通过 CI。
+## 验收记录
 
-**下面 15 项当前版本的真人结果全部待验收。** 早先 Joye 能回复“收到”、刷新后出现思考时间等记录只属于当时版本，不能作为本表通过证据。已有自动回归也不能证明真实手机网络、模型服务、Windows 安装包和系统保存结果。
+2026-12-31，维护者确认已完成阶段 A 真人验收，A2–A4 及子任务已关闭。下表保留 15 项操作清单和对应的回归入口。此次确认针对阶段整体，未附每项操作的时间、设备和结果，不把自动检查或这次清理后的构建记为逐项真机复测。
+
+Windows 0.6.0 的安装目录已核对：`client-web/index.html` 及其引用的 JS、CSS 均存在，`app.asar` 包含 `dist/main.js`、`dist/shared/chatPreviewText.js` 和 `dist/notifications/message.js`。这是已安装版本的静态检查，不是本次清理后的安装或启动测试。
 
 ## 验收前记录
 
@@ -16,25 +18,25 @@ Windows 的工作区选择仍由 [`runtimePaths.ts`](../../apps/desktop/src/runt
 
 ## 两端入口与证据矩阵
 
-表中“回归”链接表示已经存在且与该行为对应的测试源码，**A510 本轮不重跑这些业务测试，也不把链接视为单项真人通过**。A59 自动结果来源见上文；本轮实际执行的发布边界检查见文末。共享入口装配分别在 [`WebApp.tsx`](../../apps/client/src/web/WebApp.tsx) 与 [`main.tsx`](../../apps/desktop/renderer/src/main.tsx)。
+表中序号对应下文的真人操作步骤。共享入口装配分别在 [`WebApp.tsx`](../../apps/client/src/web/WebApp.tsx) 与 [`main.tsx`](../../apps/desktop/renderer/src/main.tsx)。
 
-| # | 功能与 Windows 入口 | 手机 Web 入口 | 共享业务所有者 / 正式 API | 自动证据与当前真人状态 |
+| # | 功能与 Windows 入口 | 手机 Web 入口 | 共享业务所有者 / 正式 API | 回归与发布检查 |
 |---|---|---|---|---|
-| 1 | 桌面后端连接、断线重连、授权隔离 | 配对页、重新连接；不兼容提示 | `ClientSessionStore`、`WebConnection`、后端共同 admission；`ready` 的连接身份、epoch、业务版本 | [连接回归](../../apps/client/src/web/connection.test.ts)、[会话身份回归](../../apps/client/src/session/clientSessionStore.test.ts)、[设备权限回归](../../tests/backend/client_api/test_access.py)。**待真人，步骤 1** |
-| 2 | 角色侧栏、选择角色、聊天历史 | 角色列表、聊天页 | 共享 `RoleList`、`ClientSessionStore`；`roles.list`、`session.sync`、`session.messagesPage` | [会话回归](../../apps/client/src/session/clientSessionStore.test.ts)、[真实网关回归](../../tests/backend/client_api/test_gateway.py)。**待真人，步骤 2** |
-| 3 | 聊天输入、思考/工具详情、停止、重试、引用/复制 | 同一 `ChatSurface` 和消息操作 | 共享会话发送/取消所有者；`chat.send/cancel/retry/operation`，同一正式消息和事件 | [会话回归](../../apps/client/src/session/clientSessionStore.test.ts)、[真实网关回归](../../tests/backend/client_api/test_gateway.py)。**待真人，步骤 3** |
-| 4 | 文件选择、拖放/粘贴、附件发送与保存 | 浏览器选文件、上传、下载 | `ClientHost` 负责当前设备；共享附件准备与 `ClientFiles`；`files.policy/describe/discard`、`resources.describe` | [附件准备回归](../../apps/client/src/chat/chatAttachmentPreparation.test.ts)、[双端文件回归](../../tests/backend/client_api/test_files.py)、[浏览器保存回归](../../apps/client/src/web/webFiles.test.ts)。**待真人，步骤 4** |
-| 5 | 角色管理 → 创建/详情/能力/素材；角色卡导入导出 | 角色管理和相同详情、素材页面 | 共享角色编辑/创建/素材所有者；`roles.create/update/delete`、`roles.assets.*`、`roles.modelOptions`、`roles.cardImport.*`、`roles.cardExport.*` | [角色创建回归](../../apps/client/src/roles/roleCreation.test.ts)、[素材回归](../../apps/client/src/roles/useRoleAssets.test.tsx)、[角色卡所有权回归](../../tests/backend/desktop_bridge/test_role_card_import_service.py)。**待真人，步骤 5** |
-| 6 | 设置 → 模型、外观、高级；初次启动引导 | 设置 → 模型、外观、高级；初次配置引导 | `settingsController`、同一 `RuntimeSettingsApplication`；`settings.read/apply/operation`、`models.test/removalPlan`；设备外观偏好仍本端保存 | [设置回归](../../apps/client/src/settings/settingsController.test.ts)、[后端设置回归](../../tests/backend/desktop_bridge/runtime/test_settings_requests.py)、[引导回归](../../apps/client/src/onboarding/useOnboardingController.test.ts)。**待真人，步骤 6** |
-| 7 | 搜索角色或消息、消息引用定位、返回历史页面 | 搜索按钮、命中跳转、浏览器返回 | `clientSearch`、`messageNavigator`、`ClientNavigation`；`session.search/messagesAround`，同一草稿离开保护 | [搜索回归](../../apps/client/src/search/clientSearch.test.ts)、[定位回归](../../apps/client/src/chat/messageNavigator.test.ts)、[返回/草稿回归](../../apps/client/src/navigation/ClientNavigation.test.tsx)。**待真人，步骤 7** |
-| 8 | 聊天图片/CG 历史、状态面板、图片存为角色素材 | 查看聊天图片、查看角色状态、保存图片 | `chatMediaOwner`、共享 mood/thought 选择器、资源所有者；`session.imageHistory`、`roles.assets.add` | [完整图片历史回归](../../apps/client/src/chat/chatMediaOwner.test.ts)、[资源回归](../../apps/client/src/resources/clientResources.test.ts)。**待真人，步骤 8** |
-| 9 | 聊天上下文指示、手动整理、`/compact` | 同一上下文指示与输入命令 | `chatContextOwner`、现有上下文整理所有者；`chat.context.status/compact` | [上下文回归](../../apps/client/src/chat/chatContextOwner.test.ts)、[实际整理与断线回归](../../tests/backend/client_api/test_gateway.py)。**待真人，步骤 9** |
-| 10 | 角色任务；设置 → 我的身份；角色详情 → 账号 | 查看角色任务；我的身份；角色详情 → 账号 | `roleTasksController`、`identitiesController`、`accountsController`；`roles.tasks.*`、`identities.*`、`accounts.*` | [任务回归](../../apps/client/src/tasks/roleTasksController.test.ts)、[身份回归](../../apps/client/src/identities/identitiesController.test.ts)、[账号回归](../../apps/client/src/accounts/accountsController.test.ts)。**待真人，步骤 10** |
-| 11 | 角色手机 → 外部会话、聊天信息/成员、旁听设置；角色详情 → 记忆 | 打开角色手机及相同内部页面；角色详情 → 记忆 | `PhoneWorkspace`、`RoleMemoryPage`；`phone.conversation.*`、`phone.member.profile.*`、`phone.listening.*`、`memory.provider`、`roles.memory.*` | [外部会话回归](../../apps/client/src/phone/phoneWorkspace.test.ts)、[后端隔离回归](../../tests/backend/desktop_bridge/test_phone_memory_requests.py)、[活动记忆服务回归](../../tests/backend/desktop_bridge/test_memory_reads.py)。**待真人，步骤 11** |
-| 12 | 设置 → 手机连接 → 连接与设备 | 设置 → 连接与设备 | `remoteAccessController` 与同一进程 `RemoteAccessController`；`remote.status/configure/pairing.create/devices.revoke/check/operation` | [双端管理回归](../../apps/client/src/access/remoteAccessController.test.ts)、[实际监听/自断连回归](../../tests/backend/client_api/test_access_management.py)。**待真人，步骤 12** |
-| 13 | 设置 → 插件、信任对话框、插件注册的设置子页 | 设置 → 插件、同一宿主管理列表 | `pluginCatalog/Trust/PackageController`；`plugins.catalog/enable/trust.confirm/operation`、`plugins.packages.*` | [插件管理回归](../../apps/client/src/plugins/PluginManagementPage.test.tsx)、[实际包事务回归](../../tests/backend/desktop_bridge/runtime/test_plugin_packages_public.py)。**待真人，步骤 13** |
-| 14 | 设置 → 关于 → Windows 更新卡、联系 | 设置 → 关于；检查 Windows 应用更新，查看联系方式 | 共享 `AboutSettingsPage`、`HostUpdateCard`、`instanceController`；`instance.info/host.*` | [桌面关于页回归](../../apps/desktop/renderer/src/settings/AboutSettingsPage.test.tsx)、[Web 导航回归](../../apps/client/src/web/WebApp.test.tsx)。**待真人，步骤 14** |
-| 15 | 源码/发行版都带手机页面；保留本机直接使用 | 域名打开完整页面；移动网络连接同一电脑后端 | 桌面 build → `apps/client/dist` → `client-web`；`ClientWebAssets`；原工作区和配置所有者 | 本轮 **打包边界 2 例 + 资源 HTTP 1 例通过**，详见下文。真实发行物安装、跨公网及数据原地延续仍 **待真人，步骤 15** |
+| 1 | 桌面后端连接、断线重连、授权隔离 | 配对页、重新连接；不兼容提示 | `ClientSessionStore`、`WebConnection`、后端共同 admission；`ready` 的连接身份、epoch、业务版本 | [连接回归](../../apps/client/src/web/connection.test.ts)、[会话身份回归](../../apps/client/src/session/clientSessionStore.test.ts)、[设备权限回归](../../tests/backend/client_api/test_access.py) |
+| 2 | 角色侧栏、选择角色、聊天历史 | 角色列表、聊天页 | 共享 `RoleList`、`ClientSessionStore`；`roles.list`、`session.sync`、`session.messagesPage` | [会话回归](../../apps/client/src/session/clientSessionStore.test.ts)、[真实网关回归](../../tests/backend/client_api/test_gateway.py) |
+| 3 | 聊天输入、思考/工具详情、停止、重试、引用/复制 | 同一 `ChatSurface` 和消息操作 | 共享会话发送/取消所有者；`chat.send/cancel/retry/operation`，同一正式消息和事件 | [会话回归](../../apps/client/src/session/clientSessionStore.test.ts)、[真实网关回归](../../tests/backend/client_api/test_gateway.py) |
+| 4 | 文件选择、拖放/粘贴、附件发送与保存 | 浏览器选文件、上传、下载 | `ClientHost` 负责当前设备；共享附件准备与 `ClientFiles`；`files.policy/describe/discard`、`resources.describe` | [附件准备回归](../../apps/client/src/chat/chatAttachmentPreparation.test.ts)、[双端文件回归](../../tests/backend/client_api/test_files.py)、[浏览器保存回归](../../apps/client/src/web/webFiles.test.ts) |
+| 5 | 角色管理 → 创建/详情/能力/素材；角色卡导入导出 | 角色管理和相同详情、素材页面 | 共享角色编辑/创建/素材所有者；`roles.create/update/delete`、`roles.assets.*`、`roles.modelOptions`、`roles.cardImport.*`、`roles.cardExport.*` | [角色创建回归](../../apps/client/src/roles/roleCreation.test.ts)、[素材回归](../../apps/client/src/roles/useRoleAssets.test.tsx)、[角色卡所有权回归](../../tests/backend/desktop_bridge/test_role_card_import_service.py) |
+| 6 | 设置 → 模型、外观、高级；初次启动引导 | 设置 → 模型、外观、高级；初次配置引导 | `settingsController`、同一 `RuntimeSettingsApplication`；`settings.read/apply/operation`、`models.test/removalPlan`；设备外观偏好仍本端保存 | [设置回归](../../apps/client/src/settings/settingsController.test.ts)、[后端设置回归](../../tests/backend/desktop_bridge/runtime/test_settings_requests.py)、[引导回归](../../apps/client/src/onboarding/useOnboardingController.test.ts) |
+| 7 | 搜索角色或消息、消息引用定位、返回历史页面 | 搜索按钮、命中跳转、浏览器返回 | `clientSearch`、`messageNavigator`、`ClientNavigation`；`session.search/messagesAround`，同一草稿离开保护 | [搜索回归](../../apps/client/src/search/clientSearch.test.ts)、[定位回归](../../apps/client/src/chat/messageNavigator.test.ts)、[返回/草稿回归](../../apps/client/src/navigation/ClientNavigation.test.tsx) |
+| 8 | 聊天图片/CG 历史、状态面板、图片存为角色素材 | 查看聊天图片、查看角色状态、保存图片 | `chatMediaOwner`、共享 mood/thought 选择器、资源所有者；`session.imageHistory`、`roles.assets.add` | [完整图片历史回归](../../apps/client/src/chat/chatMediaOwner.test.ts)、[资源回归](../../apps/client/src/resources/clientResources.test.ts) |
+| 9 | 聊天上下文指示、手动整理、`/compact` | 同一上下文指示与输入命令 | `chatContextOwner`、现有上下文整理所有者；`chat.context.status/compact` | [上下文回归](../../apps/client/src/chat/chatContextOwner.test.ts)、[实际整理与断线回归](../../tests/backend/client_api/test_gateway.py) |
+| 10 | 角色任务；设置 → 我的身份；角色详情 → 账号 | 查看角色任务；我的身份；角色详情 → 账号 | `roleTasksController`、`identitiesController`、`accountsController`；`roles.tasks.*`、`identities.*`、`accounts.*` | [任务回归](../../apps/client/src/tasks/roleTasksController.test.ts)、[身份回归](../../apps/client/src/identities/identitiesController.test.ts)、[账号回归](../../apps/client/src/accounts/accountsController.test.ts) |
+| 11 | 角色手机 → 外部会话、聊天信息/成员、旁听设置；角色详情 → 记忆 | 打开角色手机及相同内部页面；角色详情 → 记忆 | `PhoneWorkspace`、`RoleMemoryPage`；`phone.conversation.*`、`phone.member.profile.*`、`phone.listening.*`、`memory.provider`、`roles.memory.*` | [外部会话回归](../../apps/client/src/phone/phoneWorkspace.test.ts)、[后端隔离回归](../../tests/backend/desktop_bridge/test_phone_memory_requests.py)、[活动记忆服务回归](../../tests/backend/desktop_bridge/test_memory_reads.py) |
+| 12 | 设置 → 手机连接 → 连接与设备 | 设置 → 连接与设备 | `remoteAccessController` 与同一进程 `RemoteAccessController`；`remote.status/configure/pairing.create/devices.revoke/check/operation` | [双端管理回归](../../apps/client/src/access/remoteAccessController.test.ts)、[实际监听/自断连回归](../../tests/backend/client_api/test_access_management.py) |
+| 13 | 设置 → 插件、信任对话框、插件注册的设置子页 | 设置 → 插件、同一宿主管理列表 | `pluginCatalog/Trust/PackageController`；`plugins.catalog/enable/trust.confirm/operation`、`plugins.packages.*` | [插件管理回归](../../apps/client/src/plugins/PluginManagementPage.test.tsx)、[实际包事务回归](../../tests/backend/desktop_bridge/runtime/test_plugin_packages_public.py) |
+| 14 | 设置 → 关于 → Windows 更新卡、联系 | 设置 → 关于；检查 Windows 应用更新，查看联系方式 | 共享 `AboutSettingsPage`、`HostUpdateCard`、`instanceController`；`instance.info/host.*` | [桌面关于页回归](../../apps/desktop/renderer/src/settings/AboutSettingsPage.test.tsx)、[Web 导航回归](../../apps/client/src/web/WebApp.test.tsx) |
+| 15 | 源码/发行版都带手机页面；保留本机直接使用 | 域名打开完整页面；移动网络连接同一电脑后端 | 桌面 build → `apps/client/dist` → `client-web`；`ClientWebAssets`；原工作区和配置所有者 | 见上方安装目录检查及下方发布边界证据 |
 
 ## 真人操作与观察值
 
@@ -66,24 +68,24 @@ Windows 的工作区选择仍由 [`runtimePaths.ts`](../../apps/desktop/src/runt
 - `apps/desktop/src/bridge/clientResources.generated.ts`：主进程资源与受限私有请求形状。
 - `apps/desktop/src/bridge/nativeProtocol.generated.ts`：主进程固定控制联合与解析器。
 
-基准代码的业务 API 为 **7**，普通传输协议为 **1**，独立 native 固定通道协议为 **1**；这三个值不表示同一兼容维度。[Web 握手](../../apps/client/src/web/connection.ts) 和 [Windows 握手](../../apps/desktop/src/bridge/bridgeWebSocket.ts) 都明确拒绝不兼容业务版本。重连不自动重放未知写操作。
+业务 API 版本由 [`contracts/requests.py`](../../apps/backend/client_api/contracts/requests.py) 的 `CLIENT_API_VERSION` 定义，普通传输协议为 **1**，独立 native 固定通道协议为 **1**；这三个值不表示同一兼容维度。[Web 握手](../../apps/client/src/web/connection.ts) 和 [Windows 握手](../../apps/desktop/src/bridge/bridgeWebSocket.ts) 都明确拒绝不兼容业务版本。重连不自动重放未知写操作。
 
-原 `RemoteProjection` / `client_api/projection.py` 已删除；[`RemoteGateway`](../../apps/backend/client_api/gateway.py) 先使用同一正式结果，再调用仍有实际用途的 [`RemoteMediaProjection`](../../apps/backend/client_api/media_projection.py) 转换指定资源位置。它不再维护一份聊天/角色业务字段白名单。[`protocolAdapter.ts`](../../apps/client/src/session/protocolAdapter.ts) 仍为已解码结果注册媒体并接入共享会话状态，也不是应删除的重复 DTO 层。
+原 `RemoteProjection` / `client_api/projection.py` 已删除；[`RemoteGateway`](../../apps/backend/client_api/gateway.py) 先使用同一正式结果，再用 [`project_remote_media`](../../apps/backend/client_api/media_projection.py) 为指定资源生成 `/api/resources/{id}` 地址。下载时由 [`ClientResources`](../../apps/backend/client_api/resources.py) 复核资源归属和文件身份，不另发进程内媒体令牌。[`protocolAdapter.ts`](../../apps/client/src/session/protocolAdapter.ts) 仍为已解码结果注册媒体并接入共享会话状态，也不是应删除的重复 DTO 层。
 
 以下入口仍有实际消费者，验收不能要求一并删除：
 
 - CLI `bridge --transport stdio` 仍由 `main.py` 进入 `serve_stdio`；Windows 常规连接使用 loopback WebSocket，进程管道仍承担启动和生命周期所有权。[主入口回归](../../tests/backend/test_main.py) 保留 stdout 协议与 EOF 关闭验证。
-- Windows [`pluginBridgeClient`](../../apps/desktop/renderer/src/plugins/pluginBridgeClient.ts) 仍消费私有 `plugins.list` 的原生引导数据；[`pluginHostConfig`](../../apps/desktop/renderer/src/plugins/pluginHostConfig.ts) 保留 SDK `get/save/subscribe`，`save` 走同一后端锁内的私有 `plugin.config.patchLocal`。手机只使用公共安全配置投影。
+- Windows [`pluginBridgeClient`](../../apps/desktop/renderer/src/plugins/pluginBridgeClient.ts) 仍消费私有 `plugins.list` 的原生引导数据；[`pluginHostConfig`](../../apps/desktop/renderer/src/plugins/pluginHostConfig.ts) 保留 SDK `get/save/subscribe`，`save` 走同一后端锁内的私有 `plugin.config.patchLocal`。手机不提供通用插件配置编辑入口，见[插件配置决策](../decisions/2026-12-10-plugin-config-editing.md)。
 - [`NativeHostSupervisor`](../../apps/desktop/src/bridge/nativeHostSupervisor.ts) 直接调用实际更新、后端重启、应用重启和固定诊断 owner。Python 与 Windows WebSocket 都在普通业务分发前截获独立 native 帧；普通 renderer/plugin IPC 和手机业务调用不能注册或伪造这个父进程。
 - Windows 的自定义插件设置、background、surface、平台账号入口保留原生所有权；手机通过宿主管理列表操作插件。Android 插件适配另行处理。
 
-## 本轮发布边界证据
+## 发布边界证据（2026-12-04）
 
-实际源码链路：[`apps/desktop/package.json`](../../apps/desktop/package.json) 的 `build` 构建主进程、preload、renderer 后构建 `shiori-client`；A510 的 `build:main` 先通过 `build:shared` 编译共享聊天预览文本，再构建主进程，继续输出原 `dist/main.js`。`package:win` 先 build，再 build:runtime，再打包。客户端 [Vite 配置](../../apps/client/vite.config.ts) 输出 `apps/client/dist`。[`build-runtime.mjs`](../../apps/desktop/scripts/build-runtime.mjs) 缺客户端 `index.html` 时立即拒绝；[`runtime-pyinstaller.mjs`](../../apps/desktop/scripts/runtime-pyinstaller.mjs) 把完整 dist 作为 `client-web` 加入 runtime。[`verify-packaged.mjs`](../../apps/desktop/scripts/verify-packaged.mjs) 的 afterPack 校验要求打包后的 index 和 assets 目录存在。
+实际源码链路：[`apps/desktop/package.json`](../../apps/desktop/package.json) 的 `build` 构建主进程、preload、renderer 后构建 `shiori-client`；A5.10 的 `build:main` 先通过 `build:shared` 编译共享聊天预览文本，再构建主进程，继续输出原 `dist/main.js`。`package:win` 先 build，再 build:runtime，再打包。客户端 [Vite 配置](../../apps/client/vite.config.ts) 输出 `apps/client/dist`。[`build-runtime.mjs`](../../apps/desktop/scripts/build-runtime.mjs) 缺客户端 `index.html` 时立即拒绝；[`runtime-pyinstaller.mjs`](../../apps/desktop/scripts/runtime-pyinstaller.mjs) 把完整 dist 作为 `client-web` 加入 runtime。[`verify-packaged.mjs`](../../apps/desktop/scripts/verify-packaged.mjs) 的 afterPack 校验要求打包后的 index 和 assets 目录存在。
 
 [`ClientWebAssets`](../../apps/backend/client_api/web_assets.py) 在源码态读取 `apps/client/dist`，在冻结运行时读取资源根下 `client-web`；只允许 index/配对页及指定 assets 类型，不向浏览器提供桌面文件、源码映射或工作区路径。
 
-A510 审计工作区基于上述 A59 squash，2026-12-04 实际执行：
+A5.10 审计工作区基于 A5.9 合并提交 `11be84ab`（#1094），当时执行：
 
 ```powershell
 node --test --test-name-pattern='real host argument builder|verifyPackagedDesktop accepts' apps/desktop/scripts/runtime-pyinstaller.test.mjs apps/desktop/scripts/verify-packaged.test.mjs
@@ -93,6 +95,6 @@ $env:PYTHONPATH = Join-Path (Get-Location) 'apps/backend'
 
 结果：Node **2 passed**，Python **1 passed**。参数构造测试证明实际打包构造器保留 SDK 运行模块，但没有直接断言 `client-web` 的 add-data 参数；该参数来自本轮源码核对。布局测试使用临时 fixture，验证缺少客户端 index 会失败；HTTP 测试验证缺构建拒绝、公共资源可读、源码映射/越界路径不可读。
 
-同日，根协调者在 **A510 集成工作区**实际运行 `pnpm run build:desktop`，shared/main/preload/renderer/client 全链构建成功，退出码为 0；renderer 处理 6487 个模块，client 处理 5945 个模块。Vite 提示部分 chunk 较大；该提示不等同于构建失败。此构建由根协调者执行，不是上述审计工作区的测试运行。
+同日，根协调者在 **A5.10 集成工作区**实际运行 `pnpm run build:desktop`，shared/main/preload/renderer/client 全链构建成功，退出码为 0；renderer 处理 6487 个模块，client 处理 5945 个模块。Vite 提示部分 chunk 较大；该提示不等同于构建失败。此构建由根协调者执行，不是上述审计工作区的测试运行。
 
-这些检查和源码构建**没有生成或安装真实 Windows 发行物**，也没有在本轮打开真实手机、调用模型、修改用户配置、安装插件或重启用户实例。记录该构建时 A510 尚未提交并运行最终 CI；最终提交的 CI、安装包检查和上述真人结果须继续补录，不能从源码构建或这三个测试推断完成。
+#1095 的源提交 `df6c3d317` 通过 CI `47329487682`，以 `39825a005` 合入 `main`。当时的构建与检查不包含真实安装和双端操作。后续维护者确认与安装目录核对见上方验收记录。

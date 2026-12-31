@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mergeSessionMessagePage, mergeOpenedSessionSnapshot, mergeSessionMessage, mergeSessionSummaryAndMessage } from "./sessionMessagePagination.js";
+import { mergeSessionMessagePage, mergeSessionMessage, mergeSessionSummaryAndMessage } from "./sessionMessagePagination.js";
 import type { SessionMessage, SessionPayload, SessionSummary } from "@yinfengwindy/shiori-sdk";
 
 function createSummary(): SessionSummary {
@@ -80,14 +80,13 @@ describe("mergeSessionSummaryAndMessage", () => {
     assert.equal(merged[1]!.content, "hello");
   });
 
-  it("retains a transient row exactly once across a paginated snapshot roundtrip", () => {
+  it("retains a transient row exactly once when a page overlaps the loaded rows", () => {
     for (const role of ["error", "user"]) {
       const row = { role, content: "local", render_id: `local:${role}:1` };
       const current = createSession([row]);
-      const merged = mergeOpenedSessionSnapshot(current, {
-        ...current,
+      const merged = mergeSessionMessagePage(current, {
         messages: [{ ...row }],
-        pagination: { limit: 80, has_more: false, total_count: 0, oldest_seq: null, newest_seq: null, before_seq: null, next_before_seq: null },
+        limit: 80, has_more: false, total_count: 0, oldest_seq: null, newest_seq: null, before_seq: null, next_before_seq: null,
       });
       assert.equal(merged.messages.length, 1);
       assert.equal(merged.messages[0]!.render_id, row.render_id);
@@ -294,7 +293,7 @@ describe("loaded session pages", () => {
   });
 
 
-  it("keeps loaded historical messages when reopening the active session returns only its newest page", () => {
+  it("keeps loaded history and adopts the cursor when a page overlaps a persisted message", () => {
     const current = createSession([
       { id: "role:shiori:2", seq: 2, role: "user", content: "历史命中" },
       { id: "role:shiori:9", seq: 9, role: "assistant", content: "最新" },
@@ -308,13 +307,8 @@ describe("loaded session pages", () => {
       before_seq: null,
       next_before_seq: 2,
     };
-    const incoming = createSession([{
-      id: "role:shiori:9",
-      seq: 9,
-      role: "assistant",
-      content: "最新",
-    }]);
-    incoming.pagination = {
+    const merged = mergeSessionMessagePage(current, {
+      messages: [{ id: "role:shiori:9", seq: 9, role: "assistant", content: "最新" }],
       limit: 50,
       has_more: true,
       oldest_seq: 9,
@@ -322,9 +316,7 @@ describe("loaded session pages", () => {
       total_count: 10,
       before_seq: null,
       next_before_seq: 9,
-    };
-
-    const merged = mergeOpenedSessionSnapshot(current, incoming);
+    });
 
     assert.deepEqual(merged.messages.map((message) => message.id), [
       "role:shiori:2",

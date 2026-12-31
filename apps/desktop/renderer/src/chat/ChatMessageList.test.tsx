@@ -21,6 +21,7 @@ describe("ChatMessageList", () => {
       onJumpToMessage={() => undefined}
       onOpenContextMenu={() => undefined}
       onOpenImagePreview={() => undefined}
+      onRetryMessage={assert.fail}
     />);
     assert.ok(markup.includes('data-message-key="message-10"'));
     assert.ok(markup.includes('data-message-key="message-9999"'));
@@ -39,6 +40,7 @@ describe("ChatMessageList", () => {
         onJumpToMessage={() => undefined}
         onOpenContextMenu={() => undefined}
         onOpenImagePreview={() => undefined}
+        onRetryMessage={assert.fail}
       />,
     );
   }
@@ -101,6 +103,7 @@ describe("ChatMessageList", () => {
         onJumpToMessage={() => undefined}
         onOpenContextMenu={() => undefined}
         onOpenImagePreview={() => undefined}
+        onRetryMessage={assert.fail}
       />,
     );
 
@@ -133,6 +136,7 @@ describe("ChatMessageList", () => {
         onJumpToMessage={() => undefined}
         onOpenContextMenu={() => undefined}
         onOpenImagePreview={() => undefined}
+        onRetryMessage={assert.fail}
       />,
     );
 
@@ -162,6 +166,7 @@ describe("ChatMessageList", () => {
         onJumpToMessage={() => undefined}
         onOpenContextMenu={() => undefined}
         onOpenImagePreview={() => undefined}
+        onRetryMessage={assert.fail}
       />,
     );
 
@@ -185,6 +190,7 @@ describe("ChatMessageList", () => {
         onJumpToMessage={() => undefined}
         onOpenContextMenu={() => undefined}
         onOpenImagePreview={() => undefined}
+        onRetryMessage={assert.fail}
       />,
     );
 

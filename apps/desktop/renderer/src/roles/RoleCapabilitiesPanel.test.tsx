@@ -13,7 +13,7 @@ describe("RoleCapabilitiesPanel", () => {
     setPluginEnabledSnapshot([]);
     const initialForm = createEmptyRoleForm();
     let form = initialForm;
-    const panel = () => <RoleCapabilitiesPanel activeRole={null} bridgeReady roleForm={form} onUpdate={(next) => { form = typeof next === "function" ? next(form) : next; }} />;
+    const panel = () => <RoleCapabilitiesPanel roleForm={form} onUpdate={(next) => { form = typeof next === "function" ? next(form) : next; }} />;
     const view = await mountTestComponent(panel(), { windowGlobals: { miraDesktop: { onEvent: () => () => undefined, invoke: async () => ({ error: null, payload: { providers: [] } }), readSettings: async () => ({ formData: createSettingsDraft() }) } } });
     try {
       const toggle = view.container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="自然聊天"]');
@@ -33,7 +33,7 @@ describe("RoleCapabilitiesPanel", () => {
   });
 
   it("renders capability names and current state labels", () => {
-    const markup = renderToStaticMarkup(<RoleCapabilitiesPanel activeRole={null} bridgeReady roleForm={{ ...createEmptyRoleForm(), nsfwMemoryEnabled: true }} onUpdate={() => undefined} />);
+    const markup = renderToStaticMarkup(<RoleCapabilitiesPanel roleForm={{ ...createEmptyRoleForm(), nsfwMemoryEnabled: true }} onUpdate={() => undefined} />);
 
     assert.match(markup, /运行能力/);
     assert.match(markup, /已启用/);

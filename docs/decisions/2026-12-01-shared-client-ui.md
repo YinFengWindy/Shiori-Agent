@@ -1,6 +1,6 @@
 # Windows 与 Android 共享前端方案
 
-现行状态（2026-12-04）：下方保留 A3/A4 初始共享聊天方案及当时证据。A5.1–A5.9 已合并至 `11be84ab`，共享范围已覆盖非插件宿主功能、正式 API 和根级业务 owner；旧“只提取聊天”、手机字段二次投影及旧目录示意不再描述当前实现。当前架构见[阶段 A 收尾决定](2026-12-04-stage-a-completion.md)和[客户端与桥接说明](../knowledge/modules/desktop-and-bridge.md)，完整真人验收待按[验收矩阵](../_handbook/stage-a-acceptance.md)完成。B 仍负责正式 Android 壳与独立 mobile UX，Windows 插件执行不随共享页面迁入手机。
+现行状态（2026-12-31）：维护者已确认阶段 A 真人验收。实现与清理范围见[收尾决定](2026-12-04-stage-a-completion.md)，操作记录见[验收矩阵](../_handbook/stage-a-acceptance.md)。下方保留 A3/A4 初始方案和当时证据。共享范围已覆盖非插件宿主功能。原媒体令牌与手机业务字段二次投影已由正式资源和共享契约替代，见[客户端与桥接说明](../knowledge/modules/desktop-and-bridge.md)。
 
 ## A3/A4 历史方案
 
@@ -81,9 +81,9 @@ UI 只展示已提供的操作；按钮是否显示不构成授权，后端仍�
 | `useDesktopSessionPagination.ts` | 调用携带桌面会话参数 | 公开请求转换为角色、页游标等允许字段 |
 | `app/sessionMessagePagination.ts` | 当前会话解析要求完整桌面字段 | 共享展示契约与两端转换明确分开 |
 | `shared/format.ts`、`chat/chatImageHistory.ts` | 本机资源转换、按路径后缀识别图片 | 改为消费媒体类型与已解析 URL |
-| `apps/backend/client_api/projection.py` | 公开角色/会话是最小投影 | 只补聊天需要的角色背景、CG 等展示字段，不透传原始配置或任意 metadata |
+| 旧 `projection.py`（已删除，现见 [资源地址转换](../../apps/backend/client_api/media_projection.py)） | 公开角色/会话是最小投影 | 只补聊天需要的角色背景、CG 等展示字段，不透传原始配置或任意 metadata |
 
-公开媒体 URL 为 `/api/media/<opaque-token>`，不能按扩展名判断图片。共享媒体展示包含类型/MIME、显示名与授权 URL；图片历史的稳定身份沿用消息 ID + 媒体位置，不使用会过期的 URL 作身份。
+A3 使用的 `/api/media/<opaque-token>` 已停用，现行地址为 `/api/resources/{id}`。不能按扩展名判断图片。共享媒体展示包含类型/MIME、显示名与授权 URL；图片历史的稳定身份沿用消息 ID + 媒体位置，不使用会过期的 URL 作身份。
 
 `DesktopAppFrame.tsx` 当前 641 行，`main.tsx` 当前 778 行，文件偏大、可能值得拆；本方案只调整共享聊天所需装配，不把全桌面重构合入 A3。
 

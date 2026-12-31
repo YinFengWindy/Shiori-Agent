@@ -24,7 +24,7 @@ async def test_native_and_phone_text_files_share_admission_and_survive_staging_c
         return None
 
     monkeypatch.setattr(service.chat_service, "run_chat_turn", completed)
-    gateway = RemoteGateway(local_bridge, service.workspace)
+    gateway = RemoteGateway(local_bridge)
     native = (
         service.workspace / "private_runtime" / "imports" / "client-files" / "notes.txt"
     )
@@ -81,12 +81,12 @@ async def test_native_and_phone_text_files_share_admission_and_survive_staging_c
     assert sent_phone["error"] is None
     await asyncio.gather(*(turn.task for turn in service.chat_service._turns))
     for identifier in (local_id, phone.attachment_id):
-        record_path = gateway.uploads._record_path(identifier)
+        record_path = gateway.files.uploads._record_path(identifier)
         record = json.loads(record_path.read_text(encoding="utf-8"))
         record_path.write_text(
             json.dumps({**record, "created_at": 0}), encoding="utf-8"
         )
-    gateway.uploads.cleanup()
+    gateway.files.uploads.cleanup()
     restored = ClientResources(
         service.workspace, service.role_store, service.session_manager._store
     )

@@ -14,7 +14,7 @@ from tests.backend.client_api.test_uploads import chunks, image_bytes
 async def test_role_draft_preparations_patch_updates_and_cross_client_events(
     local_bridge,
 ):
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     events = []
 
     async def observe(event):
@@ -139,7 +139,7 @@ async def test_card_dispatcher_pin_survives_expiry_commit_and_other_generation_c
     local_bridge,
 ):
     await create_role(local_bridge)
-    gateway = RemoteGateway(local_bridge, local_bridge.role_store.workspace)
+    gateway = RemoteGateway(local_bridge)
     exported = await call(
         gateway, "roles.cardExport.preview", {"role_id": "mira", "format": "json"}
     )
@@ -240,7 +240,7 @@ async def test_existing_non_ascii_role_remains_editable_over_public_contract(
 ):
     store = local_bridge.role_store
     store.create_role(role_id="角色一", name="角色", system_prompt="角色")
-    gateway = RemoteGateway(local_bridge, store.workspace)
+    gateway = RemoteGateway(local_bridge)
     edited = await call(
         gateway,
         "roles.update",
@@ -261,7 +261,7 @@ async def test_post_commit_session_failure_notifies_clients_without_claiming_suc
 ):
     await create_role(local_bridge)
     service = local_bridge.service._current.service
-    gateway = RemoteGateway(local_bridge, service.workspace)
+    gateway = RemoteGateway(local_bridge)
     events = []
 
     async def observe(event):
@@ -370,7 +370,7 @@ async def test_category_deletion_removes_its_assets_without_replacing_other_bind
             kept: "other",
         },
     )
-    gateway = RemoteGateway(local_bridge, store.workspace)
+    gateway = RemoteGateway(local_bridge)
     payload = {
         "role_id": role.id,
         "asset_categories": [default, other],
