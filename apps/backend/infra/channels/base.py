@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -15,40 +14,18 @@ class AttachmentStore:
     def __init__(self, root: Path | None = None) -> None:
         self.root = root or resolve_default_workspace() / "uploads"
 
-    def _resolve_root(self) -> Path:
-        try:
-            self.root.mkdir(parents=True, exist_ok=True)
-            if os.access(self.root, os.W_OK):
-                return self.root
-        except Exception:
-            pass
-        fallback = Path("/tmp/shiori_uploads")
-        fallback.mkdir(parents=True, exist_ok=True)
-        if os.access(fallback, os.W_OK):
-            return fallback
-        try:
-            test = fallback / ".write_test"
-            test.write_text("", encoding="utf-8")
-            test.unlink(missing_ok=True)
-            return fallback
-        except Exception:
-            return self.root
+    def _ensure_root(self) -> Path:
+        self.root.mkdir(parents=True, exist_ok=True)
+        return self.root
 
     def create_path(self, prefix: str, suffix: str) -> Path:
-        root = self._resolve_root()
+        root = self._ensure_root()
         return root / f"{prefix}{uuid4().hex}{suffix}"
 
     def write_bytes(self, data: bytes, *, prefix: str, suffix: str) -> Path:
         path = self.create_path(prefix, suffix)
-        try:
-            path.write_bytes(data)
-            return path
-        except Exception:
-            fallback = Path("/tmp/shiori_uploads")
-            fallback.mkdir(parents=True, exist_ok=True)
-            alt = fallback / f"{prefix}{uuid4().hex}{suffix}"
-            alt.write_bytes(data)
-            return alt
+        path.write_bytes(data)
+        return path
 
 
 class SessionIdentityIndex:
